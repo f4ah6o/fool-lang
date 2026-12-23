@@ -1,0 +1,16 @@
+$ python bootstrap/tests/test_purity.py
+test_compiler_source_uses_primitives (__main__.PrimitivePurity.test_compiler_source_uses_primitives) ... ok
+test_direct_mload_primitives_are_accepted_in_ordinary_source (__main__.PrimitivePurity.test_direct_mload_primitives_are_accepted_in_ordinary_source) ... ok
+test_indirect_effect_through_a_user_function (__main__.PrimitivePurity.test_indirect_effect_through_a_user_function) ... ok
+test_loads_depend_on_prior_external_store (__main__.PrimitivePurity.test_loads_depend_on_prior_external_store) ... ok
+test_memgrow_changes_observable_memory_state (__main__.PrimitivePurity.test_memgrow_changes_observable_memory_state) ... ok
+test_pure_expression_has_no_observable_effect (__main__.PrimitivePurity.test_pure_expression_has_no_observable_effect) ... ok
+test_store_is_observable_from_a_later_call (__main__.PrimitivePurity.test_store_is_observable_from_a_later_call) ... ok
+test_user_declaration_does_not_shadow_a_primitive (__main__.PrimitivePurity.test_user_declaration_does_not_shadow_a_primitive) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.937s
+
+OK
+
+bootstrap-purity: PASS (exit 0, 0.98s)

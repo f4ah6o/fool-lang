@@ -61,7 +61,8 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
   `qa/check_p1.py --group deep-cpu --group literal --group lsp` を実行する。
   必須ツールが欠けた場合は事前検査が終了コード 77 で失敗し、各試験の終了コード 77・
   SKIP・未実行も非ゼロ終了として扱う。`continue-on-error` は使わない。
-  `targets --cpu` は GPU を必要としない試験だけを実際に収集し（2026-12-23 時点で 41 件:
+  Draft 11 で追加した CPU 必須群は `bootstrap/tests/test_purity.py`、`test_draft11_abi.py`、`test_draft11_qa.py`、`test_distribution.py`、`lean proofs/CapacityBounds.lean`。`python -m bootstrap.dist --out "$RUNNER_TEMP/fool-dist"` のビルド後、Actions の `fool-dist-draft11` を保存期間内に取得できる。GPU 制御試験 `test_control_wasm` は任意の実 GPU ジョブで、ソフトウェアアダプタと未接続の任意ランナーは未実行扱い。`check.py` は `bootstrap-purity`・`draft11-abi`・`distribution`・`draft11-qa`・`CapacityBounds` を独立に集計する。
++  `targets --cpu` は GPU を必要としない試験だけを実際に収集し（2026-12-23 時点で 41 件:
   ir 24、wasm 7、wgsl は文字列生成のみ 1、lean 9）、収集件数が宣言した下限
   （合計と群別）未満・0 件・必須依存（Node.js / wasm-validate / Lean）欠落では緑にならない。
   `deep-cpu` は deep 式の frontend/IR・Wasm 実行・WGSL 文字列生成・Lean `#eval` を GPU なしで
@@ -168,3 +169,19 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
   契約未規定のため「error 診断1件以上・IR空」だけを固定した。
 - `x * (1)` のような括弧付き右辺の W0001 は契約に明記が無いため固定していない。
 - 変異試験は「試験が実際に落ちること」の確認であり、実装の全入力に対する正しさの証明ではない。
+
+## Draft 11 の独立 QA
+
+正本と生の証跡は [docs/DRAFT11-QA.md](../docs/DRAFT11-QA.md) と [logs/draft11-qa-report.json](../logs/draft11-qa-report.json)、最終の実行状態は [docs/STATUS.md](../docs/STATUS.md)。Draft 11 の QA は既存の凍結期待値を書き換えず、実コンパイラ Wasm と host10 を独立の Node ドライバ・任意精度モデル・別ディレクトリから検査する。`bootstrap/tests/test_draft11_qa.py -v` は最終再実行で **11 tests、OK、78.178 秒、skip なし**（算術モデル 1、容量とガード 4、再利用 4、配布物 1、GPU 制御 1）。GPU は Apple M4 / Metal で実行した。
+
+```sh
+.venv/bin/python bootstrap/tests/test_draft11_qa.py -v
+.venv/bin/python bootstrap/tests/test_draft11_abi.py -v
+.venv/bin/python bootstrap/tests/test_purity.py -v
+.venv/bin/python bootstrap/tests/test_distribution.py -v
+```
+
+- 任意精度モデルは上限内 `workspace_required = 96 + 24n`、`scratch_required = 672 + 386n`、上限超過は両方 `0xffffffff` とし、境界と固定乱数の **83 長さ**を実 export と照合し全件一致。クエリは 1 ページのまま増えない。7 種の不正要求は手動の巨大 capacity でも status 3、容量・ガード・過小 scratch も検査した。
+- 同じコンパイラインスタンスに混合した正常・拒否・容量不足・再試行を **1,227 回**通し全件を新規インスタンスと照合。線形メモリは開始から 1 ページ（65,536 bytes）のまま、最大通過後 **1,209 回**も不増。小→大→小、S の反復、入出力位置の変更、非ゼロ入力ポインタ、ガードバイトを検査する。旧 v1 は対照として成長し、host10 はそれにフォールバックしない。
+- 配布物を空のディレクトリへ移し、その配布物と Node だけで S を再構築し、Stage2 **85,233 bytes** の生バイト一致と未見プログラムの値 [5, 26, 10405, 1] を確認。欠損 Wasm は exit 2、Node 不在は失敗。生データは [logs/draft11-qa-report.json](../logs/draft11-qa-report.json)。配布テストの成功、GPU 注入試験の成功、実 GPU の `mul32` の成功は別の判定である。
+- 独立 QA の GPU 制御は実 GPU で未改変 `mul32` をコンパイルし、116 bytes（SHA-256 `990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2`）、`wasm-validate` 成功、**1,110/1,110 組**の積の下位 32 ビット一致。GPU 証跡はレポートの `gpu_control` に保存。ソフトウェアアダプタと任意の実 GPU CI ジョブは未実行扱い、S 全体の GPU セルフホストは未達。[docs/DRAFT11-QA.md](../docs/DRAFT11-QA.md) の境界と注意も参照。

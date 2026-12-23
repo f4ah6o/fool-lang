@@ -18,6 +18,26 @@ test_C16_number_overflow_E0004 (gpu.compiler.tests.test_contract.TestContractExa
 test_C17_undefined_name_E0003_only (gpu.compiler.tests.test_contract.TestContractExamples.test_C17_undefined_name_E0003_only) ... ok
 test_C18_duplicate_function_name_E0005_at_later_name (gpu.compiler.tests.test_contract.TestContractExamples.test_C18_duplicate_function_name_E0005_at_later_name) ... ok
 test_C19_detailed_depth_and_parents_for_contract_example (gpu.compiler.tests.test_contract.TestContractExamples.test_C19_detailed_depth_and_parents_for_contract_example) ... ok
+test_all_supported_binary_operators (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_all_supported_binary_operators) ... ok
+test_bounded_for_zero_and_full_iterations (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_bounded_for_zero_and_full_iterations) ... ok
+test_for_upper_bound_is_evaluated_once (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_for_upper_bound_is_evaluated_once) ... ok
+test_gpu_plan_marks_cpu_work_as_host_only (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_gpu_plan_marks_cpu_work_as_host_only) ... ok
+test_if_else_and_early_returns (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_if_else_and_early_returns) ... ok
+test_line_comment_is_skipped_on_gpu_and_utf8_ranges_kept (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_line_comment_is_skipped_on_gpu_and_utf8_ranges_kept) ... ok
+test_two_parameters_and_local_variables (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_two_parameters_and_local_variables) ... ok
+test_undefined_name_and_unsupported_construct_are_reported (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_undefined_name_and_unsupported_construct_are_reported) ... ok
+test_unmodified_mul32_from_language_v1 (gpu.compiler.tests.test_control_flow.GpuControlFlow.test_unmodified_mul32_from_language_v1) ... ok
+test_mul32_unmodified_end_to_end (gpu.compiler.tests.test_control_wasm.TestControlEndToEnd.test_mul32_unmodified_end_to_end) ... ok
+test_injected_add (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_add) ... ok
+test_injected_comparisons (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_comparisons) ... ok
+test_injected_const_boundaries (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_const_boundaries) ... ok
+test_injected_if_else_locals (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_if_else_locals) ... ok
+test_injected_local_count_uleb_boundary (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_local_count_uleb_boundary) ... ok
+test_injected_long_body_and_export_boundaries (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_long_body_and_export_boundaries) ... ok
+test_injected_loop_br_if (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_loop_br_if) ... ok
+test_injected_many_functions_memory_export (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_many_functions_memory_export) ... ok
+test_injected_single_byte_ops (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_single_byte_ops) ... ok
+test_injected_two_functions_memory_export (gpu.compiler.tests.test_control_wasm.TestInjectedPlanEncoder.test_injected_two_functions_memory_export) ... ok
 test_DIFF01_random_single_functions_all_rule_sets (gpu.compiler.tests.test_differential.TestDifferentialValid.test_DIFF01_random_single_functions_all_rule_sets) ... ok
 test_DIFF02_random_multi_function_documents (gpu.compiler.tests.test_differential.TestDifferentialValid.test_DIFF02_random_multi_function_documents) ... ok
 test_DIFF03_long_and_deep_random (gpu.compiler.tests.test_differential.TestDifferentialValid.test_DIFF03_long_and_deep_random) ... ok
@@ -95,8 +115,8 @@ test_W15_unsupported_semantic_is_reported_not_silently_lowered (gpu.compiler.tes
 test_W16_analyze_detailed_opt_in_keeps_default_shape (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W16_analyze_detailed_opt_in_keeps_default_shape) ... ok
 
 ----------------------------------------------------------------------
-Ran 94 tests in 33.141s
+Ran 114 tests in 37.462s
 
 OK
 
-gpu.compiler: PASS (exit 0, 33.303s)
+gpu.compiler: PASS (exit 0, 37.924s)

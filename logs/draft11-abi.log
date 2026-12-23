@@ -1,0 +1,8 @@
+$ python bootstrap/tests/test_draft11_abi.py
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 1.395s
+
+OK
+
+draft11-abi: PASS (exit 0, 1.428s)

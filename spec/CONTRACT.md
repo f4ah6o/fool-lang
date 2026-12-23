@@ -100,3 +100,27 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 ### 起動と段の分離
 
 新しい最小ランナー `bootstrap/host10.mjs` は上記 ABI だけを利用し、stdin JSON（`wasm` と `cases`）または CLI（`--wasm`、`--source`、`--out`）で動作する。`bootstrap/abi.py` はその薄い Python ラッパーである。Stage 再現では `fixed_point`、`seed_free`、`semantic_host_free`、`stage_conformance` を別々の判定として記録し、全条件が成功した場合だけ「言語処理を fool 内で完結」と記載する。
+
+## Draft 11 で追加した契約
+
+### コンパイラ ABI v2（呼び出し側が scratch を渡す）
+
+正本は [docs/DRAFT11-ABI.md](../docs/DRAFT11-ABI.md)。前節の v1 は互換経路として残す。追加の export は `compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr, scratch_len) -> u32` と `scratch_required(input_len) -> u32`。`result_len`・`result_error`・`result_position` の32バイトヘッダ（オフセット0/4/8/12、16〜31予約）と、戻り値 0 成功・1 容量不足・2 ソース拒否・3 不正要求の分類は v2 でも同じ。
+
+`MAX_SOURCE_BYTES` は 4,194,304 バイト。`L <= MAX_SOURCE_BYTES` のとき `workspace_required(L) = 96 + 24L`、`scratch_required(L) = 672 + 386L`。`L > MAX_SOURCE_BYTES` では両方とも `0xffffffff` を返す。`0xffffffff` は長さではなく上限超過の通知であり、そのまま確保量に使わない。手動で `capacity` を指定しても上限超過やアドレス折り返しを受理させられない。容量不足（status 1）では `capacity >= 32` のときヘッダに必要出力長・`0xffffffff`・位置 0・状態 1 を記録する。`capacity < 32` ではヘッダを書かず、取得関数の値は未規定。status 3 はヘッダに依存できない。
+
+呼び出し側は入力・ワークスペース・scratch を互いに重ならない線形メモリ上の範囲として用意する。入力は読み取り専用、ワークスペースはヘッダと出力、scratch は中間領域専用。scratch の以前の内容（ゼロ以外を含む）に依存してはならず、コンパイラは呼び出しごとに利用する状態を初期化する。呼び出し側がメモリを事前に確保し、`compile_v2` は `memgrow` を呼ばない。成功時だけ `workspace_ptr + 32` から `result_len` バイトの Wasm を読める。出力と取得関数は次の呼び出しまたはメモリ成長まで有効なので、呼び出し側は次の呼び出し前に読み出す。入力長・ポインタ加算・scratch 長の事前検査が写す範囲は [docs/DRAFT11-ABI.md](../docs/DRAFT11-ABI.md) の「Caller obligations」と「Scratch layout」を正とする。
+
+`bootstrap/host10.mjs` は ABI v2 の export を要求し、入力・ワークスペース・scratch を8バイト整列で分離する。既存のページで足りる高水位までは成長させず、必要な場合だけ呼び出し前に一度成長させる。1回の `compile_v2` 内で線形メモリが増えればホストが ABI 違反として失敗する。`bootstrap/abi.py` はそのランチャーを呼ぶ薄い境界で、入力・ヘッダ・Wasm を解釈しない。旧 `compile` v1 は `memgrow` で毎回内部領域を確保する比較用の経路であり、host10 は暗黙に選ばない。
+
+### 配布物と純粋性の境界
+
+`python -m bootstrap.dist --out <空のリポジトリ外ディレクトリ>` は Stage2 `compiler.wasm`、S `compiler.fool`、ランチャー `launcher.mjs`、利用手順 `README.md`、`manifest.json`、`SHA256SUMS` を生成する。利用と自己再構築は Node と配布物だけで完結し、開発ツリー・Python・MoonBit・ネットワークは利用時に要らない。ビルドと `bootstrap/tests/test_distribution.py` の再構築・負の対照は [bootstrap/README.md](../bootstrap/README.md) を参照。
+
+通常ソースから五つの線形メモリプリミティブを直接・間接に呼べる現行の挙動と、同名の利用者宣言が組込みに隠れる点を [docs/DRAFT11-PURITY.md](../docs/DRAFT11-PURITY.md) に記録した。これは仕様変更の採用ではない。`program` / `compiler` の明示的な能力分離は提案であり、既定の `compile` / `compile_v2` の意味と Stage 経路は維持する。判断待ちの間、通常プログラムの純粋性を名前の検査だけから保証したとは記載しない。
+
+### GPU 制御フロー経路と容量モデルの証明
+
+`gpu.compiler.control_ir(source, rules)` は GPU の制御フローフロントが生ソースを型付き Wasm 風命令列にする追加 API。`gpu.compiler.control_wasm` の `encode_plan_gpu(plan, engine)`・`wasm_plan_control(source, rules)`・`wasm_module_control(source, rules)` は、その計画から GPU で命令長・排他オフセット・命令バイト・locals・セクション枠を含むモジュールを符号化する。既存の `analyze` / `wasm_plan` / `wasm_module` の式関数経路は維持する。計画の形・受理範囲・診断は [docs/DRAFT11-GPU-CONTROL-IR.md](../docs/DRAFT11-GPU-CONTROL-IR.md) を正とし、CPU の一般の受理範囲や `S` 全体の GPU セルフホストとは区別する。実 GPU の対象は未加工 `mul32` と境界ケースで、呼び出しを含む `v1.fool` 全体、`else if`、8 local スロット超は未対応である。
+
+`proofs/CapacityBounds.lean` は `workspace_required` / `scratch_required` の Lean `Nat` モデルについて、上限内の u32 収束と上限超過の sentinel を証明する。Wasm 実装との対応は実 export に対する独立 QA の算術検査であり、証明から自動的に得られるものではない。[proofs/README.md](../proofs/README.md) §6 と [spec/TRACE.md](TRACE.md) を参照。

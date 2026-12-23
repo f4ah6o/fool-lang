@@ -104,3 +104,27 @@ Draft 09 の次版は字句・構文の一部と Wasm 生成の一部を fool �
 fool の v0 は読み取り専用 `[u32]` 引数とローカル変数だけでは動的なトークン表、構文木、命令列、スコープ表を構築できない。そこで C0 と次版コンパイラの双方に、線形メモリをバイトアドレスで読み書きする `mload8`、`mstore8`、`mload32`、`mstore32` と、内部作業領域を確保する `memgrow(pages)` の五つの汎用プリミティブを追加した。これらは言語処理の判断を持たず、観測可能な共有可変状態は Wasm の線形メモリだけである。C0 に v1 固有の構文や型規則は追加しない。コンパイラは `memgrow` で得た内部作業領域にトークン表、構文木、コード列、リンク用の一時データを置き、呼び出し元の `workspace_ptr` には結果ヘッダと出力 Wasm だけを書く。これにより、容量不足の判定を出力長だけで行える。
 
 ホストとコンパイラの間の契約は [docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md) に定める。ワークスペースは呼び出しごとに先頭から再利用し、ヘッダと出力の寿命は次の呼び出しまたはメモリ成長までとする。旧 `host.mjs` は比較と回帰のため残し、新経路は旧ホストを import せず、失敗時に暗黙のフォールバックをしない。Stage の再現では、バイト一致する固定点、C0 なしの再構築、旧 JS 言語処理なしの再構築、各段の適合性を別々に判定する。全条件が揃うまで「言語処理を fool 内で完結」と記載しない。
+
+## 12　中間領域を呼び出し側の scratch にして反復の高水位を安定させる（Draft 11）
+
+Draft 10 の `compile` v1 は呼び出しのたびに `memgrow` で内部領域を追加し、再利用しなかった。同じインスタンスでソースを処理し続けると、結果が正しくてもページが呼び出し回数に比例して増える。そこで v2 は `compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr, scratch_len)` を追加し、呼び出し側が中間領域の寿命と容量を管理する。入力・ワークスペース・scratch は互いに重ならず、入力を読み取り専用に保つ。scratch は前回の内容が何であっても毎回初期化し、出力と取得関数の有効期間は次の呼び出しまたはメモリ成長までとする。
+
+`MAX_SOURCE_BYTES = 4,194,304` を ABI の受理上限にし、`workspace_required` と `scratch_required` は上限超過を `0xffffffff` で通知する。v1 の `96 + 24n` が n = 178,956,967 で u32 に折り返す問題を上限と事前検査で避ける。上限内では `96 + 24L` と `672 + 386L` が全レイアウトを覆う。Lean の [CapacityBounds.lean](../proofs/CapacityBounds.lean) はこの算術モデルを証明し、実 export との一致は独立 QA が検査する（[DRAFT11-ABI.md](../docs/DRAFT11-ABI.md)）。
+
+ホスト `host10.mjs` は通常の単一モジュール処理を v2 に移し、足りないページだけを呼び出し前に確保する。呼び出し中は成長させない。旧 `compile` は互換のため残すが、host10 のフォールバックにはしない。文書モードの別契約や旧 API の戻り値を変更せず、撤去条件は別判断とする。容量不足では、ヘッダに余裕がある場合だけ必要長を残し、`capacity < 32` ではヘッダを書かない。不正要求はヘッダを書かずに status 3 を返す。
+
+## 13　線形メモリプリミティブの能力分離は提案であり、既定の言語意味を変えない（Draft 11・判断待ち）
+
+`mload8`・`mstore8`・`mload32`・`mstore32`・`memgrow` はコンパイラ自身の構築に必要だが、通常ソースでも直接・間接に呼べる。書き込みは後続呼び出しに残り、同じ引数でも結果が変わり得る。同名の利用者関数は宣言できるが、呼び出しは組込みに隠れて利用者関数へ届かない。これは現在の挙動の測定であり、純粋性の契約として採用したものではない（[DRAFT11-PURITY.md](../docs/DRAFT11-PURITY.md)）。
+
+通常プログラム用の `program` と自己構築用の `compiler` を呼び出し側が明示する別入口を設け、名前解決後の直接・推移的な呼び出しを検査する案を記録した。ファイル名や S のハッシュによる特例は使わない。プリミティブの撤去、利用者宣言と組込みの名前衝突、既存ソースの互換性は Astra の判断待ちである。既定の `compile` / `compile_v2` の意味、Stage 生成、配布物は判断待ちの間も変えない。
+
+## 14　配布物は成果物だけを別ディレクトリで実行して確かめる（Draft 11）
+
+`bootstrap.dist` は同じ S から Stage1/2/3 を作り、Stage2 と S を `compiler.wasm`・`compiler.fool` として保存する。ランチャーは `launcher.mjs` の名前で同梱し、利用説明・manifest・SHA-256 を足す。配布物の利用には Node だけを要求し、開発ツリーの Python・MoonBit・旧ホスト・ネットワークを使わない。再構築は同梱の Stage2 に同梱 S を入力し、Stage2/Stage3 の生バイト一致と未見プログラムの実行を確認する。manifest と各 Stage のサイズ・ハッシュはビルドごとの記録であり、固定期待値にしない。CI の成果物は保存期間内の確認用で、GitHub のリリース公開はこの判断に含めない。
+
+## 15　GPU 制御フローは既存の式関数経路と分け、実 GPU の結果と限界を分ける（Draft 11）
+
+既存の `analyze` / `wasm_plan` / `wasm_module` は式関数の契約を維持する。追加の `control_ir` は GPU で生ソースを字句・構文・型検査し、型付きの Wasm 風命令列にする。`control_wasm` はその計画を受け、命令長・オフセット・命令バイト・locals・セクション枠を GPU で生成する。共有表現は [DRAFT11-GPU-CONTROL-IR.md](../docs/DRAFT11-GPU-CONTROL-IR.md)、分担と API は [gpu/compiler/README.md](../gpu/compiler/README.md) を参照。
+
+この経路は `language/v1.fool` の未加工 `mul32` を実 GPU の Apple M4 / Metal で処理し、37 命令から 116 bytes の Wasm を生成、独立 CPU 参照とのバイト一致、`wasm-validate`、Node の 1,200 組の検算で確かめた。注入計画の GPU 符号化試験と実 GPU のエンドツーエンドは別の判定とする。GPU が受理する文法は CPU や bootstrap と同一ではなく、`v1.fool` 全体の呼び出し、`else if`、8 local スロット超は未対応、診断も粗い。確認範囲は [gpu/compiler/README.md](../gpu/compiler/README.md) と [docs/STATUS.md](../docs/STATUS.md) を正とする。`S` 全体の GPU セルフホストも別目標である。

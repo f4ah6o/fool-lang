@@ -5,7 +5,45 @@
 次に [Node ホスト](host.mjs) がその Wasm をロードし、入力ソースを UTF-8 の1バイトにつき1語で渡す。
 ホストは CPU フロントエンドや独立の出力器を呼ばない。
 
-Draft 10 では、コンパイル全体を [driver.fool](driver.fool) が行い、[host10.mjs](host10.mjs) が ABI（[docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md)）経由で呼ぶ。この文書の「Stage1/2/3 再現ランナー」より前の `host.mjs` と `bootstrap.run` の記述は、旧経路（Draft 09 まで）の比較用である。Stage の再現は次節以降を参照。
+Draft 10 では、コンパイル全体を [driver.fool](driver.fool) が行い、[host10.mjs](host10.mjs) が ABI（[docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md)）経由で呼ぶ。Draft 11 の host10 と Stage 経路は ABI v2（[docs/DRAFT11-ABI.md](../docs/DRAFT11-ABI.md)）に移った。この文書の「Draft 11 の ABI v2・高水位・配布物」と「Stage1/2/3 再現ランナー」の記述を新経路の基準とし、それより前の `host.mjs` と `bootstrap.run` の記述は旧経路（Draft 09 まで）の比較用である。
+
+## Draft 11 の ABI v2・高水位・配布物
+
+コンパイラの通常入口は `compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr, scratch_len)` と `scratch_required(input_len)`。正本は [docs/DRAFT11-ABI.md](../docs/DRAFT11-ABI.md)、共有契約は [spec/CONTRACT.md](../spec/CONTRACT.md) の Draft 11 節。`MAX_SOURCE_BYTES = 4,194,304`、上限内では `workspace_required(L) = 96 + 24L` と `scratch_required(L) = 672 + 386L`、上限超過は両方 `0xffffffff`。旧 `compile` v1 は既存ホストの互換用に残すが、通常の host10 は v2 だけを使う。
+
+`host10.mjs` は入力を `[0, L)`、ワークスペースを8バイト整列した `align8(L)` から、scratch をその直後から置く。入力を書き換えず、呼び出し前に必要なページだけを高水位まで成長させる。同じインスタンスの後続ケースが既存ページに収まるなら `memory.grow` しない。呼び出し中に線形メモリが増えれば失敗として扱う。各呼び出しは scratch を初期化し、呼び出し側の汚れたデータを前提にしない。`abi.py` はソース・ヘッダ・Wasm を解釈しない薄い Python ラッパー。旧 `host.mjs` は文書モードの probe にだけ残し、失敗時のフォールバックにしない。
+
+```sh
+# ソースをコンパイルして実行（ランチャー名はリポジトリ内では host10.mjs）
+node bootstrap/host10.mjs --wasm /path/to/compiler.wasm --source hello.fool --out hello.wasm
+node -e 'const m=new WebAssembly.Instance(new WebAssembly.Module(require("node:fs").readFileSync("hello.wasm"))).exports; console.log(m.hello(41))'
+# テスト定義（実測件数は実行ログと docs/STATUS.md）
+python -m unittest -v bootstrap.tests.test_draft11_abi bootstrap.tests.test_host10 bootstrap.tests.test_stage
+python -m unittest -v bootstrap.tests.test_purity
+```
+
+### 配布物を一つのコマンドで作る
+
+リポジトリのルートで、開発環境の Python・C0 ビルド・Node を使う。出力先はリポジトリ外の存在しないか空のディレクトリでなければ拒否する。
+
+```sh
+.venv/bin/python -m bootstrap.dist --out /tmp/fool-dist-draft11
+.venv/bin/python bootstrap/tests/test_distribution.py -v
+```
+
+配布物は Stage2 `compiler.wasm`（ABI v2）、同梱 S `compiler.fool`、最小ランチャー `launcher.mjs`、利用手順 `README.md`、`manifest.json`、`SHA256SUMS` の6ファイル。ビルド中に Stage2 が S を再コンパイルし Stage2=Stage3 の生バイト一致を確かめ、未見の小プログラムをコンパイル・実行する。各 Stage のサイズとハッシュは manifest が正本で、ここでは固定期待値にしない。利用側は配布物だけを別ディレクトリへコピーし、Node で以下を実行できる。
+
+```sh
+cd /tmp/fool-dist-draft11
+node launcher.mjs --wasm compiler.wasm --source hello.fool --out hello.wasm
+node launcher.mjs --wasm compiler.wasm --source compiler.fool --out rebuilt.wasm
+cmp compiler.wasm rebuilt.wasm && echo 'Stage2 == Stage3: identical bytes'
+shasum -a 256 -c SHA256SUMS   # sha256sum -c SHA256SUMS でもよい
+```
+
+配布物の利用と自己再構築に Python・MoonBit・旧ホスト・ネットワークは要らない。`test_distribution.py` は 11 件で、別ディレクトリの Node だけの再構築、未見実行、1 インスタンスの混合ケース、欠損・破損・ハッシュ不一致・開発ツリー参照を拒否する負の対照を検査する。CI は配布物を `fool-dist-draft11` の Actions 成果物としてアップロードする。取得方法は Actions の当該 Run の成果物から。実効結果と未達は [docs/STATUS.md](../docs/STATUS.md)。
+
+Draft 11 のローカル確認では、配布テスト **11 tests OK**、独立 QA の空ディレクトリ再構築も Stage2 と Stage3 が **85,233 bytes** の生バイト一致。全群の最終検証と CI の実行は lead が行い、成功状態は [docs/STATUS.md](../docs/STATUS.md) の実行節を参照する。
 
 | 処理 | v0 が決めるもの | ホストに残るもの |
 |---|---|---|
@@ -47,9 +85,9 @@ python -m unittest -v test_integration.Bootstrap
 - Stage2 = Stage1(S): Stage1 の Wasm に同じ S を入力する。
 - Stage3 = Stage2(S): Stage2 の Wasm に同じ S を入力する。
 
-Stage2/3 の単一モジュール成果物は、前段の Wasm を Draft 10 最小ランチャー
+Stage2/3 の単一モジュール成果物は、前段の Wasm を最小ランチャー
 [host10.mjs](host10.mjs)（Python からは [abi.py](abi.py)）の stdin JSON に渡して生成する。
-ホストは UTF-8 バイト列の受け渡し、入力・workspace の確保、`compile` の起動、
+ホストは UTF-8 バイト列の受け渡し、入力・workspace・scratch の確保、`compile_v2` の起動、
 status・ヘッダ・出力の転送、エラー表示だけを行い、トークン・構文木・演算子・
 Wasm 命令を解釈しない。CPU フロントエンドや入れ子 IR は入力に使わない。
 
@@ -67,7 +105,7 @@ probe にだけ使い、Stage 成果物には使わない。probe は S が `dri
 python3 -m bootstrap.stage                      # 新しい一時ディレクトリに出力
 python3 -m bootstrap.stage --out /tmp/fool-stage-run1
 python3 -m bootstrap.stage --json               # manifest.json を標準出力へ
-python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（28件）
+python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（定義 28 件）
 ```
 
 - `--out` はリポジトリ外の、存在しないか空のディレクトリでなければならない。
@@ -86,10 +124,10 @@ python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（
 |---|---|
 | `manifest.json` | schema `fool-stage-manifest/2`。S・規則・部品・ホスト依存のハッシュ、各段のコマンドと試行、成果物、最初の失敗、Stage2/3 比較、4つの個別判定。 |
 | `report.md` | 上記の日本語要約。 |
-| `launcher/host10.mjs` | 新 ABI 用ランチャーの隔離コピー（このディレクトリにはこれだけ）。 |
+| `launcher/host10.mjs` | ABI v2 用ランチャーの隔離コピー（このディレクトリにはこれだけ）。 |
 | `stage1/stage1.wasm` | Stage1 の成果物。 |
-| `stage2/stage2.wasm` | Stage2 の単一コンパイラ Wasm（Draft 10 ABI 経由で生成）。 |
-| `stage3/stage3.wasm` | Stage3 の単一コンパイラ Wasm（Draft 10 ABI 経由で生成、Stage2 と生バイト一致が `fixed_point`）。 |
+| `stage2/stage2.wasm` | Stage2 の単一コンパイラ Wasm（ABI v2 経由で生成）。 |
+| `stage3/stage3.wasm` | Stage3 の単一コンパイラ Wasm（ABI v2 経由で生成、Stage2 と生バイト一致が `fixed_point`）。 |
 | `stage2/partial_document/*.wasm` | 旧 host の文書モードで失敗前に得られた宣言単体のモジュール（現在 `op_rows`・`op_at`）。 |
 
 各段の記録には、実際の実行コマンド（Stage1 は C0 実行ファイルと S を argv[1] で
@@ -114,20 +152,13 @@ Node・`wasm-validate`・MoonBit・Python の版、`host.mjs`・`host10.mjs`・`
 すべて通った場合だけ `success` になる。`self_hosted` は `overall_status=success` かつ
 4判定すべて `ok` のときだけ `true` である。
 
-### 現在の実測（Draft 10 D 時点: 全判定 ok）
+### 現在の実測
 
-`python3 -m bootstrap.stage --json` の実測は次の通りである（終了コード 0）。
+Draft 11 の manifest は `python -m bootstrap.stage --out <空ディレクトリ> --json` で作り、各段の `bytes`・`sha256`・`wasm_validate`、Stage2/3 比較、4つの個別判定を読む。S・Stage のサイズとハッシュは実装の進行で変わるため、ここに固定しない。実際に取得した値・実行環境・未達は [docs/STATUS.md](../docs/STATUS.md) に記録する。Draft 10 の Stage 記録はその過去節に残した。
 
-| 段 | 状態 | 実測 |
-|---|---|---|
-| Stage1 = C0(S) | 成功 | `stage1/stage1.wasm` 55,677 bytes、`wasm-validate` 成功、smoke（新 ABI でコンパイルし Node で `f(3)` 実行）→ 4。 |
-| Stage2 = Stage1(S) | 成功 | 単一モジュール経路（host10.mjs）: `stage2/stage2.wasm` 84,109 bytes、`wasm-validate` 成功、smoke → 4。文書 probe（旧 host.mjs）は byte 1131 で失敗として記録。 |
-| Stage3 = Stage2(S) | 成功 | 単一モジュール経路（host10.mjs）: `stage3/stage3.wasm` 84,109 bytes、`wasm-validate` 成功、smoke → 4。文書 probe は同様に byte 1131。 |
-| Stage2/3 比較 | 一致 | 84,109 bytes、生バイト一致（`fixed_point=ok`、`first_byte_mismatch` は `null`）。 |
-| 適合試験 | 成功 | Stage1/2/3 各 16/16 ケース。`seed_free`・`semantic_host_free` も `ok`、`self_hosted=true`。 |
+## Draft 10 の実測（過去）
 
-S は 317,158 bytes（Draft 10 D 実測時点。S の sha256 は manifest の `source.S.sha256` を参照）。
-数値は実装の進行で変わるため、固定期待値ではなく実行ごとの manifest を正とする。
+当時は Stage1 55,677 bytes、Stage2/Stage3 84,109 bytes で生バイト一致、S 317,158 bytes、4判定すべて `ok` だった。旧 Stage2/3 は Draft 10 の `compile` v1 で生成されていた。現在の Stage と比較する固定期待値には使わない。
 
 ## Draft 09 C 統合: 複数宣言・呼び出し・単一モジュール
 

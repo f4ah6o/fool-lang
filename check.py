@@ -95,10 +95,14 @@ def main():
     run('stage', [PY, 'bootstrap/tests/test_stage.py'], base)
     run('host10', [PY, 'bootstrap/tests/test_host10.py'], base)
     run('draft10-qa', [PY, 'bootstrap/tests/test_draft10_qa.py', '--require'], base)
+    run('bootstrap-purity', [PY, 'bootstrap/tests/test_purity.py'], base)
+    run('draft11-abi', [PY, 'bootstrap/tests/test_draft11_abi.py'], base)
+    run('distribution', [PY, 'bootstrap/tests/test_distribution.py'], base)
+    run('draft11-qa', [PY, 'bootstrap/tests/test_draft11_qa.py'], base)
     for pkg, needs in [('frontend', base), ('tooling', base), ('gpu.compiler', (*base, 'adapter'))]:
         run(pkg, [PY, '-m', 'unittest', 'discover', '-v', '-s', pkg.replace('.', '/')+'/tests', '-t', '.'], needs)
     run('targets', [PY, '-m', 'targets.test_targets'], base)
-    for path in ('Mul32', 'RedAt', 'GeneratedExamples'):
+    for path in ('Mul32', 'RedAt', 'GeneratedExamples', 'CapacityBounds'):
         run(path, ['lean', 'proofs/'+path+'.lean'], ['lean'])
     run('FlatIRRoundTrip', ['bash', '-c', 'tmp=$(mktemp -d); trap \'rm -rf "$tmp"\' EXIT; lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean && LEAN_PATH="$tmp" lean -o "$tmp/IrSemantics.olean" proofs/IrSemantics.lean && LEAN_PATH="$tmp" lean proofs/FlatIRRoundTrip.lean'], ['lean'])
     run('integration', [*unit, 'test_integration.Bootstrap', 'test_integration.Editor'], base)

@@ -1,4 +1,75 @@
-# 統合記録 ｜ 草案10（2026-12-23）
+# 統合記録 ｜ 草案11（2026-12-23）
+
+実行基点はリポジトリ直下。Draft 11 は、Draft 10 の固定点を保ったまま、ABI v2 と host10 の高水位再利用、Node だけの配布物、容量モデルの Lean 証明を追加し、実 GPU の Apple M4 / Metal で未加工 `mul32` から完成 Wasm と Node 実行までを通した。数値・ハッシュは実行ごとの manifest とレポートを正とし、固定期待値にしない。Draft 10 の記録は下の過去節に残した。
+
+## 到達と未達
+
+| 項目 | 到達（実装または実測） | 未達・境界 |
+|---|---|---|
+| ABI v2・容量の事前検査 | `compile_v2(input, workspace, scratch)` と `scratch_required`、`MAX_SOURCE_BYTES = 4,194,304`、上限超過の `0xffffffff`。旧 `compile` は互換のため残す。正本は [DRAFT11-ABI.md](DRAFT11-ABI.md) | 呼び出し側が入力・ワークスペース・scratch を非重複・有効な線形メモリ内に配置する契約。v1 は毎回 `memgrow` で成長する。文書モードの独立宣言契約は変えない |
+| 同じインスタンスの反復 | host10 は v2 だけを使い、呼び出し前に足りないページだけを確保。scratch を毎回初期化し、呼び出し中の成長を拒否。独立 QA は同一インスタンスの混合 **1,227 回**を新規インスタンスと照合し、1 ページのまま最大通過後の **1,209 回**も不増。詳細は [docs/DRAFT11-QA.md](DRAFT11-QA.md) と [実測レポート](../logs/draft11-qa-report.json) | 一般の入力の正当性や時間の上限を主張しない。使用領域は実装の上限式に従う |
+| Node だけの配布物・自己再構築 | `bootstrap.dist` が Stage2 `compiler.wasm`、S `compiler.fool`、`launcher.mjs`、`README.md`、manifest、SHA-256 を生成。配布テストと独立 QA が別ディレクトリの再構築・未見実行・負の対照を検査 | ビルドには開発環境の Python・C0・MoonBit・Node が必要。成果物は全入力の正しさの証明ではない。CI の成果物取得と実結果は下の実行節 |
+| 純粋性・能力分離 | 直接・間接の線形メモリ副作用、memgrow、組込みのシャドウを特徴付け。`test_purity.py` は 8 tests OK。ADR §13 に `program` / `compiler` 案 | **提案は未実装で Astra の判断待ち**。既定の `compile` / `compile_v2` と Stage の意味は変えない。名前だけの検査で通常ソースの純粋性を保証しない |
+| Lean 容量モデル | [CapacityBounds.lean](../proofs/CapacityBounds.lean) を Lean 4.24.0 の実カーネルで検査、3 定理、`sorry` なし。公理と範囲は [proofs/README.md](../proofs/README.md) §6 | 証明は Lean の `Nat` モデル。Wasm 実装の対応・割当・メモリ安全・全入力のコンパイル正しさは独立の範囲 |
+| GPU 制御フロー・mul32 | 実 GPU の `control_ir` から `control_wasm` まで、未加工 `mul32`（153 bytes）を 37 命令・13 dispatch で **116 bytes** の Wasm にし、独立参照とバイト一致、`wasm-validate` 成功、Node で 1,200/1,200 組一致。独立 QA は別に 1,110/1,110 組一致。`gpu.compiler` 114 tests OK。仕様は [DRAFT11-GPU-CONTROL-IR.md](DRAFT11-GPU-CONTROL-IR.md) | 実機確認は抽出した未加工 `mul32` と境界ケース。`v1.fool` 全体（呼び出し）、`else if`、8 local スロット超は未対応。診断は粗い。S 全体の GPU セルフホストは未達 |
+| CPU フロント・編集支援 | Draft 10 の式関数範囲を維持 | CPU・LSP・Formatter・Linter は S 全体を受理しない。GPU 制御経路が CPU の受理範囲を広げるわけではない |
+
+## 今回の実測（2026-12-23、ローカルの作業ツリー）
+
+### Stage と固定点
+
+最終 manifest（`/tmp/fool-final-stage.json`、終了値 0、schema `fool-stage-manifest/2`）で確認した。manifest は実行ごとに生成される記録で、追跡された凍結ログや入力を上書きしない。
+
+| 段 | 生成元 | サイズ | SHA-256 |
+|---|---|---:|---|
+| S | `bootstrap.compiler_source()`（6,827 行） | 324,257 bytes | `c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446` |
+| Stage1 | C0(S) | 56,423 bytes | `5b8e231a24e0eb50e243db535b59a898d87a00a983364df4a2660c17aa4d468c` |
+| Stage2 | Stage1(S) | 85,233 bytes | `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72` |
+| Stage3 | Stage2(S) | 85,233 bytes | `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72` |
+
+`overall_status=success`、`self_hosted=true`。`fixed_point`・`seed_free`・`semantic_host_free`・`stage_conformance` はすべて `ok`。各段の `wasm-validate` は成功。Stage2/3 は同じ S から v2 の host10 経路で別々に生成し、生バイト一致。Stage1 の生成に C0 を使うが、Stage2/3 の言語処理には C0・MoonBit・旧 host.mjs を使わない。S のサイズ・ハッシュは固定期待値にはしない。
+
+### 回帰試験と Lean
+
+件数は試験定義と実際の unittest 出力を区別して記録する。スキップや未実行を PASS に数えない。
+
+| 入口 | ローカル実行の結果（実測） | 対象 |
+|---|---|---|
+| `bootstrap.tests.test_draft11_abi` | 13 tests、OK、終了値 0 | 上限・sentinel、汚れた scratch、再利用、小→大→小、過小容量、手動 capacity 迂回、v1 の区別、host10 |
+| `bootstrap.tests.test_purity` | 8 tests、OK、終了値 0 | 直接・間接の副作用、memgrow、利用者宣言と組込みのシャドウ、S の五プリミティブ使用 |
+| `bootstrap.tests.test_host10` | 58 tests、OK、終了値 0 | モック、実ドライバ、CLI、隔離実行、v2 高水位。WABT 不在ではモックの検証 1 件を skip する条件付き定義 |
+| `bootstrap.tests.test_stage` | 28 tests、OK、終了値 0 | Stage 判定とテストダブル |
+| `lean proofs/CapacityBounds.lean` | 実カーネル、終了値 0 | 3 定理。依存公理と範囲は proofs/README.md §6 |
+| `bootstrap/tests/test_distribution.py` | 11 tests、OK、終了値 0 | 配布物の内容、Node だけの再構築・未見実行、負の対照。独立 QA も Stage2 85,233 bytes の一致を確認 |
+| `bootstrap/tests/test_draft11_qa.py` | 11 tests、OK（78.178 秒、skip なし、終了値 0）。83 長さの容量照合、混合 1,227 回、配布物再構築、GPU 1,110 組。詳細は [docs/DRAFT11-QA.md](DRAFT11-QA.md) と [レポート](../logs/draft11-qa-report.json) | 独立モデル、再利用、容量ガード、配布物、実 GPU の制御 Wasm |
+| `bootstrap.tests.test_draft10_qa` | 22 tests、OK | Draft 10 の独立 QA 回帰 |
+| `gpu.compiler`（実 GPU） | 114 tests、OK | 式関数経路 94、[制御計画符号化](../gpu/compiler/tests/test_control_wasm.py) 11（注入 10 + 未加工 `mul32` エンドツーエンド 1）、制御フロー境界 9 |
+
+### 最終 CI
+
+CI は必須 CPU 群に純粋性・ABI v2・独立 QA・配布テスト・容量 Lean 証明を含め、配布物を Actions の `fool-dist-draft11` としてアップロードする。任意の実 GPU ジョブには `test_control_wasm` を追加した。**この文書同期時点では `check.py` 全群は実行中で、push 前なので Draft 11 の Actions の成功・任意実 GPU ジョブの実行結果は未確認**。Draft 10 の Run は流用しない。
+
+<!-- DRAFT11_FINAL_CI_URL -->
+
+### 実 GPU の mul32（Apple M4 / Metal / IntegratedGPU）
+
+対象は [language/v1.fool](../language/v1.fool#L88-L96) の未改変 `mul32` 宣言（153 bytes、SHA-256 `1370c01339d141343a61d7b7dc9b687dde91e967cf86fdeafc1930fe716099cc`）。実 GPU の `control_ir` は 37 個の型付き命令を返し、GPU の lowering が命令長・バイト・locals・セクション枠を含む **116 bytes** の完成モジュール（SHA-256 `990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2`）を書いた。13 dispatch、`wasm-validate` 成功、独立 CPU 参照とバイト一致。Node/V8 は任意精度積の下位 32 ビットと **1,200/1,200 組**一致（E の証跡）、独立 QA は別に **1,110/1,110 組**一致。証跡は [GPU 制御 Wasm の記録](../gpu/compiler/results/draft11-e-gpu-control-wasm.md) と [生データ](../gpu/compiler/results/draft11-e-gpu-control-wasm.json)、[GPU が書いた Wasm](../gpu/compiler/results/draft11-mul32-gpu.wasm)、[CPU 独立参照](../gpu/compiler/results/draft11-mul32-cpu-reference.wasm)、[再現スクリプト](../gpu/compiler/results/draft11-measure-control-wasm.py)。
+
+実機の壁時計（転送込み）は初回 6,034.0 ms（フロント 5,664.3 + エンコーダ 369.7）、ウォーム中央値 36.13 ms（最小 34.34、最大 40.79）。速度向上は主張せず、GPU ハードウェアタイムスタンプも使っていない。既存の式関数 API は変更せず、実機確認したのは別の追加経路。実 GPU で確認した境界は、コメント、複数引数、locals/代入、早期 return を含む if/else、0 回/全 32 回の for、local を変えても上限を 1 回だけ評価、演算子・比較。例: `if_else` [7,9,9]、`for_zero` [0]、`for_32` [496]、`ops` [3,0,0]、`cmp` [3,3,3,3]。
+
+**未達・限界**: `v1.fool` 全体は関数呼び出しを含むため対象外（抽出した未改変 `mul32` が対象）。`else if` は検証済み部分集合に含めない。関数の local スロット（引数・let・for 変数・隠れた上限一時を含む）は最大 8。型の誤用・重複名は理想の E0002/E0005 ではなく E0003/E0001 に粗く割り当てることがある。ソフトウェア GPU アダプタは未実行、任意の実 GPU CI ランナーは未接続見込みで成功扱いしない。S 全体の GPU セルフホストは未達。仕様の差分は [GPU 制御 IR](DRAFT11-GPU-CONTROL-IR.md)。
+
+### 確認環境
+
+macOS 26.5.2、arm64、Apple M4、論理 CPU 10、Python 3.13.18、Node 26.15.1、wasm-validate 1.0.42、moon 0.1.20261126 / moonc v1.0.0-rc1+3c0520448、Lean 4.24.0、wgpu 0.33.0、NumPy 2.5.5。アダプタは Metal、Apple M4、IntegratedGPU。版は実行時に実コマンドで確認した。GPU アダプタの種別とソフトウェアアダプタ／GPU 不在の結果は別に扱う。
+
+### 文書とリンク
+
+[docs/DRAFT11-ABI.md](DRAFT11-ABI.md)・[PURITY](DRAFT11-PURITY.md)・[QA](DRAFT11-QA.md)・[GPU 制御 IR](DRAFT11-GPU-CONTROL-IR.md) を各担当の正本とする。ローカルの `qa/check_links.py --all-files` は Markdown 33 ファイル・相対リンク 407 件を成功で通過した。全群の最終検証・push・Actions は lead の実行を正とし、Draft 10 の CI の成功は Draft 11 の証拠に流用しない。
+
+## Draft 10 の記録（過去）
+
+### Draft 10 統合記録（2026-12-23、過去）
 
 実行基点はリポジトリ直下、ブランチは `main`。Draft 10 の基準は `bc865f3e026f6996d63af77a77174f55f7134469` である。この文書は 2026-12-23 に検証し、main へ push した Draft 10 の記録である。Draft 09 までの到達点は「Draft 09 までの到達点（過去）」に分けて残す。`logs/summary.json` は Draft 10 の最終 `check.py` 実行（31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0）の内容である。
 

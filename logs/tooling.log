@@ -45,8 +45,8 @@ test_reversed_range_is_rejected_not_swapped (tooling.tests.test_positions.RangeE
 test_utf16_range_edit_after_emoji (tooling.tests.test_positions.RangeEditTests.test_utf16_range_edit_after_emoji) ... ok
 
 ----------------------------------------------------------------------
-Ran 43 tests in 7.549s
+Ran 43 tests in 7.488s
 
 OK
 
-tooling: PASS (exit 0, 7.597s)
+tooling: PASS (exit 0, 7.535s)

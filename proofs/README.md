@@ -1,4 +1,4 @@
-# proofs（Lean 4 による検証。§1–3 は Draft 08 まで、§4 `IrSemantics.lean` は Draft 09、§5 `FlatIRRoundTrip.lean` は Draft 10 担当 G）
+# proofs（Lean 4 による検証。§1–3 は Draft 08 まで、§4 `IrSemantics.lean` は Draft 09、§5 `FlatIRRoundTrip.lean` は Draft 10 担当 G、§6 `CapacityBounds.lean` は Draft 11）
 
 Lean 4.24.0（`.cache/lean/bin/lean`、arm64-apple-darwin）で検査した。
 Mathlib は使わず、Lean コアの `Init.Data.BitVec.Basic` と標準 Nat 補題だけを使う。
@@ -11,6 +11,7 @@ export PATH=$PWD/.cache/lean/bin:$PATH
 lean proofs/Mul32.lean              # 終了コード 0
 lean proofs/RedAt.lean              # 終了コード 0
 lean proofs/GeneratedExamples.lean  # 終了コード 0
+lean proofs/CapacityBounds.lean     # 終了コード 0（Draft 11）
 .venv/bin/python -m targets.test_targets   # 上記 3 ファイルもコンパイルして検査
 .venv/bin/python -m targets.gen_proofs     # GeneratedExamples.lean を再生成
 
@@ -398,3 +399,39 @@ LEAN_PATH=/tmp/fool-lean-olean lean proofs/FlatIRRoundTrip.lean   # 終了値 0
 出力は [logs/FlatIRRoundTrip.lean.log](logs/FlatIRRoundTrip.lean.log) と同じ。
 `check.py` と CI の `FlatIRRoundTrip` 群は、一時ディレクトリに二つの olean を作ってから
 同じコマンドを実行する。
+
+## 6. `CapacityBounds.lean` — ABI v2 の容量計算モデル（Draft 11）
+
+[CapacityBounds.lean](CapacityBounds.lean) は `docs/DRAFT11-ABI.md` の
+`workspace_required` と `scratch_required` の算術モデルを Lean の `Nat` で定義し、
+受理上限 `maxSourceBytes = 4,194,304` 以下では両者が u32 に収まって折り返さないこと、
+上限超過では両者が `0xffffffff` を返すことを示す。境界の具体値
+（`0`、`178956967`、`178956968`、`4294967295`、`maxSourceBytes`）も `by decide` で検査する。
+
+`#print axioms` の出力（Lean 4.24.0、実行して確認）:
+
+| 定理 | 内容 | 依存公理 |
+|---|---|---|
+| `workspaceRequired_lt_u32` | `L ≤ maxSourceBytes` なら `workspaceRequired L < 2^32` | `[propext, Quot.sound]` |
+| `scratchRequired_lt_u32` | `L ≤ maxSourceBytes` なら `scratchRequired L < 2^32` | `[propext, Quot.sound]` |
+| `over_limit_is_sentinel` | `L > maxSourceBytes` なら両方 `0xffffffff` | なし |
+
+`sorry`・`admit`・独自公理は無い。`over_limit_is_sentinel` は依存公理なしで、
+他の二つは `if` の分岐に現れる標準的な `propext`・`Quot.sound` のみに依存する。
+
+### 範囲（証明していないこと）
+
+- 証明対象は Lean 内の `Nat` モデルである。`bootstrap/driver.fool` の Wasm 実装が同じ値を
+  計算することは証明していない。実装との一致は `bootstrap/tests/test_draft11_abi.py` と
+  `bootstrap/tests/test_draft11_qa.py` が実際の Wasm export に対して検査する。
+- 線形メモリの割り当て、`memgrow` の成否、入出力ポインタの重なり禁止、コンパイル結果の
+  正しさは対象外である。
+- `scratch_required = 672 + 386*L` がレイアウト全体を覆うという算術上の上界は
+  `docs/DRAFT11-ABI.md` と `bootstrap/driver.fool` のコメントで導出し、テストで実測する。
+
+再現コマンド:
+
+```sh
+export PATH="$PWD/.cache/lean/bin:$PATH"
+lean proofs/CapacityBounds.lean     # 終了値 0
+```

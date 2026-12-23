@@ -4,7 +4,7 @@ v0.2 草案 08 ｜ 2026-12-23 ｜ リポジトリ正常化と P1 回帰の照合
 
 草案 08 は草案 07 の本文と過去の実測記録を保持したまま、実装と照合した現在の到達点を第 19 節に追加する。
 第 1〜18 節の数値や判断は当時の記録であり、今回の再実行値で上書きしない。
-草案 09 と草案 10 の到達点は第 20 節と第 21 節に追加し、第 1〜19 節の当時の記録は上書きしない。
+草案 09・草案 10 の到達点は第 20 節と第 21 節、草案 11 は第 22 節に追加し、第 1〜21 節の当時の記録は上書きしない。Draft 11 の実測値と未達は [docs/STATUS.md](../docs/STATUS.md) に置く。
 
 ## 今回の判断
 
@@ -615,4 +615,38 @@ S は宣言間呼び出しを含むため `document=True` の対象外であり�
 - GPU の受理範囲と診断は CPU と一致しない。ソフトウェアアダプタと GPU 不在は未実行である。
 - CPU・LSP・Formatter・Linter は式関数 1 個の契約にとどまり、S を受理しない。
 - Lean の証明は Lean モデルについてのもので、Python 実装・Wasm/WGSL/GPU 生成・bootstrap S の正しさではない。
-- Draft 10 の最終 `check.py` と GitHub Actions の結果は [docs/STATUS.md](../docs/STATUS.md) を参照する。
+- Draft 10 の最終 `check.py` と GitHub Actions の結果は [docs/STATUS.md](../docs/STATUS.md) の過去節を参照する。
+
+## 22. 草案 11 の実装照合（2026-12-23）
+
+### 22.1 コンパイル ABI v2
+
+コンパイル処理の fool 内実装と単一モジュール経路は維持する。ABI v2 の正本は [docs/DRAFT11-ABI.md](../docs/DRAFT11-ABI.md)、共有契約は [spec/CONTRACT.md](CONTRACT.md) の Draft 11 節。`compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr, scratch_len) -> u32` は呼び出し側が用意した scratch だけを内部作業域に使い、呼び出し中に `memgrow` を呼ばない。旧 `compile(input_ptr, input_len, workspace_ptr, capacity)` は互換のため残すが、`host10.mjs` は暗黙に利用せず v1 のみのモジュールを拒否する。
+
+アドレスと長さは u32 のバイト数で、`MAX_SOURCE_BYTES = 4,194,304`。上限内のクエリは `workspace_required(L) = 96 + 24L`、`scratch_required(L) = 672 + 386L`、上限超過は両方 `0xffffffff` である。`0xffffffff` を容量と取り違えず、上限超過の入力を確保しない。手動で指定した `capacity` でも上限を迂回できない。呼び出し側は入力・ワークスペース・scratch を互いに重ならず、線形メモリ内にあり、入力を読み取り専用に保つよう配置する。ワークスペースの 32 バイトヘッダ（オフセット 0/4/8/12 に出力長・エラー・位置・状態、16〜31 は予約）と出力開始 `workspace_ptr + 32` は v1 と同じ。成功 0、容量不足 1、ソース拒否 2、不正要求 3。容量不足では `capacity >= 32` のときだけ必要長を残し、`capacity < 32` のヘッダは未規定、不正要求のヘッダには依存しない。scratch は毎回初期化し、以前のバイトに依存しない。ホストは呼び出し前に必要なページを確保し、呼び出し後に `memory.buffer` を読み直してすぐ結果を読む。結果は次の呼び出しまたはメモリ成長まで有効。
+
+### 22.2 最小ホスト・配布と自己再構築
+
+`bootstrap/host10.mjs` は入力を先頭、ワークスペースと scratch を後続の8バイト整列位置に置き、各範囲が交わらないことを保証する。必要な分だけ呼び出し前に線形メモリを拡張し、高水位内に収まる次の処理では成長させない。stdin JSON の複数ケースは一つのインスタンスを再利用する。CPU はバイトの配置・転送・呼び出し・エラー表示だけを行う。[bootstrap/abi.py](../bootstrap/abi.py) はランチャーの薄い Python ラッパーである。
+
+`python -m bootstrap.dist --out <空のディレクトリ>` は Stage2 `compiler.wasm`、S `compiler.fool`、ランチャー `launcher.mjs`、利用説明 `README.md`、`manifest.json`、`SHA256SUMS` を生成する。利用側は配布物と Node だけでよく、`node launcher.mjs --wasm compiler.wasm --source compiler.fool --out rebuilt.wasm` で Stage2 自身に S をコンパイルさせて Stage2 と Stage3 の生バイトを比べる。Stage サイズ・ハッシュはビルドごとに manifest から読む（[bootstrap/README.md](../bootstrap/README.md)）。独立 QA は空ディレクトリで配布物だけの再構築と未見実行を確認した。CI の成果物取得と実際の合格状態は [docs/STATUS.md](../docs/STATUS.md) を参照する。
+
+### 22.3 純粋性の境界と提案
+
+Draft 11 の実測では、`mload8`・`mstore8`・`mload32`・`mstore32`・`memgrow` は通常ソースから呼べ、線形メモリの書き込みやページ数の変化が後続呼び出しに残る。直接呼び出しだけでなく、利用者関数を経由した副作用も観測できる。同名の利用者関数を宣言しても呼び出しは組込みに解決され、その宣言は呼び出し側から到達できない。これは現在の挙動の特徴付けであり、ADR の純粋関数という設計目標を変更する判断ではない。
+
+`program` と `compiler` の能力分離は未実装の提案であり、Astra の判断待ちである。ファイル名やハッシュによる例外は使わない。既定の `compile` / `compile_v2`、Stage、配布物はこの提案で変更していない。[docs/DRAFT11-PURITY.md](../docs/DRAFT11-PURITY.md) と [spec/ADR.md](ADR.md) §13 を参照。
+
+### 22.4 GPU の制御フロー経路
+
+既存の `gpu.compiler.analyze` / `wasm_plan` / `wasm_module` の式関数契約は維持する。追加の `gpu.compiler.control_ir(source, rules)` は生ソースから GPU 側で型付き Wasm 風命令列を生成する。`gpu.compiler.control_wasm` の `encode_plan_gpu(plan, engine)`・`wasm_plan_control`・`wasm_module_control` は命令長・オフセット・命令バイト・locals・セクション枠を GPU で生成する。CPU の `ctrl_reference_module` は独立した参照で、GPU 経路の代行ではない。計画の形・受理する部分集合・診断は [docs/DRAFT11-GPU-CONTROL-IR.md](../docs/DRAFT11-GPU-CONTROL-IR.md)、試験と実測は [gpu/compiler/README.md](../gpu/compiler/README.md) の Draft 11 節。
+
+対象は [language/v1.fool](../language/v1.fool#L88-L96) の未加工 `mul32`（153 bytes）と、その受理に必要な制御フロー。実 GPU の Apple M4 / Metal / IntegratedGPU の `control_ir` は 37 個の型付き命令を作り、`control_wasm` は 13 dispatch で **116 bytes** の完成 Wasm を生成。独立 CPU 参照とバイト一致、`wasm-validate` 成功、Node/V8 の 1,200/1,200 組が任意精度積の下位 32 ビットと一致した。独立 QA は別に 1,110/1,110 組一致。注入した命令計画の符号化 10 件と未加工 `mul32` のエンドツーエンド 1 件を別の試験として扱う。転送込み初回 6,034.0 ms、ウォーム中央値 36.13 ms。速度向上は主張しない。詳細は [gpu/compiler/README.md](../gpu/compiler/README.md) と [docs/STATUS.md](../docs/STATUS.md)。
+
+呼び出しを含む `v1.fool` 全体、`else if`、関数あたり 8 local スロット超は未対応。診断は粗く、型誤用・重複名が理想の E0002/E0005 ではなく E0003/E0001 になることがある。ソフトウェア GPU アダプタは未実行、任意の実 GPU CI ランナーは未接続見込みで成功扱いしない。`S` 全体の GPU セルフホストは未達。CPU フロント・LSP・Formatter・Linter の受理範囲は Draft 10 のままであり、この経路は CPU の受理範囲を拡げるものではない。
+
+### 22.5 Lean の容量モデルと現在の境界
+
+[proofs/CapacityBounds.lean](../proofs/CapacityBounds.lean) は `workspace_required` / `scratch_required` の Lean `Nat` モデルについて、上限内で u32 に収まることと、上限超過の sentinel を証明する。Lean 4.24.0 の実カーネルで検査し、`sorry` なし。依存公理と限界は [proofs/README.md](../proofs/README.md) §6 を参照。これは Wasm の割当・呼び出しの正しさや、実装との対応を機械証明するものではない。実 export との対応は独立 QA の算術比較で検査する。
+
+Draft 11 の実測、Stage manifest、テスト件数、CI 状態と未達は [docs/STATUS.md](../docs/STATUS.md) に置く。文書モードの独立モジュール契約、旧ホストの比較用経路、Lean の各モデルの適用範囲は第 21 節から変わらない。
