@@ -68,18 +68,25 @@ OP_END = 0x0B
 
 
 def _emit_expr(e: Expr, out: bytearray) -> None:
-    if isinstance(e, Lit):
-        out.append(0x41)  # i32.const
-        out += sleb(e.value if e.value < 2**31 else e.value - 2**32)
-        return
-    if isinstance(e, Arg):
-        out.append(0x20)  # local.get
-        out += uleb(e.index)
-        return
-    assert isinstance(e, Bin)
-    _emit_expr(e.left, out)
-    _emit_expr(e.right, out)
-    out.append(OP_ADD if e.sem == ADD else OP_MUL)
+    # Explicit post-order stack: the byte stream is still left, right, op.
+    stack: list[tuple[Expr, bool]] = [(e, False)]
+    while stack:
+        node, visited = stack.pop()
+        if isinstance(node, Lit):
+            out.append(0x41)  # i32.const
+            out += sleb(node.value if node.value < 2**31 else node.value - 2**32)
+            continue
+        if isinstance(node, Arg):
+            out.append(0x20)  # local.get
+            out += uleb(node.index)
+            continue
+        assert isinstance(node, Bin)
+        if not visited:
+            stack.append((node, True))
+            stack.append((node.right, False))
+            stack.append((node.left, False))
+            continue
+        out.append(OP_ADD if node.sem == ADD else OP_MUL)
 
 
 def emit_wasm(ir: Any) -> bytes:
@@ -153,11 +160,21 @@ def run_wasm(ir: Any, xs: Any) -> list[int]:
 
 
 def fn_to_dict(fn: Any) -> dict:
-    def enc(e: Expr) -> list:
-        if isinstance(e, Lit):
-            return ["lit", e.type, e.value]
-        if isinstance(e, Arg):
-            return ["arg", e.type, e.index]
-        return [e.sem, e.type, enc(e.left), enc(e.right)]
-
-    return {"name": fn.name, "param": fn.param, "body": enc(fn.body)}
+    # Iterative re-encoder for run_wasm; output equals the nested contract form.
+    results: dict[int, list] = {}
+    stack: list[tuple[Expr, bool]] = [(fn.body, False)]
+    while stack:
+        node, visited = stack.pop()
+        if isinstance(node, Lit):
+            results[id(node)] = ["lit", node.type, node.value]
+            continue
+        if isinstance(node, Arg):
+            results[id(node)] = ["arg", node.type, node.index]
+            continue
+        if not visited:
+            stack.append((node, True))
+            stack.append((node.right, False))
+            stack.append((node.left, False))
+            continue
+        results[id(node)] = [node.sem, node.type, results[id(node.left)], results[id(node.right)]]
+    return {"name": fn.name, "param": fn.param, "body": results[id(fn.body)]}

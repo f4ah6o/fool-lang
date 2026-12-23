@@ -26,15 +26,28 @@ BINDER = "x"
 
 
 def _expr(e: Expr) -> str:
-    if isinstance(e, Lit):
-        return f"BitVec.ofNat 32 {e.value}"
-    if isinstance(e, Arg):
-        return BINDER
-    assert isinstance(e, Bin)
-    op = "+" if e.sem == ADD else "*"
-    # Both operands are parenthesised so that the printed term is independent
-    # of any precedence or pretty-printing choices.
-    return f"({_expr(e.left)} {op} {_expr(e.right)})"
+    # Explicit pre-order stack; the printed term is identical to the former
+    # recursive formatter.  Both operands stay parenthesised so the term is
+    # independent of any precedence or pretty-printing choices.
+    parts: list[str] = []
+    stack: list[Any] = [e]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            parts.append(item)
+        elif isinstance(item, Lit):
+            parts.append(f"BitVec.ofNat 32 {item.value}")
+        elif isinstance(item, Arg):
+            parts.append(BINDER)
+        else:
+            assert isinstance(item, Bin)
+            op = "+" if item.sem == ADD else "*"
+            stack.append(")")
+            stack.append(item.right)
+            stack.append(f" {op} ")
+            stack.append(item.left)
+            stack.append("(")
+    return "".join(parts)
 
 
 def lean_def_name(ir: Any) -> str:
