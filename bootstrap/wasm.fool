@@ -35,6 +35,9 @@ fn ins_byte(id: u32, value: u32, i: u32) -> u32 {
   if id == 6 { return 77 }
   if id == 7 { return 75 }
   if id == 8 { return 79 }
+  if id == 11 { return 116 }
+  if id == 12 { return 118 }
+  if id == 13 { return 113 }
   return 256
 }
 
@@ -73,3 +76,5 @@ fn module_byte(name: [u32], code: [u32], count: u32, offset: u32) -> u32 {
   if (k + 4294967281) == len(code) { return 11 }
   return code[k + 4294967281]
 }
+
+
