@@ -2,8 +2,8 @@
 
 このディレクトリは実装から独立した期待値だけを置く。作成時点で `seed/`、`language/`、
 `frontend/`、`tooling/`、`gpu/`、`targets/`、`placement.py` は一切読んでいない。
-根拠は `original/fool-spec.md`（草案06、SHA-256 `da5835e9…f77d`）の第11節・第13節と
-`CONTRACT.md` 共有契約 1.0 のみ。
+根拠は `../original/fool-spec.md`（草案06、SHA-256 `da5835e9…f77d`）の第11節・第13節と
+[`spec/CONTRACT.md`](../spec/CONTRACT.md) 共有契約 1.0 のみ。
 
 ## ファイル
 

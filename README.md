@@ -1,7 +1,7 @@
 # fool 草案07
 
-[言語仕様書](fool-spec.md)の第11節にある u32 乗算を、前版の規則から次版の解析、実行、編集支援まで通すための試作である。
-最初に [試験と実装の対応表](spec/TRACE.md)、[設計判断](spec/ADR.md)、[統合記録](STATUS.md) を参照できる。
+[言語仕様書](spec/fool-spec.md)の第11節にある u32 乗算を、前版の規則から次版の解析、実行、編集支援まで通すための試作である。
+最初に [試験と実装の対応表](spec/TRACE.md)、[設計判断](spec/ADR.md)、[共有契約](spec/CONTRACT.md)、[統合記録](docs/STATUS.md) を参照できる。
 原本は [original](original/) に保存した。
 
 ## 最短の実行手順

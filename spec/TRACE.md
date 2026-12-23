@@ -1,6 +1,6 @@
 # 草案07　要求と試験の対応
 
-[仕様書](../fool-spec.md) の節番号を使う。
+[仕様書](fool-spec.md) の節番号を使う。
 I01〜I10 は [実結合試験](../test_integration.py)、M01〜M13 は [隔離コピーの変異試験](../qa/mutation_check.py) を指す。
 独立試験の ID は [全件ログ](../logs/conformance.log) と [機械可読の結果](../logs/qa.json) から検索できる。
 比較に使う [固定例](../conformance/expected_v1.json) と [独立評価器](../conformance/reference.py) は実装側の表から生成しない。
