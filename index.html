@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>fool-lang — Browser Playground, Self-Hosting &amp; WebGPU Compiler</title>
+  <link rel="stylesheet" href="./web/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">fool</span>
+      <div>
+        <h1>fool-lang <span class="badge">Draft 10</span></h1>
+        <p class="subtitle">Self-Hosted Wasm Compiler &amp; WebGPU Compute Compiler in Browser</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="pill-stage2" class="pill pill-loading">Stage2 Wasm: 読込中…</span>
+      <span id="pill-webgpu" class="pill pill-muted">WebGPU: 確認中…</span>
+      <a class="pill pill-link" href="https://github.com/f4ah6o/fool-lang" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="playground" role="tab" aria-selected="true">
+      1. Playground <span class="tab-sub">Stage2 Wasm</span>
+    </button>
+    <button class="tab" data-tab="selfhost" role="tab" aria-selected="false">
+      2. Self-Hosting <span class="tab-sub">Stage2 → Stage3 固定点検証</span>
+    </button>
+    <button class="tab" data-tab="webgpu" role="tab" aria-selected="false">
+      3. WebGPU Compiler <span class="tab-sub">WGSL → Wasm</span>
+    </button>
+  </nav>
+
+  <main class="container">
+    <!-- ==================== TAB 1: PLAYGROUND ==================== -->
+    <section id="panel-playground" class="panel active">
+      <div class="toolbar">
+        <label class="field-inline">
+          <span>サンプル:</span>
+          <select id="pg-sample"></select>
+        </label>
+        <div class="toolbar-actions">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="pg-auto" checked />
+            <span>自動コンパイル</span>
+          </label>
+          <button id="pg-compile-btn" class="btn btn-primary">Compile &amp; Run (Ctrl+Enter)</button>
+          <button id="pg-download-btn" class="btn" disabled>.wasm 保存</button>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="card editor-card">
+          <div class="card-header">
+            <h2>fool ソースコード</h2>
+            <span id="pg-compile-meta" class="meta">待機中</span>
+          </div>
+          <textarea id="pg-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          <div id="pg-error-box" class="error-box hidden"></div>
+        </div>
+
+        <div class="right-col">
+          <div class="card">
+            <div class="card-header">
+              <h2>Wasm 実行</h2>
+              <span id="pg-run-meta" class="meta">—</span>
+            </div>
+            <div class="run-controls">
+              <label class="field-inline">
+                <span>関数:</span>
+                <select id="pg-fn-select"></select>
+              </label>
+              <button id="pg-run-btn" class="btn btn-accent" disabled>Run</button>
+            </div>
+            <div id="pg-args-container" class="args-grid"></div>
+            <div id="pg-run-output" class="output-box">コンパイルするとここで Wasm 関数を即実行できます。</div>
+          </div>
+
+          <div class="card inspector-card">
+            <div class="card-header">
+              <div class="subtabs">
+                <button class="subtab active" data-subtab="wat">WAT 逆アセンブル</button>
+                <button class="subtab" data-subtab="sections">セクション / Hex</button>
+                <button class="subtab" data-subtab="abi">Draft 10 ABI</button>
+              </div>
+              <span id="pg-wasm-hash" class="meta mono">—</span>
+            </div>
+            <pre id="pg-inspect-wat" class="code-view"></pre>
+            <pre id="pg-inspect-sections" class="code-view hidden"></pre>
+            <pre id="pg-inspect-abi" class="code-view hidden"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SELF-HOSTING ==================== -->
+    <section id="panel-selfhost" class="panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>ブラウザ内セルフホスト再現: Stage3 = Stage2(S)</h2>
+          <button id="sh-run-btn" class="btn btn-primary" disabled>ブラウザで Stage2 → Stage3 を実行</button>
+        </div>
+        <p class="desc">
+          約 317 KB のコンパイラ自身のソース <code>S</code>（<code>bootstrap.compiler_source()</code>）を、
+          ブラウザ上で動く <code>stage2.wasm</code>（約 84 KB）に入力して <code>stage3.wasm</code> を生成します。
+          生成後に全バイト一致・SHA-256 一致（固定点）と、<code>stage3.wasm</code> 自身による適合テスト 8 件をその場で検証します。
+        </p>
+
+        <div class="metrics-grid" id="sh-metrics">
+          <div class="metric">
+            <div class="metric-label">コンパイラソース S</div>
+            <div class="metric-value" id="sh-src-size">—</div>
+            <div class="metric-sub mono" id="sh-src-sha">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Stage2 Wasm（ロード済み）</div>
+            <div class="metric-value" id="sh-s2-size">—</div>
+            <div class="metric-sub mono" id="sh-s2-sha">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Stage3 Wasm（ブラウザ生成）</div>
+            <div class="metric-value" id="sh-s3-size">未実行</div>
+            <div class="metric-sub mono" id="sh-s3-sha">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">固定点判定 (Stage2 == Stage3)</div>
+            <div class="metric-value" id="sh-verdict">未実行</div>
+            <div class="metric-sub" id="sh-time">—</div>
+          </div>
+        </div>
+
+        <div id="sh-conformance-wrap" class="conformance-wrap hidden">
+          <h3>Stage3 適合テスト（ブラウザ内実行）</h3>
+          <div id="sh-conformance-list" class="conformance-grid"></div>
+        </div>
+
+        <div class="manifest-wrap">
+          <h3>CI ビルド時マニフェスト（Seed C0 → Stage1 → Stage2 → Stage3）</h3>
+          <pre id="sh-manifest-view" class="code-view">読込中…</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: WEBGPU COMPILER ==================== -->
+    <section id="panel-webgpu" class="panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>WebGPU コンピュートシェーダによる生ソース → Wasm 直接生成</h2>
+          <span id="gpu-adapter-info" class="meta">WebGPU 確認中…</span>
+        </div>
+        <p class="desc">
+          <code>gpu/compiler/wgsl.py</code> と <code>gpu/compiler/wasm_wgsl.py</code> の実 WGSL シェーダをブラウザの
+          <code>navigator.gpu</code> で実行し、字句解析・並列プレフィックススキャン・構文解析・型検査・後置配置・命令エンコード・
+          Wasm モジュール枠（magic/version・セクション長・export 名・locals・end）までをすべて GPU 上で生成して即実行します。
+          <br />
+          <span class="muted">※ GPU 経路の受理範囲は ASCII・コメントなし・1 引数 u32 式関数です。</span>
+        </p>
+
+        <div id="gpu-unavailable" class="error-box hidden"></div>
+
+        <div class="toolbar">
+          <label class="field-inline">
+            <span>サンプル:</span>
+            <select id="gpu-sample"></select>
+          </label>
+          <label class="checkbox-inline" title="+ と * の優先順位を規則表バッファ上で入れ替えます">
+            <input type="checkbox" id="gpu-flip-rules" />
+            <span>規則表の優先順位を反転 (<code>+</code> &gt; <code>*</code>)</span>
+          </label>
+          <label class="field-inline">
+            <span>引数 x:</span>
+            <input type="text" id="gpu-arg-x" value="3" class="input-short" />
+          </label>
+          <button id="gpu-run-btn" class="btn btn-primary" disabled>Compile on GPU &amp; Run</button>
+        </div>
+
+        <div class="split">
+          <div class="card inner-card">
+            <div class="card-header">
+              <h3>式関数ソース（GPU 入力）</h3>
+              <span id="gpu-timing" class="meta">—</span>
+            </div>
+            <textarea id="gpu-editor" class="small-editor" spellcheck="false"></textarea>
+            <div id="gpu-diag-box" class="error-box hidden"></div>
+            <div id="gpu-exec-box" class="output-box">「Compile on GPU &amp; Run」を押すと GPU 上で Wasm を生成して実行します。</div>
+          </div>
+
+          <div class="card inner-card">
+            <div class="card-header">
+              <div class="subtabs">
+                <button class="subtab active" data-gpu-tab="wat">GPU 生成 Wasm (WAT)</button>
+                <button class="subtab" data-gpu-tab="ir">GPU IR &amp; メタ情報</button>
+                <button class="subtab" data-gpu-tab="hex">生バイト Hex</button>
+              </div>
+              <span id="gpu-sha" class="meta mono">—</span>
+            </div>
+            <pre id="gpu-view-wat" class="code-view"></pre>
+            <pre id="gpu-view-ir" class="code-view hidden"></pre>
+            <pre id="gpu-view-hex" class="code-view hidden"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./web/app.js"></script>
+</body>
+</html>

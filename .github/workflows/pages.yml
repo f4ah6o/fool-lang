@@ -1,0 +1,82 @@
+name: Build GitHub Pages Assets
+
+on:
+  push:
+    branches: ["gh-pages"]
+    paths:
+      - "index.html"
+      - "web/**"
+      - "bootstrap/**"
+      - "seed/**"
+      - "language/**"
+      - "gpu/compiler/wgsl.py"
+      - "gpu/compiler/wasm_wgsl.py"
+      - "frontend/fixtures/v1_rules.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "gh-pages-assets"
+  cancel-in-progress: false
+
+jobs:
+  build-assets:
+    name: Build stage2.wasm & WGSL bundle on gh-pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out gh-pages branch
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install WABT (wasm-validate)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          wasm-validate --version
+
+      - name: Install MoonBit
+        run: |
+          set -euo pipefail
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.moon/bin:$PATH"
+          moon version --all
+
+      - name: Build Stage2 Wasm, compiler source S, and WGSL bundle into assets/
+        run: |
+          set -euo pipefail
+          python web/build_site.py --assets-only --out assets
+          ls -lh assets
+
+      - name: Commit updated assets/ to gh-pages
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/
+          if git diff --cached --quiet; then
+            echo "No asset changes to commit."
+            exit 0
+          fi
+          SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
+          git commit -m "chore(pages): build stage2.wasm and demo assets from ${SOURCE_SHA}"
+          git push origin gh-pages
