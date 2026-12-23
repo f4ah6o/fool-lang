@@ -256,44 +256,2316 @@ fn call_arg_end(t: [u32], i: u32, k: u32) -> u32 {
   return len(t)
 }
 
-// Reachability in the call graph using two u32 bitsets (up to 64 functions).
+// ---- call-graph reachability ------------------------------------------------
+//
+// Draft 10 A: the old implementation used two u32 words and therefore only
+// covered 64 declarations (calls_error rejected anything larger).  This one
+// is a worklist search whose visited and pending sets are 64 u32 locals
+// (2048 bits).  It is iterative and non-recursive, needs no linear-memory
+// scratch (the old host does not know the Draft 10 memory primitives) and
+// handles up to 2048 declarations; larger inputs are rejected explicitly
+// instead of silently aliasing bits.  Bits are only added when clear, so
+// set membership uses addition; clearing adds the two's-complement mask.
+
+fn bs_bit(w: u32, b: u32) -> u32 {
+  return (w >> b) & 1
+}
+
+fn bs_add(w: u32, b: u32) -> u32 {
+  return w + (1 << b)
+}
+
+// Clear bit b, which must be set: adding (2^32 - 2^b) == 0xffffffff << b.
+fn bs_del(w: u32, b: u32) -> u32 {
+  return w + (4294967295 << b)
+}
+
+// Index of the lowest set bit of a nonzero word.
+fn bs_low(w: u32) -> u32 {
+  let r: u32 = 0
+  let done: u32 = 0
+  for j in 0..32 {
+    if done == 0 {
+      if ((w >> j) & 1) == 1 {
+        r = j
+        done = 1
+      }
+    }
+  }
+  return r
+}
+
 // Returns true when `to` is reachable from `from` in one or more calls.
+// The pending frontier holds nodes already known reachable but not expanded;
+// each node is expanded at most once, so the total work per query is bounded
+// by the number of declarations and call tokens it reaches.
 fn reaches(s: [u32], a: [u32], b: [u32], t: [u32], names: [u32], from: u32, to: u32) -> bool {
   let n: u32 = len(names)
-  let fl: u32 = 0
-  let fh: u32 = 0
-  if from < 32 { fl = 1 << from } else { fh = 1 << (from + 4294967264) }
-  for step in 0..n {
-    let nl: u32 = 0
-    let nh: u32 = 0
-    for f in 0..n {
-      let member: bool = false
-      if f < 32 { member = ((fl >> f) & 1) == 1 } else { member = ((fh >> (f + 4294967264)) & 1) == 1 }
-      if member {
-        let lo: u32 = body_scan_start(t, f)
-        let hi: u32 = decl_end(t, f) + 4294967295
-        for i in lo..hi {
-          if is_call(t, i) {
-            let target: u32 = call_target(s, a, b, t, names, i)
-            if target < n {
-              if target < 32 {
-                let bit: u32 = 1 << target
-                if (nl & bit) == 0 { nl = nl + bit }
+  if from == to { return true }
+  if from >= n { return false }
+  let v0: u32 = 0
+  let v1: u32 = 0
+  let v2: u32 = 0
+  let v3: u32 = 0
+  let v4: u32 = 0
+  let v5: u32 = 0
+  let v6: u32 = 0
+  let v7: u32 = 0
+  let v8: u32 = 0
+  let v9: u32 = 0
+  let v10: u32 = 0
+  let v11: u32 = 0
+  let v12: u32 = 0
+  let v13: u32 = 0
+  let v14: u32 = 0
+  let v15: u32 = 0
+  let v16: u32 = 0
+  let v17: u32 = 0
+  let v18: u32 = 0
+  let v19: u32 = 0
+  let v20: u32 = 0
+  let v21: u32 = 0
+  let v22: u32 = 0
+  let v23: u32 = 0
+  let v24: u32 = 0
+  let v25: u32 = 0
+  let v26: u32 = 0
+  let v27: u32 = 0
+  let v28: u32 = 0
+  let v29: u32 = 0
+  let v30: u32 = 0
+  let v31: u32 = 0
+  let v32: u32 = 0
+  let v33: u32 = 0
+  let v34: u32 = 0
+  let v35: u32 = 0
+  let v36: u32 = 0
+  let v37: u32 = 0
+  let v38: u32 = 0
+  let v39: u32 = 0
+  let v40: u32 = 0
+  let v41: u32 = 0
+  let v42: u32 = 0
+  let v43: u32 = 0
+  let v44: u32 = 0
+  let v45: u32 = 0
+  let v46: u32 = 0
+  let v47: u32 = 0
+  let v48: u32 = 0
+  let v49: u32 = 0
+  let v50: u32 = 0
+  let v51: u32 = 0
+  let v52: u32 = 0
+  let v53: u32 = 0
+  let v54: u32 = 0
+  let v55: u32 = 0
+  let v56: u32 = 0
+  let v57: u32 = 0
+  let v58: u32 = 0
+  let v59: u32 = 0
+  let v60: u32 = 0
+  let v61: u32 = 0
+  let v62: u32 = 0
+  let v63: u32 = 0
+  let f0: u32 = 0
+  let f1: u32 = 0
+  let f2: u32 = 0
+  let f3: u32 = 0
+  let f4: u32 = 0
+  let f5: u32 = 0
+  let f6: u32 = 0
+  let f7: u32 = 0
+  let f8: u32 = 0
+  let f9: u32 = 0
+  let f10: u32 = 0
+  let f11: u32 = 0
+  let f12: u32 = 0
+  let f13: u32 = 0
+  let f14: u32 = 0
+  let f15: u32 = 0
+  let f16: u32 = 0
+  let f17: u32 = 0
+  let f18: u32 = 0
+  let f19: u32 = 0
+  let f20: u32 = 0
+  let f21: u32 = 0
+  let f22: u32 = 0
+  let f23: u32 = 0
+  let f24: u32 = 0
+  let f25: u32 = 0
+  let f26: u32 = 0
+  let f27: u32 = 0
+  let f28: u32 = 0
+  let f29: u32 = 0
+  let f30: u32 = 0
+  let f31: u32 = 0
+  let f32: u32 = 0
+  let f33: u32 = 0
+  let f34: u32 = 0
+  let f35: u32 = 0
+  let f36: u32 = 0
+  let f37: u32 = 0
+  let f38: u32 = 0
+  let f39: u32 = 0
+  let f40: u32 = 0
+  let f41: u32 = 0
+  let f42: u32 = 0
+  let f43: u32 = 0
+  let f44: u32 = 0
+  let f45: u32 = 0
+  let f46: u32 = 0
+  let f47: u32 = 0
+  let f48: u32 = 0
+  let f49: u32 = 0
+  let f50: u32 = 0
+  let f51: u32 = 0
+  let f52: u32 = 0
+  let f53: u32 = 0
+  let f54: u32 = 0
+  let f55: u32 = 0
+  let f56: u32 = 0
+  let f57: u32 = 0
+  let f58: u32 = 0
+  let f59: u32 = 0
+  let f60: u32 = 0
+  let f61: u32 = 0
+  let f62: u32 = 0
+  let f63: u32 = 0
+  // visited[from] = 1, pending[from] = 1
+  if from < 32 {
+    v0 = bs_add(v0, from)
+  } else {
+    if from < 64 {
+      v1 = bs_add(v1, from + 4294967264)
+    } else {
+      if from < 96 {
+        v2 = bs_add(v2, from + 4294967232)
+      } else {
+        if from < 128 {
+          v3 = bs_add(v3, from + 4294967200)
+        } else {
+          if from < 160 {
+            v4 = bs_add(v4, from + 4294967168)
+          } else {
+            if from < 192 {
+              v5 = bs_add(v5, from + 4294967136)
+            } else {
+              if from < 224 {
+                v6 = bs_add(v6, from + 4294967104)
               } else {
-                let bit: u32 = 1 << (target + 4294967264)
-                if (nh & bit) == 0 { nh = nh + bit }
+                if from < 256 {
+                  v7 = bs_add(v7, from + 4294967072)
+                } else {
+                  if from < 288 {
+                    v8 = bs_add(v8, from + 4294967040)
+                  } else {
+                    if from < 320 {
+                      v9 = bs_add(v9, from + 4294967008)
+                    } else {
+                      if from < 352 {
+                        v10 = bs_add(v10, from + 4294966976)
+                      } else {
+                        if from < 384 {
+                          v11 = bs_add(v11, from + 4294966944)
+                        } else {
+                          if from < 416 {
+                            v12 = bs_add(v12, from + 4294966912)
+                          } else {
+                            if from < 448 {
+                              v13 = bs_add(v13, from + 4294966880)
+                            } else {
+                              if from < 480 {
+                                v14 = bs_add(v14, from + 4294966848)
+                              } else {
+                                if from < 512 {
+                                  v15 = bs_add(v15, from + 4294966816)
+                                } else {
+                                  if from < 544 {
+                                    v16 = bs_add(v16, from + 4294966784)
+                                  } else {
+                                    if from < 576 {
+                                      v17 = bs_add(v17, from + 4294966752)
+                                    } else {
+                                      if from < 608 {
+                                        v18 = bs_add(v18, from + 4294966720)
+                                      } else {
+                                        if from < 640 {
+                                          v19 = bs_add(v19, from + 4294966688)
+                                        } else {
+                                          if from < 672 {
+                                            v20 = bs_add(v20, from + 4294966656)
+                                          } else {
+                                            if from < 704 {
+                                              v21 = bs_add(v21, from + 4294966624)
+                                            } else {
+                                              if from < 736 {
+                                                v22 = bs_add(v22, from + 4294966592)
+                                              } else {
+                                                if from < 768 {
+                                                  v23 = bs_add(v23, from + 4294966560)
+                                                } else {
+                                                  if from < 800 {
+                                                    v24 = bs_add(v24, from + 4294966528)
+                                                  } else {
+                                                    if from < 832 {
+                                                      v25 = bs_add(v25, from + 4294966496)
+                                                    } else {
+                                                      if from < 864 {
+                                                        v26 = bs_add(v26, from + 4294966464)
+                                                      } else {
+                                                        if from < 896 {
+                                                          v27 = bs_add(v27, from + 4294966432)
+                                                        } else {
+                                                          if from < 928 {
+                                                            v28 = bs_add(v28, from + 4294966400)
+                                                          } else {
+                                                            if from < 960 {
+                                                              v29 = bs_add(v29, from + 4294966368)
+                                                            } else {
+                                                              if from < 992 {
+                                                                v30 = bs_add(v30, from + 4294966336)
+                                                              } else {
+                                                                if from < 1024 {
+                                                                  v31 = bs_add(v31, from + 4294966304)
+                                                                } else {
+                                                                  if from < 1056 {
+                                                                    v32 = bs_add(v32, from + 4294966272)
+                                                                  } else {
+                                                                    if from < 1088 {
+                                                                      v33 = bs_add(v33, from + 4294966240)
+                                                                    } else {
+                                                                      if from < 1120 {
+                                                                        v34 = bs_add(v34, from + 4294966208)
+                                                                      } else {
+                                                                        if from < 1152 {
+                                                                          v35 = bs_add(v35, from + 4294966176)
+                                                                        } else {
+                                                                          if from < 1184 {
+                                                                            v36 = bs_add(v36, from + 4294966144)
+                                                                          } else {
+                                                                            if from < 1216 {
+                                                                              v37 = bs_add(v37, from + 4294966112)
+                                                                            } else {
+                                                                              if from < 1248 {
+                                                                                v38 = bs_add(v38, from + 4294966080)
+                                                                              } else {
+                                                                                if from < 1280 {
+                                                                                  v39 = bs_add(v39, from + 4294966048)
+                                                                                } else {
+                                                                                  if from < 1312 {
+                                                                                    v40 = bs_add(v40, from + 4294966016)
+                                                                                  } else {
+                                                                                    if from < 1344 {
+                                                                                      v41 = bs_add(v41, from + 4294965984)
+                                                                                    } else {
+                                                                                      if from < 1376 {
+                                                                                        v42 = bs_add(v42, from + 4294965952)
+                                                                                      } else {
+                                                                                        if from < 1408 {
+                                                                                          v43 = bs_add(v43, from + 4294965920)
+                                                                                        } else {
+                                                                                          if from < 1440 {
+                                                                                            v44 = bs_add(v44, from + 4294965888)
+                                                                                          } else {
+                                                                                            if from < 1472 {
+                                                                                              v45 = bs_add(v45, from + 4294965856)
+                                                                                            } else {
+                                                                                              if from < 1504 {
+                                                                                                v46 = bs_add(v46, from + 4294965824)
+                                                                                              } else {
+                                                                                                if from < 1536 {
+                                                                                                  v47 = bs_add(v47, from + 4294965792)
+                                                                                                } else {
+                                                                                                  if from < 1568 {
+                                                                                                    v48 = bs_add(v48, from + 4294965760)
+                                                                                                  } else {
+                                                                                                    if from < 1600 {
+                                                                                                      v49 = bs_add(v49, from + 4294965728)
+                                                                                                    } else {
+                                                                                                      if from < 1632 {
+                                                                                                        v50 = bs_add(v50, from + 4294965696)
+                                                                                                      } else {
+                                                                                                        if from < 1664 {
+                                                                                                          v51 = bs_add(v51, from + 4294965664)
+                                                                                                        } else {
+                                                                                                          if from < 1696 {
+                                                                                                            v52 = bs_add(v52, from + 4294965632)
+                                                                                                          } else {
+                                                                                                            if from < 1728 {
+                                                                                                              v53 = bs_add(v53, from + 4294965600)
+                                                                                                            } else {
+                                                                                                              if from < 1760 {
+                                                                                                                v54 = bs_add(v54, from + 4294965568)
+                                                                                                              } else {
+                                                                                                                if from < 1792 {
+                                                                                                                  v55 = bs_add(v55, from + 4294965536)
+                                                                                                                } else {
+                                                                                                                  if from < 1824 {
+                                                                                                                    v56 = bs_add(v56, from + 4294965504)
+                                                                                                                  } else {
+                                                                                                                    if from < 1856 {
+                                                                                                                      v57 = bs_add(v57, from + 4294965472)
+                                                                                                                    } else {
+                                                                                                                      if from < 1888 {
+                                                                                                                        v58 = bs_add(v58, from + 4294965440)
+                                                                                                                      } else {
+                                                                                                                        if from < 1920 {
+                                                                                                                          v59 = bs_add(v59, from + 4294965408)
+                                                                                                                        } else {
+                                                                                                                          if from < 1952 {
+                                                                                                                            v60 = bs_add(v60, from + 4294965376)
+                                                                                                                          } else {
+                                                                                                                            if from < 1984 {
+                                                                                                                              v61 = bs_add(v61, from + 4294965344)
+                                                                                                                            } else {
+                                                                                                                              if from < 2016 {
+                                                                                                                                v62 = bs_add(v62, from + 4294965312)
+                                                                                                                              } else {
+                                                                                                                                v63 = bs_add(v63, from + 4294965280)
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           }
         }
       }
     }
-    let hit: bool = false
-    if to < 32 { hit = ((nl >> to) & 1) == 1 } else { hit = ((nh >> (to + 4294967264)) & 1) == 1 }
-    if hit { return true }
-    if nl == 0 { if nh == 0 { return false } }
-    fl = nl
-    fh = nh
+  }
+  if from < 32 {
+    f0 = bs_add(f0, from)
+  } else {
+    if from < 64 {
+      f1 = bs_add(f1, from + 4294967264)
+    } else {
+      if from < 96 {
+        f2 = bs_add(f2, from + 4294967232)
+      } else {
+        if from < 128 {
+          f3 = bs_add(f3, from + 4294967200)
+        } else {
+          if from < 160 {
+            f4 = bs_add(f4, from + 4294967168)
+          } else {
+            if from < 192 {
+              f5 = bs_add(f5, from + 4294967136)
+            } else {
+              if from < 224 {
+                f6 = bs_add(f6, from + 4294967104)
+              } else {
+                if from < 256 {
+                  f7 = bs_add(f7, from + 4294967072)
+                } else {
+                  if from < 288 {
+                    f8 = bs_add(f8, from + 4294967040)
+                  } else {
+                    if from < 320 {
+                      f9 = bs_add(f9, from + 4294967008)
+                    } else {
+                      if from < 352 {
+                        f10 = bs_add(f10, from + 4294966976)
+                      } else {
+                        if from < 384 {
+                          f11 = bs_add(f11, from + 4294966944)
+                        } else {
+                          if from < 416 {
+                            f12 = bs_add(f12, from + 4294966912)
+                          } else {
+                            if from < 448 {
+                              f13 = bs_add(f13, from + 4294966880)
+                            } else {
+                              if from < 480 {
+                                f14 = bs_add(f14, from + 4294966848)
+                              } else {
+                                if from < 512 {
+                                  f15 = bs_add(f15, from + 4294966816)
+                                } else {
+                                  if from < 544 {
+                                    f16 = bs_add(f16, from + 4294966784)
+                                  } else {
+                                    if from < 576 {
+                                      f17 = bs_add(f17, from + 4294966752)
+                                    } else {
+                                      if from < 608 {
+                                        f18 = bs_add(f18, from + 4294966720)
+                                      } else {
+                                        if from < 640 {
+                                          f19 = bs_add(f19, from + 4294966688)
+                                        } else {
+                                          if from < 672 {
+                                            f20 = bs_add(f20, from + 4294966656)
+                                          } else {
+                                            if from < 704 {
+                                              f21 = bs_add(f21, from + 4294966624)
+                                            } else {
+                                              if from < 736 {
+                                                f22 = bs_add(f22, from + 4294966592)
+                                              } else {
+                                                if from < 768 {
+                                                  f23 = bs_add(f23, from + 4294966560)
+                                                } else {
+                                                  if from < 800 {
+                                                    f24 = bs_add(f24, from + 4294966528)
+                                                  } else {
+                                                    if from < 832 {
+                                                      f25 = bs_add(f25, from + 4294966496)
+                                                    } else {
+                                                      if from < 864 {
+                                                        f26 = bs_add(f26, from + 4294966464)
+                                                      } else {
+                                                        if from < 896 {
+                                                          f27 = bs_add(f27, from + 4294966432)
+                                                        } else {
+                                                          if from < 928 {
+                                                            f28 = bs_add(f28, from + 4294966400)
+                                                          } else {
+                                                            if from < 960 {
+                                                              f29 = bs_add(f29, from + 4294966368)
+                                                            } else {
+                                                              if from < 992 {
+                                                                f30 = bs_add(f30, from + 4294966336)
+                                                              } else {
+                                                                if from < 1024 {
+                                                                  f31 = bs_add(f31, from + 4294966304)
+                                                                } else {
+                                                                  if from < 1056 {
+                                                                    f32 = bs_add(f32, from + 4294966272)
+                                                                  } else {
+                                                                    if from < 1088 {
+                                                                      f33 = bs_add(f33, from + 4294966240)
+                                                                    } else {
+                                                                      if from < 1120 {
+                                                                        f34 = bs_add(f34, from + 4294966208)
+                                                                      } else {
+                                                                        if from < 1152 {
+                                                                          f35 = bs_add(f35, from + 4294966176)
+                                                                        } else {
+                                                                          if from < 1184 {
+                                                                            f36 = bs_add(f36, from + 4294966144)
+                                                                          } else {
+                                                                            if from < 1216 {
+                                                                              f37 = bs_add(f37, from + 4294966112)
+                                                                            } else {
+                                                                              if from < 1248 {
+                                                                                f38 = bs_add(f38, from + 4294966080)
+                                                                              } else {
+                                                                                if from < 1280 {
+                                                                                  f39 = bs_add(f39, from + 4294966048)
+                                                                                } else {
+                                                                                  if from < 1312 {
+                                                                                    f40 = bs_add(f40, from + 4294966016)
+                                                                                  } else {
+                                                                                    if from < 1344 {
+                                                                                      f41 = bs_add(f41, from + 4294965984)
+                                                                                    } else {
+                                                                                      if from < 1376 {
+                                                                                        f42 = bs_add(f42, from + 4294965952)
+                                                                                      } else {
+                                                                                        if from < 1408 {
+                                                                                          f43 = bs_add(f43, from + 4294965920)
+                                                                                        } else {
+                                                                                          if from < 1440 {
+                                                                                            f44 = bs_add(f44, from + 4294965888)
+                                                                                          } else {
+                                                                                            if from < 1472 {
+                                                                                              f45 = bs_add(f45, from + 4294965856)
+                                                                                            } else {
+                                                                                              if from < 1504 {
+                                                                                                f46 = bs_add(f46, from + 4294965824)
+                                                                                              } else {
+                                                                                                if from < 1536 {
+                                                                                                  f47 = bs_add(f47, from + 4294965792)
+                                                                                                } else {
+                                                                                                  if from < 1568 {
+                                                                                                    f48 = bs_add(f48, from + 4294965760)
+                                                                                                  } else {
+                                                                                                    if from < 1600 {
+                                                                                                      f49 = bs_add(f49, from + 4294965728)
+                                                                                                    } else {
+                                                                                                      if from < 1632 {
+                                                                                                        f50 = bs_add(f50, from + 4294965696)
+                                                                                                      } else {
+                                                                                                        if from < 1664 {
+                                                                                                          f51 = bs_add(f51, from + 4294965664)
+                                                                                                        } else {
+                                                                                                          if from < 1696 {
+                                                                                                            f52 = bs_add(f52, from + 4294965632)
+                                                                                                          } else {
+                                                                                                            if from < 1728 {
+                                                                                                              f53 = bs_add(f53, from + 4294965600)
+                                                                                                            } else {
+                                                                                                              if from < 1760 {
+                                                                                                                f54 = bs_add(f54, from + 4294965568)
+                                                                                                              } else {
+                                                                                                                if from < 1792 {
+                                                                                                                  f55 = bs_add(f55, from + 4294965536)
+                                                                                                                } else {
+                                                                                                                  if from < 1824 {
+                                                                                                                    f56 = bs_add(f56, from + 4294965504)
+                                                                                                                  } else {
+                                                                                                                    if from < 1856 {
+                                                                                                                      f57 = bs_add(f57, from + 4294965472)
+                                                                                                                    } else {
+                                                                                                                      if from < 1888 {
+                                                                                                                        f58 = bs_add(f58, from + 4294965440)
+                                                                                                                      } else {
+                                                                                                                        if from < 1920 {
+                                                                                                                          f59 = bs_add(f59, from + 4294965408)
+                                                                                                                        } else {
+                                                                                                                          if from < 1952 {
+                                                                                                                            f60 = bs_add(f60, from + 4294965376)
+                                                                                                                          } else {
+                                                                                                                            if from < 1984 {
+                                                                                                                              f61 = bs_add(f61, from + 4294965344)
+                                                                                                                            } else {
+                                                                                                                              if from < 2016 {
+                                                                                                                                f62 = bs_add(f62, from + 4294965312)
+                                                                                                                              } else {
+                                                                                                                                f63 = bs_add(f63, from + 4294965280)
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  let pending: u32 = 1
+  for round in 0..n {
+    if pending == 1 {
+      // Take the lowest pending declaration.
+      let k: u32 = 0
+      let cur: u32 = 0
+      if f0 != 0 {
+        k = 0
+        cur = f0
+      } else {
+        if f1 != 0 {
+          k = 1
+          cur = f1
+        } else {
+          if f2 != 0 {
+            k = 2
+            cur = f2
+          } else {
+            if f3 != 0 {
+              k = 3
+              cur = f3
+            } else {
+              if f4 != 0 {
+                k = 4
+                cur = f4
+              } else {
+                if f5 != 0 {
+                  k = 5
+                  cur = f5
+                } else {
+                  if f6 != 0 {
+                    k = 6
+                    cur = f6
+                  } else {
+                    if f7 != 0 {
+                      k = 7
+                      cur = f7
+                    } else {
+                      if f8 != 0 {
+                        k = 8
+                        cur = f8
+                      } else {
+                        if f9 != 0 {
+                          k = 9
+                          cur = f9
+                        } else {
+                          if f10 != 0 {
+                            k = 10
+                            cur = f10
+                          } else {
+                            if f11 != 0 {
+                              k = 11
+                              cur = f11
+                            } else {
+                              if f12 != 0 {
+                                k = 12
+                                cur = f12
+                              } else {
+                                if f13 != 0 {
+                                  k = 13
+                                  cur = f13
+                                } else {
+                                  if f14 != 0 {
+                                    k = 14
+                                    cur = f14
+                                  } else {
+                                    if f15 != 0 {
+                                      k = 15
+                                      cur = f15
+                                    } else {
+                                      if f16 != 0 {
+                                        k = 16
+                                        cur = f16
+                                      } else {
+                                        if f17 != 0 {
+                                          k = 17
+                                          cur = f17
+                                        } else {
+                                          if f18 != 0 {
+                                            k = 18
+                                            cur = f18
+                                          } else {
+                                            if f19 != 0 {
+                                              k = 19
+                                              cur = f19
+                                            } else {
+                                              if f20 != 0 {
+                                                k = 20
+                                                cur = f20
+                                              } else {
+                                                if f21 != 0 {
+                                                  k = 21
+                                                  cur = f21
+                                                } else {
+                                                  if f22 != 0 {
+                                                    k = 22
+                                                    cur = f22
+                                                  } else {
+                                                    if f23 != 0 {
+                                                      k = 23
+                                                      cur = f23
+                                                    } else {
+                                                      if f24 != 0 {
+                                                        k = 24
+                                                        cur = f24
+                                                      } else {
+                                                        if f25 != 0 {
+                                                          k = 25
+                                                          cur = f25
+                                                        } else {
+                                                          if f26 != 0 {
+                                                            k = 26
+                                                            cur = f26
+                                                          } else {
+                                                            if f27 != 0 {
+                                                              k = 27
+                                                              cur = f27
+                                                            } else {
+                                                              if f28 != 0 {
+                                                                k = 28
+                                                                cur = f28
+                                                              } else {
+                                                                if f29 != 0 {
+                                                                  k = 29
+                                                                  cur = f29
+                                                                } else {
+                                                                  if f30 != 0 {
+                                                                    k = 30
+                                                                    cur = f30
+                                                                  } else {
+                                                                    if f31 != 0 {
+                                                                      k = 31
+                                                                      cur = f31
+                                                                    } else {
+                                                                      if f32 != 0 {
+                                                                        k = 32
+                                                                        cur = f32
+                                                                      } else {
+                                                                        if f33 != 0 {
+                                                                          k = 33
+                                                                          cur = f33
+                                                                        } else {
+                                                                          if f34 != 0 {
+                                                                            k = 34
+                                                                            cur = f34
+                                                                          } else {
+                                                                            if f35 != 0 {
+                                                                              k = 35
+                                                                              cur = f35
+                                                                            } else {
+                                                                              if f36 != 0 {
+                                                                                k = 36
+                                                                                cur = f36
+                                                                              } else {
+                                                                                if f37 != 0 {
+                                                                                  k = 37
+                                                                                  cur = f37
+                                                                                } else {
+                                                                                  if f38 != 0 {
+                                                                                    k = 38
+                                                                                    cur = f38
+                                                                                  } else {
+                                                                                    if f39 != 0 {
+                                                                                      k = 39
+                                                                                      cur = f39
+                                                                                    } else {
+                                                                                      if f40 != 0 {
+                                                                                        k = 40
+                                                                                        cur = f40
+                                                                                      } else {
+                                                                                        if f41 != 0 {
+                                                                                          k = 41
+                                                                                          cur = f41
+                                                                                        } else {
+                                                                                          if f42 != 0 {
+                                                                                            k = 42
+                                                                                            cur = f42
+                                                                                          } else {
+                                                                                            if f43 != 0 {
+                                                                                              k = 43
+                                                                                              cur = f43
+                                                                                            } else {
+                                                                                              if f44 != 0 {
+                                                                                                k = 44
+                                                                                                cur = f44
+                                                                                              } else {
+                                                                                                if f45 != 0 {
+                                                                                                  k = 45
+                                                                                                  cur = f45
+                                                                                                } else {
+                                                                                                  if f46 != 0 {
+                                                                                                    k = 46
+                                                                                                    cur = f46
+                                                                                                  } else {
+                                                                                                    if f47 != 0 {
+                                                                                                      k = 47
+                                                                                                      cur = f47
+                                                                                                    } else {
+                                                                                                      if f48 != 0 {
+                                                                                                        k = 48
+                                                                                                        cur = f48
+                                                                                                      } else {
+                                                                                                        if f49 != 0 {
+                                                                                                          k = 49
+                                                                                                          cur = f49
+                                                                                                        } else {
+                                                                                                          if f50 != 0 {
+                                                                                                            k = 50
+                                                                                                            cur = f50
+                                                                                                          } else {
+                                                                                                            if f51 != 0 {
+                                                                                                              k = 51
+                                                                                                              cur = f51
+                                                                                                            } else {
+                                                                                                              if f52 != 0 {
+                                                                                                                k = 52
+                                                                                                                cur = f52
+                                                                                                              } else {
+                                                                                                                if f53 != 0 {
+                                                                                                                  k = 53
+                                                                                                                  cur = f53
+                                                                                                                } else {
+                                                                                                                  if f54 != 0 {
+                                                                                                                    k = 54
+                                                                                                                    cur = f54
+                                                                                                                  } else {
+                                                                                                                    if f55 != 0 {
+                                                                                                                      k = 55
+                                                                                                                      cur = f55
+                                                                                                                    } else {
+                                                                                                                      if f56 != 0 {
+                                                                                                                        k = 56
+                                                                                                                        cur = f56
+                                                                                                                      } else {
+                                                                                                                        if f57 != 0 {
+                                                                                                                          k = 57
+                                                                                                                          cur = f57
+                                                                                                                        } else {
+                                                                                                                          if f58 != 0 {
+                                                                                                                            k = 58
+                                                                                                                            cur = f58
+                                                                                                                          } else {
+                                                                                                                            if f59 != 0 {
+                                                                                                                              k = 59
+                                                                                                                              cur = f59
+                                                                                                                            } else {
+                                                                                                                              if f60 != 0 {
+                                                                                                                                k = 60
+                                                                                                                                cur = f60
+                                                                                                                              } else {
+                                                                                                                                if f61 != 0 {
+                                                                                                                                  k = 61
+                                                                                                                                  cur = f61
+                                                                                                                                } else {
+                                                                                                                                  if f62 != 0 {
+                                                                                                                                    k = 62
+                                                                                                                                    cur = f62
+                                                                                                                                  } else {
+                                                                                                                                    k = 63
+                                                                                                                                    cur = f63
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      let bitpos: u32 = bs_low(cur)
+      let node: u32 = (k << 5) + bitpos
+      if k == 0 {
+        f0 = bs_del(f0, bitpos)
+      } else {
+        if k == 1 {
+          f1 = bs_del(f1, bitpos)
+        } else {
+          if k == 2 {
+            f2 = bs_del(f2, bitpos)
+          } else {
+            if k == 3 {
+              f3 = bs_del(f3, bitpos)
+            } else {
+              if k == 4 {
+                f4 = bs_del(f4, bitpos)
+              } else {
+                if k == 5 {
+                  f5 = bs_del(f5, bitpos)
+                } else {
+                  if k == 6 {
+                    f6 = bs_del(f6, bitpos)
+                  } else {
+                    if k == 7 {
+                      f7 = bs_del(f7, bitpos)
+                    } else {
+                      if k == 8 {
+                        f8 = bs_del(f8, bitpos)
+                      } else {
+                        if k == 9 {
+                          f9 = bs_del(f9, bitpos)
+                        } else {
+                          if k == 10 {
+                            f10 = bs_del(f10, bitpos)
+                          } else {
+                            if k == 11 {
+                              f11 = bs_del(f11, bitpos)
+                            } else {
+                              if k == 12 {
+                                f12 = bs_del(f12, bitpos)
+                              } else {
+                                if k == 13 {
+                                  f13 = bs_del(f13, bitpos)
+                                } else {
+                                  if k == 14 {
+                                    f14 = bs_del(f14, bitpos)
+                                  } else {
+                                    if k == 15 {
+                                      f15 = bs_del(f15, bitpos)
+                                    } else {
+                                      if k == 16 {
+                                        f16 = bs_del(f16, bitpos)
+                                      } else {
+                                        if k == 17 {
+                                          f17 = bs_del(f17, bitpos)
+                                        } else {
+                                          if k == 18 {
+                                            f18 = bs_del(f18, bitpos)
+                                          } else {
+                                            if k == 19 {
+                                              f19 = bs_del(f19, bitpos)
+                                            } else {
+                                              if k == 20 {
+                                                f20 = bs_del(f20, bitpos)
+                                              } else {
+                                                if k == 21 {
+                                                  f21 = bs_del(f21, bitpos)
+                                                } else {
+                                                  if k == 22 {
+                                                    f22 = bs_del(f22, bitpos)
+                                                  } else {
+                                                    if k == 23 {
+                                                      f23 = bs_del(f23, bitpos)
+                                                    } else {
+                                                      if k == 24 {
+                                                        f24 = bs_del(f24, bitpos)
+                                                      } else {
+                                                        if k == 25 {
+                                                          f25 = bs_del(f25, bitpos)
+                                                        } else {
+                                                          if k == 26 {
+                                                            f26 = bs_del(f26, bitpos)
+                                                          } else {
+                                                            if k == 27 {
+                                                              f27 = bs_del(f27, bitpos)
+                                                            } else {
+                                                              if k == 28 {
+                                                                f28 = bs_del(f28, bitpos)
+                                                              } else {
+                                                                if k == 29 {
+                                                                  f29 = bs_del(f29, bitpos)
+                                                                } else {
+                                                                  if k == 30 {
+                                                                    f30 = bs_del(f30, bitpos)
+                                                                  } else {
+                                                                    if k == 31 {
+                                                                      f31 = bs_del(f31, bitpos)
+                                                                    } else {
+                                                                      if k == 32 {
+                                                                        f32 = bs_del(f32, bitpos)
+                                                                      } else {
+                                                                        if k == 33 {
+                                                                          f33 = bs_del(f33, bitpos)
+                                                                        } else {
+                                                                          if k == 34 {
+                                                                            f34 = bs_del(f34, bitpos)
+                                                                          } else {
+                                                                            if k == 35 {
+                                                                              f35 = bs_del(f35, bitpos)
+                                                                            } else {
+                                                                              if k == 36 {
+                                                                                f36 = bs_del(f36, bitpos)
+                                                                              } else {
+                                                                                if k == 37 {
+                                                                                  f37 = bs_del(f37, bitpos)
+                                                                                } else {
+                                                                                  if k == 38 {
+                                                                                    f38 = bs_del(f38, bitpos)
+                                                                                  } else {
+                                                                                    if k == 39 {
+                                                                                      f39 = bs_del(f39, bitpos)
+                                                                                    } else {
+                                                                                      if k == 40 {
+                                                                                        f40 = bs_del(f40, bitpos)
+                                                                                      } else {
+                                                                                        if k == 41 {
+                                                                                          f41 = bs_del(f41, bitpos)
+                                                                                        } else {
+                                                                                          if k == 42 {
+                                                                                            f42 = bs_del(f42, bitpos)
+                                                                                          } else {
+                                                                                            if k == 43 {
+                                                                                              f43 = bs_del(f43, bitpos)
+                                                                                            } else {
+                                                                                              if k == 44 {
+                                                                                                f44 = bs_del(f44, bitpos)
+                                                                                              } else {
+                                                                                                if k == 45 {
+                                                                                                  f45 = bs_del(f45, bitpos)
+                                                                                                } else {
+                                                                                                  if k == 46 {
+                                                                                                    f46 = bs_del(f46, bitpos)
+                                                                                                  } else {
+                                                                                                    if k == 47 {
+                                                                                                      f47 = bs_del(f47, bitpos)
+                                                                                                    } else {
+                                                                                                      if k == 48 {
+                                                                                                        f48 = bs_del(f48, bitpos)
+                                                                                                      } else {
+                                                                                                        if k == 49 {
+                                                                                                          f49 = bs_del(f49, bitpos)
+                                                                                                        } else {
+                                                                                                          if k == 50 {
+                                                                                                            f50 = bs_del(f50, bitpos)
+                                                                                                          } else {
+                                                                                                            if k == 51 {
+                                                                                                              f51 = bs_del(f51, bitpos)
+                                                                                                            } else {
+                                                                                                              if k == 52 {
+                                                                                                                f52 = bs_del(f52, bitpos)
+                                                                                                              } else {
+                                                                                                                if k == 53 {
+                                                                                                                  f53 = bs_del(f53, bitpos)
+                                                                                                                } else {
+                                                                                                                  if k == 54 {
+                                                                                                                    f54 = bs_del(f54, bitpos)
+                                                                                                                  } else {
+                                                                                                                    if k == 55 {
+                                                                                                                      f55 = bs_del(f55, bitpos)
+                                                                                                                    } else {
+                                                                                                                      if k == 56 {
+                                                                                                                        f56 = bs_del(f56, bitpos)
+                                                                                                                      } else {
+                                                                                                                        if k == 57 {
+                                                                                                                          f57 = bs_del(f57, bitpos)
+                                                                                                                        } else {
+                                                                                                                          if k == 58 {
+                                                                                                                            f58 = bs_del(f58, bitpos)
+                                                                                                                          } else {
+                                                                                                                            if k == 59 {
+                                                                                                                              f59 = bs_del(f59, bitpos)
+                                                                                                                            } else {
+                                                                                                                              if k == 60 {
+                                                                                                                                f60 = bs_del(f60, bitpos)
+                                                                                                                              } else {
+                                                                                                                                if k == 61 {
+                                                                                                                                  f61 = bs_del(f61, bitpos)
+                                                                                                                                } else {
+                                                                                                                                  if k == 62 {
+                                                                                                                                    f62 = bs_del(f62, bitpos)
+                                                                                                                                  } else {
+                                                                                                                                    f63 = bs_del(f63, bitpos)
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      // pending stays true while any frontier bit remains.
+      pending = 0
+      if f0 != 0 {
+        pending = 1
+      } else {
+        if f1 != 0 {
+          pending = 1
+        } else {
+          if f2 != 0 {
+            pending = 1
+          } else {
+            if f3 != 0 {
+              pending = 1
+            } else {
+              if f4 != 0 {
+                pending = 1
+              } else {
+                if f5 != 0 {
+                  pending = 1
+                } else {
+                  if f6 != 0 {
+                    pending = 1
+                  } else {
+                    if f7 != 0 {
+                      pending = 1
+                    } else {
+                      if f8 != 0 {
+                        pending = 1
+                      } else {
+                        if f9 != 0 {
+                          pending = 1
+                        } else {
+                          if f10 != 0 {
+                            pending = 1
+                          } else {
+                            if f11 != 0 {
+                              pending = 1
+                            } else {
+                              if f12 != 0 {
+                                pending = 1
+                              } else {
+                                if f13 != 0 {
+                                  pending = 1
+                                } else {
+                                  if f14 != 0 {
+                                    pending = 1
+                                  } else {
+                                    if f15 != 0 {
+                                      pending = 1
+                                    } else {
+                                      if f16 != 0 {
+                                        pending = 1
+                                      } else {
+                                        if f17 != 0 {
+                                          pending = 1
+                                        } else {
+                                          if f18 != 0 {
+                                            pending = 1
+                                          } else {
+                                            if f19 != 0 {
+                                              pending = 1
+                                            } else {
+                                              if f20 != 0 {
+                                                pending = 1
+                                              } else {
+                                                if f21 != 0 {
+                                                  pending = 1
+                                                } else {
+                                                  if f22 != 0 {
+                                                    pending = 1
+                                                  } else {
+                                                    if f23 != 0 {
+                                                      pending = 1
+                                                    } else {
+                                                      if f24 != 0 {
+                                                        pending = 1
+                                                      } else {
+                                                        if f25 != 0 {
+                                                          pending = 1
+                                                        } else {
+                                                          if f26 != 0 {
+                                                            pending = 1
+                                                          } else {
+                                                            if f27 != 0 {
+                                                              pending = 1
+                                                            } else {
+                                                              if f28 != 0 {
+                                                                pending = 1
+                                                              } else {
+                                                                if f29 != 0 {
+                                                                  pending = 1
+                                                                } else {
+                                                                  if f30 != 0 {
+                                                                    pending = 1
+                                                                  } else {
+                                                                    if f31 != 0 {
+                                                                      pending = 1
+                                                                    } else {
+                                                                      if f32 != 0 {
+                                                                        pending = 1
+                                                                      } else {
+                                                                        if f33 != 0 {
+                                                                          pending = 1
+                                                                        } else {
+                                                                          if f34 != 0 {
+                                                                            pending = 1
+                                                                          } else {
+                                                                            if f35 != 0 {
+                                                                              pending = 1
+                                                                            } else {
+                                                                              if f36 != 0 {
+                                                                                pending = 1
+                                                                              } else {
+                                                                                if f37 != 0 {
+                                                                                  pending = 1
+                                                                                } else {
+                                                                                  if f38 != 0 {
+                                                                                    pending = 1
+                                                                                  } else {
+                                                                                    if f39 != 0 {
+                                                                                      pending = 1
+                                                                                    } else {
+                                                                                      if f40 != 0 {
+                                                                                        pending = 1
+                                                                                      } else {
+                                                                                        if f41 != 0 {
+                                                                                          pending = 1
+                                                                                        } else {
+                                                                                          if f42 != 0 {
+                                                                                            pending = 1
+                                                                                          } else {
+                                                                                            if f43 != 0 {
+                                                                                              pending = 1
+                                                                                            } else {
+                                                                                              if f44 != 0 {
+                                                                                                pending = 1
+                                                                                              } else {
+                                                                                                if f45 != 0 {
+                                                                                                  pending = 1
+                                                                                                } else {
+                                                                                                  if f46 != 0 {
+                                                                                                    pending = 1
+                                                                                                  } else {
+                                                                                                    if f47 != 0 {
+                                                                                                      pending = 1
+                                                                                                    } else {
+                                                                                                      if f48 != 0 {
+                                                                                                        pending = 1
+                                                                                                      } else {
+                                                                                                        if f49 != 0 {
+                                                                                                          pending = 1
+                                                                                                        } else {
+                                                                                                          if f50 != 0 {
+                                                                                                            pending = 1
+                                                                                                          } else {
+                                                                                                            if f51 != 0 {
+                                                                                                              pending = 1
+                                                                                                            } else {
+                                                                                                              if f52 != 0 {
+                                                                                                                pending = 1
+                                                                                                              } else {
+                                                                                                                if f53 != 0 {
+                                                                                                                  pending = 1
+                                                                                                                } else {
+                                                                                                                  if f54 != 0 {
+                                                                                                                    pending = 1
+                                                                                                                  } else {
+                                                                                                                    if f55 != 0 {
+                                                                                                                      pending = 1
+                                                                                                                    } else {
+                                                                                                                      if f56 != 0 {
+                                                                                                                        pending = 1
+                                                                                                                      } else {
+                                                                                                                        if f57 != 0 {
+                                                                                                                          pending = 1
+                                                                                                                        } else {
+                                                                                                                          if f58 != 0 {
+                                                                                                                            pending = 1
+                                                                                                                          } else {
+                                                                                                                            if f59 != 0 {
+                                                                                                                              pending = 1
+                                                                                                                            } else {
+                                                                                                                              if f60 != 0 {
+                                                                                                                                pending = 1
+                                                                                                                              } else {
+                                                                                                                                if f61 != 0 {
+                                                                                                                                  pending = 1
+                                                                                                                                } else {
+                                                                                                                                  if f62 != 0 {
+                                                                                                                                    pending = 1
+                                                                                                                                  } else {
+                                                                                                                                    pending = 1
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      // Token range [lo, hi) of declaration `node`, found in one pass.
+      // This replaces decl_start/decl_close/decl_end inside the search.
+      let dcount: u32 = 0
+      let lo: u32 = 0
+      let hi: u32 = len(t)
+      let state: u32 = 0
+      for i in 0..len(t) {
+        if t[i] == 3 {
+          if state == 1 {
+            hi = i
+            state = 2
+          }
+          if dcount == node { state = 1 }
+          dcount = dcount + 1
+        } else {
+          if state == 1 {
+            if lo == 0 {
+              if t[i] == 123 { lo = i + 1 }
+            }
+          }
+        }
+      }
+      if lo == 0 { lo = hi }
+      for i in lo..hi {
+        if is_call(t, i) {
+          let target: u32 = call_target(s, a, b, t, names, i)
+          if target < n {
+            let vb: u32 = 0
+            if target < 32 {
+              vb = bs_bit(v0, target)
+            } else {
+              if target < 64 {
+                vb = bs_bit(v1, target + 4294967264)
+              } else {
+                if target < 96 {
+                  vb = bs_bit(v2, target + 4294967232)
+                } else {
+                  if target < 128 {
+                    vb = bs_bit(v3, target + 4294967200)
+                  } else {
+                    if target < 160 {
+                      vb = bs_bit(v4, target + 4294967168)
+                    } else {
+                      if target < 192 {
+                        vb = bs_bit(v5, target + 4294967136)
+                      } else {
+                        if target < 224 {
+                          vb = bs_bit(v6, target + 4294967104)
+                        } else {
+                          if target < 256 {
+                            vb = bs_bit(v7, target + 4294967072)
+                          } else {
+                            if target < 288 {
+                              vb = bs_bit(v8, target + 4294967040)
+                            } else {
+                              if target < 320 {
+                                vb = bs_bit(v9, target + 4294967008)
+                              } else {
+                                if target < 352 {
+                                  vb = bs_bit(v10, target + 4294966976)
+                                } else {
+                                  if target < 384 {
+                                    vb = bs_bit(v11, target + 4294966944)
+                                  } else {
+                                    if target < 416 {
+                                      vb = bs_bit(v12, target + 4294966912)
+                                    } else {
+                                      if target < 448 {
+                                        vb = bs_bit(v13, target + 4294966880)
+                                      } else {
+                                        if target < 480 {
+                                          vb = bs_bit(v14, target + 4294966848)
+                                        } else {
+                                          if target < 512 {
+                                            vb = bs_bit(v15, target + 4294966816)
+                                          } else {
+                                            if target < 544 {
+                                              vb = bs_bit(v16, target + 4294966784)
+                                            } else {
+                                              if target < 576 {
+                                                vb = bs_bit(v17, target + 4294966752)
+                                              } else {
+                                                if target < 608 {
+                                                  vb = bs_bit(v18, target + 4294966720)
+                                                } else {
+                                                  if target < 640 {
+                                                    vb = bs_bit(v19, target + 4294966688)
+                                                  } else {
+                                                    if target < 672 {
+                                                      vb = bs_bit(v20, target + 4294966656)
+                                                    } else {
+                                                      if target < 704 {
+                                                        vb = bs_bit(v21, target + 4294966624)
+                                                      } else {
+                                                        if target < 736 {
+                                                          vb = bs_bit(v22, target + 4294966592)
+                                                        } else {
+                                                          if target < 768 {
+                                                            vb = bs_bit(v23, target + 4294966560)
+                                                          } else {
+                                                            if target < 800 {
+                                                              vb = bs_bit(v24, target + 4294966528)
+                                                            } else {
+                                                              if target < 832 {
+                                                                vb = bs_bit(v25, target + 4294966496)
+                                                              } else {
+                                                                if target < 864 {
+                                                                  vb = bs_bit(v26, target + 4294966464)
+                                                                } else {
+                                                                  if target < 896 {
+                                                                    vb = bs_bit(v27, target + 4294966432)
+                                                                  } else {
+                                                                    if target < 928 {
+                                                                      vb = bs_bit(v28, target + 4294966400)
+                                                                    } else {
+                                                                      if target < 960 {
+                                                                        vb = bs_bit(v29, target + 4294966368)
+                                                                      } else {
+                                                                        if target < 992 {
+                                                                          vb = bs_bit(v30, target + 4294966336)
+                                                                        } else {
+                                                                          if target < 1024 {
+                                                                            vb = bs_bit(v31, target + 4294966304)
+                                                                          } else {
+                                                                            if target < 1056 {
+                                                                              vb = bs_bit(v32, target + 4294966272)
+                                                                            } else {
+                                                                              if target < 1088 {
+                                                                                vb = bs_bit(v33, target + 4294966240)
+                                                                              } else {
+                                                                                if target < 1120 {
+                                                                                  vb = bs_bit(v34, target + 4294966208)
+                                                                                } else {
+                                                                                  if target < 1152 {
+                                                                                    vb = bs_bit(v35, target + 4294966176)
+                                                                                  } else {
+                                                                                    if target < 1184 {
+                                                                                      vb = bs_bit(v36, target + 4294966144)
+                                                                                    } else {
+                                                                                      if target < 1216 {
+                                                                                        vb = bs_bit(v37, target + 4294966112)
+                                                                                      } else {
+                                                                                        if target < 1248 {
+                                                                                          vb = bs_bit(v38, target + 4294966080)
+                                                                                        } else {
+                                                                                          if target < 1280 {
+                                                                                            vb = bs_bit(v39, target + 4294966048)
+                                                                                          } else {
+                                                                                            if target < 1312 {
+                                                                                              vb = bs_bit(v40, target + 4294966016)
+                                                                                            } else {
+                                                                                              if target < 1344 {
+                                                                                                vb = bs_bit(v41, target + 4294965984)
+                                                                                              } else {
+                                                                                                if target < 1376 {
+                                                                                                  vb = bs_bit(v42, target + 4294965952)
+                                                                                                } else {
+                                                                                                  if target < 1408 {
+                                                                                                    vb = bs_bit(v43, target + 4294965920)
+                                                                                                  } else {
+                                                                                                    if target < 1440 {
+                                                                                                      vb = bs_bit(v44, target + 4294965888)
+                                                                                                    } else {
+                                                                                                      if target < 1472 {
+                                                                                                        vb = bs_bit(v45, target + 4294965856)
+                                                                                                      } else {
+                                                                                                        if target < 1504 {
+                                                                                                          vb = bs_bit(v46, target + 4294965824)
+                                                                                                        } else {
+                                                                                                          if target < 1536 {
+                                                                                                            vb = bs_bit(v47, target + 4294965792)
+                                                                                                          } else {
+                                                                                                            if target < 1568 {
+                                                                                                              vb = bs_bit(v48, target + 4294965760)
+                                                                                                            } else {
+                                                                                                              if target < 1600 {
+                                                                                                                vb = bs_bit(v49, target + 4294965728)
+                                                                                                              } else {
+                                                                                                                if target < 1632 {
+                                                                                                                  vb = bs_bit(v50, target + 4294965696)
+                                                                                                                } else {
+                                                                                                                  if target < 1664 {
+                                                                                                                    vb = bs_bit(v51, target + 4294965664)
+                                                                                                                  } else {
+                                                                                                                    if target < 1696 {
+                                                                                                                      vb = bs_bit(v52, target + 4294965632)
+                                                                                                                    } else {
+                                                                                                                      if target < 1728 {
+                                                                                                                        vb = bs_bit(v53, target + 4294965600)
+                                                                                                                      } else {
+                                                                                                                        if target < 1760 {
+                                                                                                                          vb = bs_bit(v54, target + 4294965568)
+                                                                                                                        } else {
+                                                                                                                          if target < 1792 {
+                                                                                                                            vb = bs_bit(v55, target + 4294965536)
+                                                                                                                          } else {
+                                                                                                                            if target < 1824 {
+                                                                                                                              vb = bs_bit(v56, target + 4294965504)
+                                                                                                                            } else {
+                                                                                                                              if target < 1856 {
+                                                                                                                                vb = bs_bit(v57, target + 4294965472)
+                                                                                                                              } else {
+                                                                                                                                if target < 1888 {
+                                                                                                                                  vb = bs_bit(v58, target + 4294965440)
+                                                                                                                                } else {
+                                                                                                                                  if target < 1920 {
+                                                                                                                                    vb = bs_bit(v59, target + 4294965408)
+                                                                                                                                  } else {
+                                                                                                                                    if target < 1952 {
+                                                                                                                                      vb = bs_bit(v60, target + 4294965376)
+                                                                                                                                    } else {
+                                                                                                                                      if target < 1984 {
+                                                                                                                                        vb = bs_bit(v61, target + 4294965344)
+                                                                                                                                      } else {
+                                                                                                                                        if target < 2016 {
+                                                                                                                                          vb = bs_bit(v62, target + 4294965312)
+                                                                                                                                        } else {
+                                                                                                                                          vb = bs_bit(v63, target + 4294965280)
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            if vb == 0 {
+              if target == to { return true }
+              if target < 32 {
+                v0 = bs_add(v0, target)
+              } else {
+                if target < 64 {
+                  v1 = bs_add(v1, target + 4294967264)
+                } else {
+                  if target < 96 {
+                    v2 = bs_add(v2, target + 4294967232)
+                  } else {
+                    if target < 128 {
+                      v3 = bs_add(v3, target + 4294967200)
+                    } else {
+                      if target < 160 {
+                        v4 = bs_add(v4, target + 4294967168)
+                      } else {
+                        if target < 192 {
+                          v5 = bs_add(v5, target + 4294967136)
+                        } else {
+                          if target < 224 {
+                            v6 = bs_add(v6, target + 4294967104)
+                          } else {
+                            if target < 256 {
+                              v7 = bs_add(v7, target + 4294967072)
+                            } else {
+                              if target < 288 {
+                                v8 = bs_add(v8, target + 4294967040)
+                              } else {
+                                if target < 320 {
+                                  v9 = bs_add(v9, target + 4294967008)
+                                } else {
+                                  if target < 352 {
+                                    v10 = bs_add(v10, target + 4294966976)
+                                  } else {
+                                    if target < 384 {
+                                      v11 = bs_add(v11, target + 4294966944)
+                                    } else {
+                                      if target < 416 {
+                                        v12 = bs_add(v12, target + 4294966912)
+                                      } else {
+                                        if target < 448 {
+                                          v13 = bs_add(v13, target + 4294966880)
+                                        } else {
+                                          if target < 480 {
+                                            v14 = bs_add(v14, target + 4294966848)
+                                          } else {
+                                            if target < 512 {
+                                              v15 = bs_add(v15, target + 4294966816)
+                                            } else {
+                                              if target < 544 {
+                                                v16 = bs_add(v16, target + 4294966784)
+                                              } else {
+                                                if target < 576 {
+                                                  v17 = bs_add(v17, target + 4294966752)
+                                                } else {
+                                                  if target < 608 {
+                                                    v18 = bs_add(v18, target + 4294966720)
+                                                  } else {
+                                                    if target < 640 {
+                                                      v19 = bs_add(v19, target + 4294966688)
+                                                    } else {
+                                                      if target < 672 {
+                                                        v20 = bs_add(v20, target + 4294966656)
+                                                      } else {
+                                                        if target < 704 {
+                                                          v21 = bs_add(v21, target + 4294966624)
+                                                        } else {
+                                                          if target < 736 {
+                                                            v22 = bs_add(v22, target + 4294966592)
+                                                          } else {
+                                                            if target < 768 {
+                                                              v23 = bs_add(v23, target + 4294966560)
+                                                            } else {
+                                                              if target < 800 {
+                                                                v24 = bs_add(v24, target + 4294966528)
+                                                              } else {
+                                                                if target < 832 {
+                                                                  v25 = bs_add(v25, target + 4294966496)
+                                                                } else {
+                                                                  if target < 864 {
+                                                                    v26 = bs_add(v26, target + 4294966464)
+                                                                  } else {
+                                                                    if target < 896 {
+                                                                      v27 = bs_add(v27, target + 4294966432)
+                                                                    } else {
+                                                                      if target < 928 {
+                                                                        v28 = bs_add(v28, target + 4294966400)
+                                                                      } else {
+                                                                        if target < 960 {
+                                                                          v29 = bs_add(v29, target + 4294966368)
+                                                                        } else {
+                                                                          if target < 992 {
+                                                                            v30 = bs_add(v30, target + 4294966336)
+                                                                          } else {
+                                                                            if target < 1024 {
+                                                                              v31 = bs_add(v31, target + 4294966304)
+                                                                            } else {
+                                                                              if target < 1056 {
+                                                                                v32 = bs_add(v32, target + 4294966272)
+                                                                              } else {
+                                                                                if target < 1088 {
+                                                                                  v33 = bs_add(v33, target + 4294966240)
+                                                                                } else {
+                                                                                  if target < 1120 {
+                                                                                    v34 = bs_add(v34, target + 4294966208)
+                                                                                  } else {
+                                                                                    if target < 1152 {
+                                                                                      v35 = bs_add(v35, target + 4294966176)
+                                                                                    } else {
+                                                                                      if target < 1184 {
+                                                                                        v36 = bs_add(v36, target + 4294966144)
+                                                                                      } else {
+                                                                                        if target < 1216 {
+                                                                                          v37 = bs_add(v37, target + 4294966112)
+                                                                                        } else {
+                                                                                          if target < 1248 {
+                                                                                            v38 = bs_add(v38, target + 4294966080)
+                                                                                          } else {
+                                                                                            if target < 1280 {
+                                                                                              v39 = bs_add(v39, target + 4294966048)
+                                                                                            } else {
+                                                                                              if target < 1312 {
+                                                                                                v40 = bs_add(v40, target + 4294966016)
+                                                                                              } else {
+                                                                                                if target < 1344 {
+                                                                                                  v41 = bs_add(v41, target + 4294965984)
+                                                                                                } else {
+                                                                                                  if target < 1376 {
+                                                                                                    v42 = bs_add(v42, target + 4294965952)
+                                                                                                  } else {
+                                                                                                    if target < 1408 {
+                                                                                                      v43 = bs_add(v43, target + 4294965920)
+                                                                                                    } else {
+                                                                                                      if target < 1440 {
+                                                                                                        v44 = bs_add(v44, target + 4294965888)
+                                                                                                      } else {
+                                                                                                        if target < 1472 {
+                                                                                                          v45 = bs_add(v45, target + 4294965856)
+                                                                                                        } else {
+                                                                                                          if target < 1504 {
+                                                                                                            v46 = bs_add(v46, target + 4294965824)
+                                                                                                          } else {
+                                                                                                            if target < 1536 {
+                                                                                                              v47 = bs_add(v47, target + 4294965792)
+                                                                                                            } else {
+                                                                                                              if target < 1568 {
+                                                                                                                v48 = bs_add(v48, target + 4294965760)
+                                                                                                              } else {
+                                                                                                                if target < 1600 {
+                                                                                                                  v49 = bs_add(v49, target + 4294965728)
+                                                                                                                } else {
+                                                                                                                  if target < 1632 {
+                                                                                                                    v50 = bs_add(v50, target + 4294965696)
+                                                                                                                  } else {
+                                                                                                                    if target < 1664 {
+                                                                                                                      v51 = bs_add(v51, target + 4294965664)
+                                                                                                                    } else {
+                                                                                                                      if target < 1696 {
+                                                                                                                        v52 = bs_add(v52, target + 4294965632)
+                                                                                                                      } else {
+                                                                                                                        if target < 1728 {
+                                                                                                                          v53 = bs_add(v53, target + 4294965600)
+                                                                                                                        } else {
+                                                                                                                          if target < 1760 {
+                                                                                                                            v54 = bs_add(v54, target + 4294965568)
+                                                                                                                          } else {
+                                                                                                                            if target < 1792 {
+                                                                                                                              v55 = bs_add(v55, target + 4294965536)
+                                                                                                                            } else {
+                                                                                                                              if target < 1824 {
+                                                                                                                                v56 = bs_add(v56, target + 4294965504)
+                                                                                                                              } else {
+                                                                                                                                if target < 1856 {
+                                                                                                                                  v57 = bs_add(v57, target + 4294965472)
+                                                                                                                                } else {
+                                                                                                                                  if target < 1888 {
+                                                                                                                                    v58 = bs_add(v58, target + 4294965440)
+                                                                                                                                  } else {
+                                                                                                                                    if target < 1920 {
+                                                                                                                                      v59 = bs_add(v59, target + 4294965408)
+                                                                                                                                    } else {
+                                                                                                                                      if target < 1952 {
+                                                                                                                                        v60 = bs_add(v60, target + 4294965376)
+                                                                                                                                      } else {
+                                                                                                                                        if target < 1984 {
+                                                                                                                                          v61 = bs_add(v61, target + 4294965344)
+                                                                                                                                        } else {
+                                                                                                                                          if target < 2016 {
+                                                                                                                                            v62 = bs_add(v62, target + 4294965312)
+                                                                                                                                          } else {
+                                                                                                                                            v63 = bs_add(v63, target + 4294965280)
+                                                                                                                                          }
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              if target < 32 {
+                f0 = bs_add(f0, target)
+              } else {
+                if target < 64 {
+                  f1 = bs_add(f1, target + 4294967264)
+                } else {
+                  if target < 96 {
+                    f2 = bs_add(f2, target + 4294967232)
+                  } else {
+                    if target < 128 {
+                      f3 = bs_add(f3, target + 4294967200)
+                    } else {
+                      if target < 160 {
+                        f4 = bs_add(f4, target + 4294967168)
+                      } else {
+                        if target < 192 {
+                          f5 = bs_add(f5, target + 4294967136)
+                        } else {
+                          if target < 224 {
+                            f6 = bs_add(f6, target + 4294967104)
+                          } else {
+                            if target < 256 {
+                              f7 = bs_add(f7, target + 4294967072)
+                            } else {
+                              if target < 288 {
+                                f8 = bs_add(f8, target + 4294967040)
+                              } else {
+                                if target < 320 {
+                                  f9 = bs_add(f9, target + 4294967008)
+                                } else {
+                                  if target < 352 {
+                                    f10 = bs_add(f10, target + 4294966976)
+                                  } else {
+                                    if target < 384 {
+                                      f11 = bs_add(f11, target + 4294966944)
+                                    } else {
+                                      if target < 416 {
+                                        f12 = bs_add(f12, target + 4294966912)
+                                      } else {
+                                        if target < 448 {
+                                          f13 = bs_add(f13, target + 4294966880)
+                                        } else {
+                                          if target < 480 {
+                                            f14 = bs_add(f14, target + 4294966848)
+                                          } else {
+                                            if target < 512 {
+                                              f15 = bs_add(f15, target + 4294966816)
+                                            } else {
+                                              if target < 544 {
+                                                f16 = bs_add(f16, target + 4294966784)
+                                              } else {
+                                                if target < 576 {
+                                                  f17 = bs_add(f17, target + 4294966752)
+                                                } else {
+                                                  if target < 608 {
+                                                    f18 = bs_add(f18, target + 4294966720)
+                                                  } else {
+                                                    if target < 640 {
+                                                      f19 = bs_add(f19, target + 4294966688)
+                                                    } else {
+                                                      if target < 672 {
+                                                        f20 = bs_add(f20, target + 4294966656)
+                                                      } else {
+                                                        if target < 704 {
+                                                          f21 = bs_add(f21, target + 4294966624)
+                                                        } else {
+                                                          if target < 736 {
+                                                            f22 = bs_add(f22, target + 4294966592)
+                                                          } else {
+                                                            if target < 768 {
+                                                              f23 = bs_add(f23, target + 4294966560)
+                                                            } else {
+                                                              if target < 800 {
+                                                                f24 = bs_add(f24, target + 4294966528)
+                                                              } else {
+                                                                if target < 832 {
+                                                                  f25 = bs_add(f25, target + 4294966496)
+                                                                } else {
+                                                                  if target < 864 {
+                                                                    f26 = bs_add(f26, target + 4294966464)
+                                                                  } else {
+                                                                    if target < 896 {
+                                                                      f27 = bs_add(f27, target + 4294966432)
+                                                                    } else {
+                                                                      if target < 928 {
+                                                                        f28 = bs_add(f28, target + 4294966400)
+                                                                      } else {
+                                                                        if target < 960 {
+                                                                          f29 = bs_add(f29, target + 4294966368)
+                                                                        } else {
+                                                                          if target < 992 {
+                                                                            f30 = bs_add(f30, target + 4294966336)
+                                                                          } else {
+                                                                            if target < 1024 {
+                                                                              f31 = bs_add(f31, target + 4294966304)
+                                                                            } else {
+                                                                              if target < 1056 {
+                                                                                f32 = bs_add(f32, target + 4294966272)
+                                                                              } else {
+                                                                                if target < 1088 {
+                                                                                  f33 = bs_add(f33, target + 4294966240)
+                                                                                } else {
+                                                                                  if target < 1120 {
+                                                                                    f34 = bs_add(f34, target + 4294966208)
+                                                                                  } else {
+                                                                                    if target < 1152 {
+                                                                                      f35 = bs_add(f35, target + 4294966176)
+                                                                                    } else {
+                                                                                      if target < 1184 {
+                                                                                        f36 = bs_add(f36, target + 4294966144)
+                                                                                      } else {
+                                                                                        if target < 1216 {
+                                                                                          f37 = bs_add(f37, target + 4294966112)
+                                                                                        } else {
+                                                                                          if target < 1248 {
+                                                                                            f38 = bs_add(f38, target + 4294966080)
+                                                                                          } else {
+                                                                                            if target < 1280 {
+                                                                                              f39 = bs_add(f39, target + 4294966048)
+                                                                                            } else {
+                                                                                              if target < 1312 {
+                                                                                                f40 = bs_add(f40, target + 4294966016)
+                                                                                              } else {
+                                                                                                if target < 1344 {
+                                                                                                  f41 = bs_add(f41, target + 4294965984)
+                                                                                                } else {
+                                                                                                  if target < 1376 {
+                                                                                                    f42 = bs_add(f42, target + 4294965952)
+                                                                                                  } else {
+                                                                                                    if target < 1408 {
+                                                                                                      f43 = bs_add(f43, target + 4294965920)
+                                                                                                    } else {
+                                                                                                      if target < 1440 {
+                                                                                                        f44 = bs_add(f44, target + 4294965888)
+                                                                                                      } else {
+                                                                                                        if target < 1472 {
+                                                                                                          f45 = bs_add(f45, target + 4294965856)
+                                                                                                        } else {
+                                                                                                          if target < 1504 {
+                                                                                                            f46 = bs_add(f46, target + 4294965824)
+                                                                                                          } else {
+                                                                                                            if target < 1536 {
+                                                                                                              f47 = bs_add(f47, target + 4294965792)
+                                                                                                            } else {
+                                                                                                              if target < 1568 {
+                                                                                                                f48 = bs_add(f48, target + 4294965760)
+                                                                                                              } else {
+                                                                                                                if target < 1600 {
+                                                                                                                  f49 = bs_add(f49, target + 4294965728)
+                                                                                                                } else {
+                                                                                                                  if target < 1632 {
+                                                                                                                    f50 = bs_add(f50, target + 4294965696)
+                                                                                                                  } else {
+                                                                                                                    if target < 1664 {
+                                                                                                                      f51 = bs_add(f51, target + 4294965664)
+                                                                                                                    } else {
+                                                                                                                      if target < 1696 {
+                                                                                                                        f52 = bs_add(f52, target + 4294965632)
+                                                                                                                      } else {
+                                                                                                                        if target < 1728 {
+                                                                                                                          f53 = bs_add(f53, target + 4294965600)
+                                                                                                                        } else {
+                                                                                                                          if target < 1760 {
+                                                                                                                            f54 = bs_add(f54, target + 4294965568)
+                                                                                                                          } else {
+                                                                                                                            if target < 1792 {
+                                                                                                                              f55 = bs_add(f55, target + 4294965536)
+                                                                                                                            } else {
+                                                                                                                              if target < 1824 {
+                                                                                                                                f56 = bs_add(f56, target + 4294965504)
+                                                                                                                              } else {
+                                                                                                                                if target < 1856 {
+                                                                                                                                  f57 = bs_add(f57, target + 4294965472)
+                                                                                                                                } else {
+                                                                                                                                  if target < 1888 {
+                                                                                                                                    f58 = bs_add(f58, target + 4294965440)
+                                                                                                                                  } else {
+                                                                                                                                    if target < 1920 {
+                                                                                                                                      f59 = bs_add(f59, target + 4294965408)
+                                                                                                                                    } else {
+                                                                                                                                      if target < 1952 {
+                                                                                                                                        f60 = bs_add(f60, target + 4294965376)
+                                                                                                                                      } else {
+                                                                                                                                        if target < 1984 {
+                                                                                                                                          f61 = bs_add(f61, target + 4294965344)
+                                                                                                                                        } else {
+                                                                                                                                          if target < 2016 {
+                                                                                                                                            f62 = bs_add(f62, target + 4294965312)
+                                                                                                                                          } else {
+                                                                                                                                            f63 = bs_add(f63, target + 4294965280)
+                                                                                                                                          }
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              pending = 1
+            }
+          }
+        }
+      }
+    }
   }
   return false
 }
@@ -301,9 +2573,11 @@ fn reaches(s: [u32], a: [u32], b: [u32], t: [u32], names: [u32], from: u32, to: 
 // Whole-program call checks: undefined callee (3), arity mismatch (2) and
 // direct or indirect recursion (6).  Forward references are resolved through
 // the complete declaration table, so order of declarations is irrelevant.
+// `reaches` handles arbitrary declaration counts up to its local bitset size,
+// matching the JS Set implementation of runD for the same inputs.
 fn calls_error(s: [u32], a: [u32], b: [u32], t: [u32], names: [u32], field: u32) -> u32 {
   let n: u32 = len(names)
-  if n > 64 { return issue(field, 1, 0) }
+  if n > 2048 { return issue(field, 1, 0) }
   for d in 0..n {
     let lo: u32 = body_scan_start(t, d)
     let hi: u32 = decl_end(t, d) + 4294967295

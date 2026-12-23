@@ -82,3 +82,21 @@ F が独立に試験を用意する。第13節は統合側の `placement.layout(
 ### GPU 上の Wasm 生成
 
 `gpu.compiler.wasm_plan` は実 GPU で後置順配置、opcode・SLEB/ULEB 命令長、排他オフセット、body 合計、命令バイト列を計算する。`gpu.compiler.wasm_module` はその結果へ CPU でモジュール枠（magic/version、type/function/memory/export/code セクション、セクション長、export 名、locals 0x00、end 0x0B）を付ける。GPU が計算した範囲と CPU が付けた範囲を結果の `gpu_computed` / `cpu_computed` に明記する。モジュール枠の ULEB 長まで GPU で計算することは未実装であり、完全な GPU モジュール生成とは呼ばない。
+
+## Draft 10 で追加した契約
+
+### fool 側コンパイラ ABI（v1 ドラフト）
+
+詳細は [docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md) を正とする。コンパイラ Wasm は `compile(input_ptr, input_len, workspace_ptr, capacity)`、`result_len(workspace_ptr)`、`result_error(workspace_ptr)`、`result_position(workspace_ptr)`、`workspace_required(input_len)` を export し、`memory` を公開する。アドレスと長さはすべてバイト単位、線形メモリはリトルエンディアンである。
+
+`compile` の戻り値は 0 成功、1 容量不足、2 ソース拒否、3 不正要求。ワークスペース先頭 32 バイトは結果ヘッダ（`result_len`、`result_error`、`result_position`、状態、予約）で、出力 Wasm は `workspace_ptr + 32` から始まる。成功時のみ出力は有効で、次の `compile` またはメモリ成長まで読み出せる。同じインスタンスで複数回呼び出せる。容量不足時は `workspace_ptr + capacity` の外へ書き込まない。空入力は構文エラー 1、位置 0 とする。
+
+ホストの責務は入力・ワークスペースの確保、入力バイトの配置、Wasm の起動、ABI の結果取得、エラー表示だけである。トークン、宣言、型、スコープ、構文木、演算子表、呼び出しグラフ、命令選択、セクション構築、リンクをホストが行ってはならない。新経路から旧 `bootstrap/host.mjs` へ暗黙にフォールバックしない。
+
+### 汎用線形メモリプリミティブ
+
+C0 と次版コンパイラは、線形メモリをバイトアドレスで操作する四つの汎用プリミティブ `mload8(addr)`、`mstore8(addr, value)`、`mload32(addr)`、`mstore32(addr, value)` と、内部作業領域を確保する `memgrow(pages)` を持つ。`mload8` はゼロ拡張バイト、`mload32` はリトルエンディアン 32 ビットを返す。`mstore8` は下位バイトを、`mstore32` は 32 ビットを書き込み、両者とも 0 を返す。`memgrow` は Wasm `memory.grow` をページ単位で呼び、直前のページ数または `0xffffffff` を返す。コンパイラの内部作業領域は `memgrow` で確保し、呼び出し元のワークスペースにはヘッダと出力だけを置く。これらは言語固有の状態を持たず、共有可変状態は線形メモリだけである。ホストが言語処理のために呼び出すことはない。
+
+### 起動と段の分離
+
+新しい最小ランナー `bootstrap/host10.mjs` は上記 ABI だけを利用し、stdin JSON（`wasm` と `cases`）または CLI（`--wasm`、`--source`、`--out`）で動作する。`bootstrap/abi.py` はその薄い Python ラッパーである。Stage 再現では `fixed_point`、`seed_free`、`semantic_host_free`、`stage_conformance` を別々の判定として記録し、全条件が成功した場合だけ「言語処理を fool 内で完結」と記載する。

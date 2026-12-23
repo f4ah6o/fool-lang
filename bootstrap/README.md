@@ -1,9 +1,11 @@
 # v0 で書いた次版の式コンパイラ
 
-`bootstrap.compiler_source()` は [規則](../language/v1.fool)、[字句](lexer.fool)、[構文と型](parser.fool)、[Wasm 出力](wasm.fool) をこの順に連結する。
+`bootstrap.compiler_source()` は [規則](../language/v1.fool)、[字句](lexer.fool)、[構文と型](parser.fool)、[Wasm 出力](wasm.fool)、[モジュール結合](module.fool)、[ドライバ](driver.fool) をこの順に連結する。
 `bootstrap.compiler()` は C₀ でこのソースを Wasm にする。
 次に [Node ホスト](host.mjs) がその Wasm をロードし、入力ソースを UTF-8 の1バイトにつき1語で渡す。
 ホストは CPU フロントエンドや独立の出力器を呼ばない。
+
+Draft 10 では、コンパイル全体を [driver.fool](driver.fool) が行い、[host10.mjs](host10.mjs) が ABI（[docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md)）経由で呼ぶ。この文書の「Stage1/2/3 再現ランナー」より前の `host.mjs` と `bootstrap.run` の記述は、旧経路（Draft 09 まで）の比較用である。Stage の再現は次節以降を参照。
 
 | 処理 | v0 が決めるもの | ホストに残るもの |
 |---|---|---|
@@ -38,16 +40,24 @@ python -m unittest -v test_integration.Bootstrap
 ## Stage1/2/3 再現ランナー
 
 [stage.py](stage.py) は同じ処理系ソース S（`bootstrap.compiler_source()`、既定は
-`language/v1.fool` + `lexer.fool` + `parser.fool` + `wasm.fool`）から三つの段を
-再現し、コマンド・ハッシュ・ホスト依存・最初の失敗を保存する。
+`language/v1.fool` + `lexer.fool` + `parser.fool` + `wasm.fool` + `module.fool` + `driver.fool`）から
+三つの段を再現し、コマンド・ハッシュ・ホスト依存・最初の失敗・個別判定を保存する。
 
 - Stage1 = C0(S): Seed C0 が S を Wasm にコンパイルする。
 - Stage2 = Stage1(S): Stage1 の Wasm に同じ S を入力する。
 - Stage3 = Stage2(S): Stage2 の Wasm に同じ S を入力する。
 
-Stage1 以外は前段の Wasm を既存の [host.mjs](host.mjs) の stdin JSON に直接渡す。
-CPU フロントエンドや入れ子 IR を入力には使わない。ホストは分割・重複検査・
-列配置・メモリ管理・走査の調停だけを行い、言語処理は Wasm の export が行う。
+Stage2/3 の単一モジュール成果物は、前段の Wasm を Draft 10 最小ランチャー
+[host10.mjs](host10.mjs)（Python からは [abi.py](abi.py)）の stdin JSON に渡して生成する。
+ホストは UTF-8 バイト列の受け渡し、入力・workspace の確保、`compile` の起動、
+status・ヘッダ・出力の転送、エラー表示だけを行い、トークン・構文木・演算子・
+Wasm 命令を解釈しない。CPU フロントエンドや入れ子 IR は入力に使わない。
+
+旧 [host.mjs](host.mjs) は文書モード（宣言ごとに独立したモジュールを作る既知の制約）の
+probe にだけ使い、Stage 成果物には使わない。probe は S が `driver.fool` を含む現在も
+`meaning_of` の `for row in 0..op_rows()`（error 3、byte 1131）で停止するが、
+単一モジュール経路の成否には影響しない。Stage2/3 の単一モジュール生成と Stage1 smoke は
+すべて host10.mjs を通る。
 
 ### 実行
 
@@ -57,7 +67,7 @@ CPU フロントエンドや入れ子 IR を入力には使わない。ホスト
 python3 -m bootstrap.stage                      # 新しい一時ディレクトリに出力
 python3 -m bootstrap.stage --out /tmp/fool-stage-run1
 python3 -m bootstrap.stage --json               # manifest.json を標準出力へ
-python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（5件）
+python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（28件）
 ```
 
 - `--out` はリポジトリ外の、存在しないか空のディレクトリでなければならない。
@@ -65,44 +75,59 @@ python3 bootstrap/tests/test_stage.py -v        # ランナーの回帰試験（
   `tempfile.mkdtemp(prefix="fool-stage-")` で一時ディレクトリを作る。
 - 出力先には `stage1/`、`stage2/`、`stage3/` を別々の空ディレクトリとして作り、
   各段の成果物はその中にだけ書く。追跡済みの `logs/` 等は変更しない。
+  `launcher/` には `host10.mjs` のコピーだけを置き、新 ABI の呼び出しはすべてこのコピーを使う。
 - `manifest.json`（機械可読）と `report.md`（人が読む要約）を出力先直下に保存する。
-- 終了コードは、0 が Stage1/2/3 すべて成功・Stage2 と Stage3 の生バイト一致・
-  `wasm-validate` 成功、1 が未達または失敗、2 が引数・環境エラーである。
-  `not_run` や検証未実行を成功には含めない。
+- 終了コードは、0 が全判定 ok（`overall_status=success`）、1 が未達または失敗、
+  2 が引数・環境エラーである。`not_run` や検証未実行を成功には含めない。
 
 ### 出力の構造
 
 | パス | 内容 |
 |---|---|
-| `manifest.json` | schema `fool-stage-manifest/1`。S・規則・部品・ホスト依存のハッシュ、各段のコマンドと試行、成果物、最初の失敗、Stage2/3 比較。 |
+| `manifest.json` | schema `fool-stage-manifest/2`。S・規則・部品・ホスト依存のハッシュ、各段のコマンドと試行、成果物、最初の失敗、Stage2/3 比較、4つの個別判定。 |
 | `report.md` | 上記の日本語要約。 |
+| `launcher/host10.mjs` | 新 ABI 用ランチャーの隔離コピー（このディレクトリにはこれだけ）。 |
 | `stage1/stage1.wasm` | Stage1 の成果物。 |
-| `stage2/stage2.wasm` | Stage2 の単一コンパイラ Wasm（現在は生成成功）。 |
-| `stage3/stage3.wasm` | Stage3 の単一コンパイラ Wasm（現在は生成成功、Stage2 と生バイト一致）。 |
-| `stage2/partial_document/*.wasm` | Stage2 の文書モードで失敗前に得られた宣言単体のモジュール（現在 `op_rows`・`op_at`）。 |
+| `stage2/stage2.wasm` | Stage2 の単一コンパイラ Wasm（Draft 10 ABI 経由で生成）。 |
+| `stage3/stage3.wasm` | Stage3 の単一コンパイラ Wasm（Draft 10 ABI 経由で生成、Stage2 と生バイト一致が `fixed_point`）。 |
+| `stage2/partial_document/*.wasm` | 旧 host の文書モードで失敗前に得られた宣言単体のモジュール（現在 `op_rows`・`op_at`）。 |
 
 各段の記録には、実際の実行コマンド（Stage1 は C0 実行ファイルと S を argv[1] で
-渡す形、Stage2/3 は `node bootstrap/host.mjs` に Wasm と S を stdin で渡す形）、
-S・規則・`lexer.fool`・`parser.fool`・`wasm.fool` の sha256、Node・
-`wasm-validate`・MoonBit・Python の版、`host.mjs` と C0 実行ファイルの sha256 を残す。
+渡す形、Stage2/3 は文書 probe が `node bootstrap/host.mjs`、単一モジュールが
+`node bootstrap/host10.mjs` に Wasm と S を stdin で渡す形）、
+S・規則・`lexer.fool`・`parser.fool`・`wasm.fool`・`module.fool`・`driver.fool` の sha256、
+Node・`wasm-validate`・MoonBit・Python の版、`host.mjs`・`host10.mjs`・`abi.py`・
+隔離コピー・C0 実行ファイルの sha256 を残す。
 
-### 現在の実測（Draft 09 D 時点: Stage2/3 成功）
+### 個別判定（全条件成功時だけ `self_hosted=true`）
 
-`python3 -m bootstrap.stage` の実測は次の通りである（終了コード 0）。
+| 判定 | 内容 |
+|---|---|
+| `fixed_point` | Stage2 と Stage3 の生バイトが一致する。 |
+| `seed_free` | Stage2/3 の単一モジュール成果物が host10.mjs 経由で生成され、その間 C0/MoonBit を呼んでいない（Stage1 の C0 呼び出し回数と、Stage2/3 生成中の増分 0 を記録）。 |
+| `semantic_host_free` | host10.mjs と abi.py の import/依存を静的に検査し（host10 は `node:fs` のみ、旧 host.mjs 参照なし）、`launcher/host10.mjs` だけの隔離ディレクトリで smoke のコンパイルと Node 実行が成功する。 |
+| `stage_conformance` | Stage1/2/3 の各成果物が固定の適合試験（smoke、未見の算術・ループ・分岐・前方呼び出し・バッファ、エラー種別 1..7 の拒否）を新 ABI で通す。 |
+
+`overall_status` は段の失敗（`failed_at_stage1/2/3`）、`stage2_stage3_mismatch`、
+`validation_failed` / `validation_incomplete` の後、`stage_conformance_failed`、
+`seed_free_failed`、`semantic_host_free_failed`（未確認は各 `*_incomplete`）を順に判定し、
+すべて通った場合だけ `success` になる。`self_hosted` は `overall_status=success` かつ
+4判定すべて `ok` のときだけ `true` である。
+
+### 現在の実測（Draft 10 D 時点: 全判定 ok）
+
+`python3 -m bootstrap.stage --json` の実測は次の通りである（終了コード 0）。
 
 | 段 | 状態 | 実測 |
 |---|---|---|
-| Stage1 = C0(S) | 成功 | `stage1/stage1.wasm` 20,267 bytes、sha256 `3e46d555679aeea692fb86596e9e6bf9a20cafdf5573319f62845221550ddccd`、`wasm-validate` 成功。スモーク入力 `fn f(x: u32) -> u32 { return x + 1 }`、x=3 → 4。 |
-| Stage2 = Stage1(S) | 成功 | 単一モジュール経路: `stage2/stage2.wasm` 29,910 bytes、sha256 `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c`、`wasm-validate` 成功、スモーク x=3 → 4。 |
-| Stage3 = Stage2(S) | 成功 | `stage3/stage3.wasm` 29,910 bytes、sha256 `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c`、`wasm-validate` 成功。 |
-| Stage2/3 比較 | 一致 | 29,910 bytes、生バイト一致（`first_byte_mismatch` は `null`）。 |
+| Stage1 = C0(S) | 成功 | `stage1/stage1.wasm` 55,677 bytes、`wasm-validate` 成功、smoke（新 ABI でコンパイルし Node で `f(3)` 実行）→ 4。 |
+| Stage2 = Stage1(S) | 成功 | 単一モジュール経路（host10.mjs）: `stage2/stage2.wasm` 84,109 bytes、`wasm-validate` 成功、smoke → 4。文書 probe（旧 host.mjs）は byte 1131 で失敗として記録。 |
+| Stage3 = Stage2(S) | 成功 | 単一モジュール経路（host10.mjs）: `stage3/stage3.wasm` 84,109 bytes、`wasm-validate` 成功、smoke → 4。文書 probe は同様に byte 1131。 |
+| Stage2/3 比較 | 一致 | 84,109 bytes、生バイト一致（`fixed_point=ok`、`first_byte_mismatch` は `null`）。 |
+| 適合試験 | 成功 | Stage1/2/3 各 16/16 ケース。`seed_free`・`semantic_host_free` も `ok`、`self_hosted=true`。 |
 
-S は 52,842 bytes（sha256 `c569cf4f9584311585c655d38b9b9dd0f9ddf196502be9e0e821f58d4fa0a0ea`）。
-Stage2 の文書モード（宣言を分割して個別にコンパイルする経路）は `op_rows`・`op_at` を生成した後、
-`meaning_of` 内の `for row in 0..op_rows()` で error=3（名前解決）、byte 1131 で停止する。
-文書モードは宣言ごとに独立したモジュールを作るため、他宣言の関数 `op_rows` は未定義になる。
-Stage3 に渡す成果物は単一モジュール経路の出力であり、そちらは S 全体をコンパイルして成功する。
-`self_hosted` は `true`。
+S は 317,158 bytes（Draft 10 D 実測時点。S の sha256 は manifest の `source.S.sha256` を参照）。
+数値は実装の進行で変わるため、固定期待値ではなく実行ごとの manifest を正とする。
 
 ## Draft 09 C 統合: 複数宣言・呼び出し・単一モジュール
 
@@ -128,7 +153,7 @@ A の制御フロー（`37eaff6`）の上に、複数宣言を1つの Wasm モ�
 ## Draft 09 D 統合: シフト・ビット演算・有界 for・読み取り専用バッファ
 
 D は A/C の上に、`<<`・`>>`・`&`、有界 `for i in a..b`、`let`/代入/スコープ、
-`[u32]` 引数、`len(s)`、`s[i]` の境界検査と trap を追加した。C0/seed は変更しない。
+`[u32]` 引数、`len(s)`、`s[i]` の境界検査と trap を追加した。C0/seed は変更しない（Draft 09 時点。Draft 10 で汎用メモリプリミティブを追加した）。
 
 - 字句・記号: `<<`=19、`>>`=20、`&`=38、`len`=21、`..`=22。`&` は i32.and、`<<` は i32.shl、
   `>>` は i32.shr_u（u32 の論理右シフト）。シフト量は Wasm の定義どおり下位5ビットを使う。
@@ -153,7 +178,7 @@ D は A/C の上に、`<<`・`>>`・`&`、有界 `for i in a..b`、`let`/代入/
   構文検査）、`bootstrap/wasm.fool` の `ins_size`/`ins_byte` 拡張、`bootstrap/host.mjs` の `runD`。
   `runD` は単一宣言・複数宣言・呼び出し混在を同じ経路で扱い、型判定は v0 の `prec_of`/`dir_of`/
   `node_tag_r`/`meaning`/`op_side`/`op_type`/`ins_byte`、モジュール結合は C の
-  `module.fool` の `link_size`/`link_byte` を使う。従来の `runSingle`/`runMulti` は変更しない。
+  `module.fool` の `link_size`/`link_byte` を使う。従来の `runSingle`/`runMulti` は変更しない。（Draft 09 時点の記述。Draft 10 では型判定とコード生成を [driver.fool](driver.fool) が行う。）
 - 検証: `python3 bootstrap/tests/test_ops.py -v`（30件）が正常例・拒否例・境界値・trap を
   `wasm-validate` と Node 実行で検査する。`language/v1.fool` 全体を単一モジュールとしてコンパイルし、
   `mul32` を固定例+乱数200組（計369組）で Python の `(a*b) & 0xFFFFFFFF` と照合する。

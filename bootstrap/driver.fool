@@ -1,0 +1,2586 @@
+// Draft 10 fool-side compiler driver (see docs/DRAFT10-ABI.md).
+//
+// The whole compiler lives in fool.  The input is a UTF-8 byte string read
+// with mload8; every intermediate structure lives in the caller's workspace
+// and is addressed with mload32/mstore32.  The driver is compiled by Seed C0,
+// so it uses no recursion, no while, no local arrays and no expression
+// statements: parsing, expression compilation and statement blocks are all
+// explicit state machines over linear memory.
+//
+// The caller's workspace is used only for the 32-byte ABI header and the
+// final output at workspace + 32.  All scratch (context words at w + 32,
+// token arrays, nodes, frames, code and the linked module at outPtr) lives in
+// memory the driver grows for itself with memgrow; w is that region's base.
+
+// ---- context access ---------------------------------------------------------
+
+fn cget(w: u32, k: u32) -> u32 { return mload32((w + 32) + (k << 2)) }
+fn cset(w: u32, k: u32, v: u32) -> u32 { return mstore32((w + 32) + (k << 2), v) }
+
+// ctx ids:
+//  0 input_ptr   1 input_len   2 T (tokens)   3 n (decls)
+//  4 symPtr      5 startsPtr   6 endsPtr      7 declPtr
+//  8 callsPtr    9 targetsPtr 10 bindPtr     11 bindCount
+// 12 nodePtr    13 nodeCount  14 argsPtr     15 argCount
+// 16 pframePtr  17 cframePtr  18 sframePtr   19 codePtr
+// 20 codeLen    21 bodiesPtr  22 bodiesLen   23 namesPtr
+// 24 namesLen   25 metaPtr    26 visitedPtr  27 stackPtr
+// 28 outPtr     29 nextSlot   30 scopeDepth  31 curDecl
+// 32 retType    33 errCode    34 errPos      35 stmtNext
+// 36 stmtReturns 37 stamp     38 blockReturn 39 parsePos
+
+fn d_byte(w: u32, i: u32) -> u32 { return mload8(cget(w, 0) + i) }
+
+fn d_sym(w: u32, i: u32) -> u32 {
+  if i >= cget(w, 2) { return 0 }
+  return mload32(cget(w, 4) + (i << 2))
+}
+
+fn d_at(w: u32, i: u32) -> u32 {
+  if i >= cget(w, 2) { return 0 }
+  return mload32(cget(w, 4) + (i << 2))
+}
+
+fn d_start(w: u32, i: u32) -> u32 { return mload32(cget(w, 5) + (i << 2)) }
+fn d_end(w: u32, i: u32) -> u32 { return mload32(cget(w, 6) + (i << 2)) }
+
+// Token i of a slice starting at ds with ln tokens; 0 past the slice.
+fn d_tok(w: u32, ds: u32, ln: u32, i: u32) -> u32 {
+  if i >= ln { return 0 }
+  return mload32(cget(w, 4) + ((ds + i) << 2))
+}
+
+// ---- byte comparison and numbers -------------------------------------------
+
+fn d_bytes_eq(w: u32, p1: u32, e1: u32, p2: u32, e2: u32) -> bool {
+  let k: u32 = p2
+  for j in p1..e1 {
+    if k >= e2 { return false }
+    if d_byte(w, j) != d_byte(w, k) { return false }
+    k = k + 1
+  }
+  return k == e2
+}
+
+fn d_token_eq(w: u32, t1: u32, t2: u32) -> bool {
+  return d_bytes_eq(w, d_start(w, t1), d_end(w, t1), d_start(w, t2), d_end(w, t2))
+}
+
+fn d_decimal(w: u32, tok: u32, check: u32) -> u32 {
+  let n: u32 = 0
+  let a: u32 = d_start(w, tok)
+  let b: u32 = d_end(w, tok)
+  for j in a..b {
+    let d: u32 = d_byte(w, j) + 4294967248
+    if n > 429496729 { return 1 }
+    if n == 429496729 { if d > 5 { return 1 } }
+    n = ((n << 3) + (n << 1)) + d
+  }
+  if check != 0 { return 0 }
+  return n
+}
+
+fn d_name_is_memory(w: u32, tok: u32) -> bool {
+  let p: u32 = d_start(w, tok)
+  let e: u32 = d_end(w, tok)
+  if (e + mul32(p, 4294967295)) != 6 { return false }
+  if d_byte(w, p) != 109 { return false }
+  if d_byte(w, p + 1) != 101 { return false }
+  if d_byte(w, p + 2) != 109 { return false }
+  if d_byte(w, p + 3) != 111 { return false }
+  if d_byte(w, p + 4) != 114 { return false }
+  return d_byte(w, p + 5) == 121
+}
+
+// ---- lexer (ports of lexer.fool over packed input bytes) -------------------
+
+fn d_resume_at(w: u32, i: u32) -> u32 {
+  let n: u32 = cget(w, 1)
+  if d_byte(w, i) != 47 { return i }
+  if (i + 1) >= n { return i }
+  if d_byte(w, i + 1) != 47 { return i }
+  for j in (i + 2)..n {
+    let c: u32 = d_byte(w, j)
+    if c == 10 { return j }
+    if c == 13 { return j }
+  }
+  return n
+}
+
+fn d_token_end(w: u32, i: u32) -> u32 {
+  let n: u32 = cget(w, 1)
+  let c: u32 = d_byte(w, i)
+  if c == 32 { return 0 }
+  if c == 9 { return 0 }
+  if c == 10 { return 0 }
+  if c == 13 { return 0 }
+  let next: u32 = i + 1
+  if i > 0 {
+    let prev: u32 = d_byte(w, i + 4294967295)
+    if word(prev) { if word(c) { return 0 } }
+    if prev == 45 { if c == 62 { return 0 } }
+    if prev == 60 { if c == 60 { return 0 } }
+    if prev == 62 { if c == 62 { return 0 } }
+    if prev == 46 { if c == 46 { return 0 } }
+    if c == 61 {
+      if prev == 61 { return 0 }
+      if prev == 33 { return 0 }
+      if prev == 60 { return 0 }
+      if prev == 62 { return 0 }
+    }
+  }
+  if c == 45 {
+    if next < n { if d_byte(w, next) == 62 { return next + 1 } }
+  }
+  if c == 61 {
+    if next < n { if d_byte(w, next) == 61 { return next + 1 } }
+  }
+  if c == 33 {
+    if next < n { if d_byte(w, next) == 61 { return next + 1 } }
+  }
+  if c == 60 {
+    if next < n { if d_byte(w, next) == 61 { return next + 1 } }
+    if next < n { if d_byte(w, next) == 60 { return next + 1 } }
+  }
+  if c == 62 {
+    if next < n { if d_byte(w, next) == 61 { return next + 1 } }
+    if next < n { if d_byte(w, next) == 62 { return next + 1 } }
+  }
+  if c == 46 {
+    if next < n { if d_byte(w, next) == 46 { return next + 1 } }
+  }
+  if word(c) {
+    for j in next..n {
+      if word(d_byte(w, j)) == false { return j }
+    }
+    return n
+  }
+  return next
+}
+
+fn d_token_kind(w: u32, i: u32, end: u32) -> u32 {
+  let c: u32 = d_byte(w, i)
+  if letter(c) { return 1 }
+  if digit(c) {
+    for j in i..end { if digit(d_byte(w, j)) == false { return 4 } }
+    return 2
+  }
+  if (i + 2) == end { return 3 }
+  if c == 40 { return 3 }
+  if c == 41 { return 3 }
+  if c == 123 { return 3 }
+  if c == 125 { return 3 }
+  if c == 58 { return 3 }
+  if c == 44 { return 3 }
+  if c == 61 { return 3 }
+  if c == 60 { return 3 }
+  if c == 62 { return 3 }
+  if c == 38 { return 3 }
+  if c == 46 { return 3 }
+  if c == 91 { return 3 }
+  if c == 93 { return 3 }
+  if op_index(c) != 0 { return 3 }
+  return 4
+}
+
+fn d_symbol(w: u32, a: u32, b: u32) -> u32 {
+  let k: u32 = d_token_kind(w, a, b)
+  if k == 4 { return 0 }
+  if k == 2 { return 1 }
+  if k == 3 {
+    if b == (a + 2) {
+      if d_byte(w, a) == 45 { return 7 }
+      if d_byte(w, a) == 61 { return 9 }
+      if d_byte(w, a) == 33 { return 10 }
+      if d_byte(w, a) == 60 {
+        if d_byte(w, a + 1) == 61 { return 11 }
+        return 19
+      }
+      if d_byte(w, a) == 62 {
+        if d_byte(w, a + 1) == 61 { return 12 }
+        return 20
+      }
+      return 22
+    }
+    return d_byte(w, a)
+  }
+  let lo: u32 = 0
+  let hi: u32 = 0
+  let shift: u32 = 0
+  for j in a..b {
+    let ch: u32 = d_byte(w, j)
+    if shift < 32 { lo = lo + (ch << shift) }
+    else { hi = hi + (ch << (shift & 31)) }
+    shift = shift + 8
+    if shift > 48 { return 2 }
+  }
+  if lo == 28262 { return 3 }
+  if lo == 3289973 { return 4 }
+  if lo == 1970562418 { if hi == 28274 { return 5 } }
+  if lo == 1702195828 { if hi == 0 { return 6 } }
+  if lo == 1819242338 { if hi == 0 { return 8 } }
+  if lo == 1936482662 { if hi == 101 { return 13 } }
+  if lo == 26217 { if hi == 0 { return 14 } }
+  if lo == 1702063205 { if hi == 0 { return 15 } }
+  if lo == 7499622 { if hi == 0 { return 16 } }
+  if lo == 28265 { if hi == 0 { return 17 } }
+  if lo == 7628140 { if hi == 0 { return 18 } }
+  if lo == 7234924 { if hi == 0 { return 21 } }
+  return 2
+}
+
+// ---- parser.fool helpers over linear memory --------------------------------
+
+fn d_call_span_end(w: u32, ds: u32, ln: u32, i: u32, limit: u32) -> u32 {
+  let depth: u32 = 0
+  for j in (i + 1)..limit {
+    let c: u32 = d_tok(w, ds, ln, j)
+    if c == 40 { depth = depth + 1 }
+    if c == 41 {
+      depth = depth + 4294967295
+      if depth == 0 { return j + 1 }
+    }
+  }
+  return limit + 1
+}
+
+fn d_match_bracket(w: u32, ds: u32, ln: u32, open: u32, limit: u32) -> u32 {
+  let depth: u32 = 1
+  for j in (open + 1)..(limit + 1) {
+    let c: u32 = d_tok(w, ds, ln, j)
+    if c == 91 { depth = depth + 1 }
+    if c == 93 { depth = depth + 4294967295 }
+    if depth == 0 { return j }
+  }
+  return limit + 1
+}
+
+fn d_match_paren(w: u32, ds: u32, ln: u32, open: u32, limit: u32) -> u32 {
+  let depth: u32 = 1
+  for j in (open + 1)..(limit + 1) {
+    let c: u32 = d_tok(w, ds, ln, j)
+    if c == 40 { depth = depth + 1 }
+    if c == 41 { depth = depth + 4294967295 }
+    if depth == 0 { return j }
+  }
+  return limit + 1
+}
+
+fn d_match_brace(w: u32, ds: u32, ln: u32, open: u32, limit: u32) -> u32 {
+  let depth: u32 = 1
+  for j in (open + 1)..(limit + 1) {
+    let c: u32 = d_tok(w, ds, ln, j)
+    if c == 123 { depth = depth + 1 }
+    if c == 125 { depth = depth + 4294967295 }
+    if depth == 0 { return j }
+  }
+  return limit + 1
+}
+
+fn d_expr_end(w: u32, ds: u32, ln: u32, i: u32, limit: u32) -> u32 {
+  let depth: u32 = 0
+  let need: u32 = 1
+  let j: u32 = i
+  for step in i..limit {
+    if j >= limit { return limit }
+    let c: u32 = d_tok(w, ds, ln, j)
+    if need != 0 {
+      if c == 40 {
+        depth = depth + 1
+        j = j + 1
+      } else {
+        if c == 21 {
+          if d_tok(w, ds, ln, j + 1) == 40 {
+            if d_tok(w, ds, ln, j + 2) == 2 {
+              if d_tok(w, ds, ln, j + 3) == 41 {
+                j = j + 4
+                need = 0
+              } else { return j }
+            } else { return j }
+          } else { return j }
+        } else {
+          if c == 2 {
+            if d_tok(w, ds, ln, j + 1) == 40 {
+              let e: u32 = d_call_span_end(w, ds, ln, j, limit)
+              if e > limit { return limit }
+              j = e
+              need = 0
+            } else {
+              if d_tok(w, ds, ln, j + 1) == 91 {
+                let close: u32 = d_match_bracket(w, ds, ln, j + 1, limit)
+                if close >= limit { return limit }
+                j = close + 1
+                need = 0
+              } else {
+                j = j + 1
+                need = 0
+              }
+            }
+          } else {
+            if is_leaf_sym(c) {
+              j = j + 1
+              need = 0
+            } else { return j }
+          }
+        }
+      }
+    } else {
+      if c == 41 {
+        if depth == 0 { return j }
+        depth = depth + 4294967295
+        j = j + 1
+      } else {
+        if is_operator(c) {
+          need = 1
+          j = j + 1
+        } else { return j }
+      }
+    }
+  }
+  return j
+}
+
+fn d_open_of(w: u32, ds: u32, ln: u32, i: u32, floor: u32) -> u32 {
+  let depth: u32 = 1
+  let pos: u32 = i
+  for step in floor..i {
+    pos = pos + 4294967295
+    let c: u32 = d_tok(w, ds, ln, pos)
+    if c == 125 { depth = depth + 1 }
+    if c == 123 { depth = depth + 4294967295 }
+    if depth == 0 { return pos }
+  }
+  return 0
+}
+
+fn d_block_kind(w: u32, ds: u32, ln: u32, open: u32, floor: u32) -> u32 {
+  let k: u32 = open
+  for step in floor..open {
+    k = k + 4294967295
+    let c: u32 = d_tok(w, ds, ln, k)
+    if c == 16 { return 1 }
+    if c == 14 { return 2 }
+    if c == 15 { return 2 }
+  }
+  return 2
+}
+
+fn d_ext_param_pos(w: u32, ds: u32, ln: u32, k: u32) -> u32 {
+  let p: u32 = 3
+  for j in 0..k {
+    let ty: u32 = d_tok(w, ds, ln, p + 2)
+    if ty == 91 { p = p + 6 } else { p = p + 4 }
+  }
+  return p
+}
+
+fn d_ext_check_expr(w: u32, ds: u32, ln: u32, lo: u32, hi: u32, field: u32) -> u32 {
+  let need: u32 = 1
+  let depth: u32 = 0
+  let bdepth: u32 = 0
+  let j: u32 = lo
+  for step in lo..hi {
+    if j < hi {
+      let c: u32 = d_tok(w, ds, ln, j)
+      if need != 0 {
+        if c == 40 {
+          depth = depth + 1
+          j = j + 1
+        } else {
+          if c == 1 {
+            if d_decimal(w, ds + j, 1) != 0 { return issue(field, 4, j) }
+            j = j + 1
+            need = 0
+          } else {
+            if c == 2 {
+              if d_tok(w, ds, ln, j + 1) == 91 {
+                bdepth = bdepth + 1
+                j = j + 2
+                need = 1
+              } else {
+                if d_tok(w, ds, ln, j + 1) == 40 {
+                  let close: u32 = d_match_paren(w, ds, ln, j + 1, hi)
+                  if close >= hi { return issue(field, 1, hi) }
+                  j = close + 1
+                  need = 0
+                } else {
+                  j = j + 1
+                  need = 0
+                }
+              }
+            } else {
+              if c == 21 {
+                if d_tok(w, ds, ln, j + 1) != 40 { return issue(field, 1, j + 1) }
+                if d_tok(w, ds, ln, j + 2) != 2 { return issue(field, 1, j + 2) }
+                if d_tok(w, ds, ln, j + 3) != 41 { return issue(field, 1, j + 3) }
+                j = j + 4
+                need = 0
+              } else {
+                if c == 6 {
+                  j = j + 1
+                  need = 0
+                } else {
+                  if c == 13 {
+                    j = j + 1
+                    need = 0
+                  } else { return issue(field, 1, j) }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        if c == 41 {
+          if depth == 0 { return issue(field, 1, j) }
+          depth = depth + 4294967295
+          j = j + 1
+        } else {
+          if c == 93 {
+            if bdepth == 0 { return issue(field, 1, j) }
+            bdepth = bdepth + 4294967295
+            j = j + 1
+          } else {
+            if is_operator(c) {
+              need = 1
+              j = j + 1
+            } else { return issue(field, 1, j) }
+          }
+        }
+      }
+    }
+  }
+  if need != 0 { return issue(field, 1, hi) }
+  if depth != 0 { return issue(field, 1, hi) }
+  if bdepth != 0 { return issue(field, 1, hi) }
+  return 0
+}
+
+fn d_ext_check_block(w: u32, ds: u32, ln: u32, start: u32, end: u32, field: u32) -> u32 {
+  let i: u32 = start
+  for step in start..end {
+    if i >= end { return 0 }
+    let c: u32 = d_tok(w, ds, ln, i)
+    if c == 5 {
+      let ce: u32 = d_expr_end(w, ds, ln, i + 1, end)
+      if ce == (i + 1) { return issue(field, 1, i + 1) }
+      let e: u32 = d_ext_check_expr(w, ds, ln, i + 1, ce, field)
+      if e != 0 { return e }
+      i = ce
+    } else {
+      if c == 18 {
+        if d_tok(w, ds, ln, i + 1) != 2 { return issue(field, 1, i + 1) }
+        if d_tok(w, ds, ln, i + 2) != 58 { return issue(field, 1, i + 2) }
+        let ty: u32 = d_tok(w, ds, ln, i + 3)
+        if ty != 4 { if ty != 8 { return issue(field, 1, i + 3) } }
+        if d_tok(w, ds, ln, i + 4) != 61 { return issue(field, 1, i + 4) }
+        let ce: u32 = d_expr_end(w, ds, ln, i + 5, end)
+        if ce == (i + 5) { return issue(field, 1, i + 5) }
+        let e: u32 = d_ext_check_expr(w, ds, ln, i + 5, ce, field)
+        if e != 0 { return e }
+        i = ce
+      } else {
+        if c == 16 {
+          if d_tok(w, ds, ln, i + 1) != 2 { return issue(field, 1, i + 1) }
+          if d_tok(w, ds, ln, i + 2) != 17 { return issue(field, 1, i + 2) }
+          let se: u32 = d_expr_end(w, ds, ln, i + 3, end)
+          if se == (i + 3) { return issue(field, 1, i + 3) }
+          let e1: u32 = d_ext_check_expr(w, ds, ln, i + 3, se, field)
+          if e1 != 0 { return e1 }
+          if d_tok(w, ds, ln, se) != 22 { return issue(field, 1, se) }
+          let ee: u32 = d_expr_end(w, ds, ln, se + 1, end)
+          if ee == (se + 1) { return issue(field, 1, se + 1) }
+          let e2: u32 = d_ext_check_expr(w, ds, ln, se + 1, ee, field)
+          if e2 != 0 { return e2 }
+          if d_tok(w, ds, ln, ee) != 123 { return issue(field, 1, ee) }
+          let close: u32 = d_match_brace(w, ds, ln, ee, end)
+          if close >= end { return issue(field, 1, end) }
+          i = ee + 1
+        } else {
+          if c == 14 {
+            let ce: u32 = d_expr_end(w, ds, ln, i + 1, end)
+            if ce == (i + 1) { return issue(field, 1, i + 1) }
+            let e: u32 = d_ext_check_expr(w, ds, ln, i + 1, ce, field)
+            if e != 0 { return e }
+            if d_tok(w, ds, ln, ce) != 123 { return issue(field, 1, ce) }
+            let close: u32 = d_match_brace(w, ds, ln, ce, end)
+            if close >= end { return issue(field, 1, end) }
+            i = ce + 1
+          } else {
+            if c == 2 {
+              if d_tok(w, ds, ln, i + 1) == 61 {
+                let ce: u32 = d_expr_end(w, ds, ln, i + 2, end)
+                if ce == (i + 2) { return issue(field, 1, i + 2) }
+                let e: u32 = d_ext_check_expr(w, ds, ln, i + 2, ce, field)
+                if e != 0 { return e }
+                i = ce
+              } else { return issue(field, 1, i) }
+            } else {
+              if c == 125 {
+                let open: u32 = d_open_of(w, ds, ln, i, start)
+                if open < start { return issue(field, 1, i) }
+                let kind: u32 = d_block_kind(w, ds, ln, open, start)
+                if kind == 1 {
+                  i = i + 1
+                } else {
+                  if d_tok(w, ds, ln, open + 4294967295) == 15 {
+                    i = i + 1
+                    if d_tok(w, ds, ln, i) == 15 { return issue(field, 1, i) }
+                  } else {
+                    let j: u32 = i + 1
+                    if d_tok(w, ds, ln, j) == 15 {
+                      let n: u32 = d_tok(w, ds, ln, j + 1)
+                      if n == 123 {
+                        let c2: u32 = d_match_brace(w, ds, ln, j + 1, end)
+                        if c2 >= end { return issue(field, 1, end) }
+                        i = j + 2
+                      } else {
+                        if n == 14 { i = j + 1 }
+                        else { return issue(field, 1, j + 1) }
+                      }
+                    } else { i = j }
+                  }
+                }
+              } else { return issue(field, 1, i) }
+            }
+          }
+        }
+      }
+    }
+  }
+  return 0
+}
+
+fn d_ext_validate(w: u32, ds: u32, ln: u32, field: u32) -> u32 {
+  if d_tok(w, ds, ln, 0) != 3 { return issue(field, 1, 0) }
+  if d_tok(w, ds, ln, 1) != 2 { return issue(field, 1, 1) }
+  if d_tok(w, ds, ln, 2) != 40 { return issue(field, 1, 2) }
+  let p: u32 = 3
+  let count: u32 = 0
+  let done: u32 = 0
+  if d_tok(w, ds, ln, p) == 41 { done = 1 }
+  else {
+    for k in 0..120 {
+      if done == 0 {
+        if d_tok(w, ds, ln, p) != 2 { return issue(field, 1, p) }
+        for j in 0..k {
+          let q: u32 = d_ext_param_pos(w, ds, ln, j)
+          if d_token_eq(w, ds + p, ds + q) { return issue(field, 5, p) }
+        }
+        if d_tok(w, ds, ln, p + 1) != 58 { return issue(field, 1, p + 1) }
+        let ty: u32 = d_tok(w, ds, ln, p + 2)
+        if ty == 4 { p = p + 3 }
+        else {
+          if ty == 8 { p = p + 3 }
+          else {
+            if ty == 91 {
+              if d_tok(w, ds, ln, p + 3) != 4 { return issue(field, 1, p + 3) }
+              if d_tok(w, ds, ln, p + 4) != 93 { return issue(field, 1, p + 4) }
+              p = p + 5
+            } else { return issue(field, 1, p + 2) }
+          }
+        }
+        count = count + 1
+        if d_tok(w, ds, ln, p) == 41 { done = 1 }
+        else {
+          if d_tok(w, ds, ln, p) != 44 { return issue(field, 1, p) }
+          p = p + 1
+        }
+      }
+    }
+    if done == 0 { return issue(field, 1, p) }
+  }
+  if d_tok(w, ds, ln, p + 1) != 7 { return issue(field, 1, p + 1) }
+  let rt: u32 = d_tok(w, ds, ln, p + 2)
+  if rt != 4 { if rt != 8 { return issue(field, 1, p + 2) } }
+  if d_tok(w, ds, ln, p + 3) != 123 { return issue(field, 1, p + 3) }
+  let start: u32 = p + 4
+  if field == 2 { return start }
+  if field == 3 { return count }
+  if field == 4 {
+    if rt == 4 { return 1 }
+    return 2
+  }
+  let last: u32 = ln + 4294967295
+  if d_tok(w, ds, ln, last) != 125 { return issue(field, 1, ln) }
+  return d_ext_check_block(w, ds, ln, start, last, field)
+}
+
+// ---- call helpers (ports of module.fool) -----------------------------------
+
+fn d_call_arity(w: u32, i: u32) -> u32 {
+  let t: u32 = cget(w, 2)
+  if (i + 2) >= t { return 0 }
+  if d_at(w, i + 2) == 41 { return 0 }
+  let depth: u32 = 0
+  let n: u32 = 1
+  for j in (i + 2)..t {
+    if d_at(w, j) == 40 { depth = depth + 1 }
+    if d_at(w, j) == 41 {
+      if depth == 0 { return n }
+      depth = depth + 4294967295
+    }
+    if d_at(w, j) == 44 {
+      if depth == 0 { n = n + 1 }
+    }
+  }
+  return n
+}
+
+fn d_call_arg_start(w: u32, i: u32, k: u32) -> u32 {
+  let t: u32 = cget(w, 2)
+  if k == 0 { return i + 2 }
+  let depth: u32 = 0
+  let a: u32 = 0
+  for j in (i + 2)..t {
+    if d_at(w, j) == 40 { depth = depth + 1 }
+    if d_at(w, j) == 41 {
+      if depth == 0 { return t }
+      depth = depth + 4294967295
+    }
+    if d_at(w, j) == 44 {
+      if depth == 0 {
+        a = a + 1
+        if a == k { return j + 1 }
+      }
+    }
+  }
+  return t
+}
+
+fn d_call_arg_end(w: u32, i: u32, k: u32) -> u32 {
+  let t: u32 = cget(w, 2)
+  let depth: u32 = 0
+  let a: u32 = 0
+  for j in (i + 2)..t {
+    if d_at(w, j) == 40 { depth = depth + 1 }
+    if d_at(w, j) == 41 {
+      if depth == 0 { return j }
+      depth = depth + 4294967295
+    }
+    if d_at(w, j) == 44 {
+      if depth == 0 {
+        if a == k { return j }
+        a = a + 1
+      }
+    }
+  }
+  return t
+}
+
+fn d_skip_call(w: u32, i: u32, hi: u32) -> u32 {
+  let depth: u32 = 0
+  for j in (i + 1)..hi {
+    if d_at(w, j) == 40 { depth = depth + 1 }
+    if d_at(w, j) == 41 {
+      depth = depth + 4294967295
+      if depth == 0 { return j + 1 }
+    }
+  }
+  return hi
+}
+
+// ---- declaration table, call graph -----------------------------------------
+
+fn d_ds(w: u32, d: u32) -> u32 { return mload32(cget(w, 7) + mul32(d, 40)) }
+fn d_de(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 4) }
+fn d_body_start(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 8) }
+fn d_body_end(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 12) }
+fn d_param_count(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 16) }
+fn d_slots(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 20) }
+fn d_ret_type(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 24) }
+fn d_name_tok(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 28) }
+fn d_call_start(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 32) }
+fn d_call_count(w: u32, d: u32) -> u32 { return mload32((cget(w, 7) + mul32(d, 40)) + 36) }
+
+fn d_find_decl(w: u32, tok: u32) -> u32 {
+  let n: u32 = cget(w, 3)
+  for d in 0..n {
+    if d_token_eq(w, tok, d_name_tok(w, d)) { return d }
+  }
+  return n
+}
+
+// Type ID of parameter k of declaration d: 1 u32, 2 bool, 3 [u32].
+fn d_param_type(w: u32, d: u32, k: u32) -> u32 {
+  let p: u32 = d_ds(w, d) + 3
+  for j in 0..k {
+    if d_at(w, p + 2) == 91 { p = p + 5 } else { p = p + 3 }
+    p = p + 1
+  }
+  if d_at(w, p + 2) == 91 { return 3 }
+  if d_at(w, p + 2) == 4 { return 1 }
+  return 2
+}
+
+// Depth-first search over the call graph: is `to` reachable from `from`?
+fn d_reaches(w: u32, from: u32, to: u32) -> bool {
+  let n: u32 = cget(w, 3)
+  let T: u32 = cget(w, 2)
+  let stamp: u32 = cget(w, 37) + 1
+  let z: u32 = cset(w, 37, stamp)
+  let st: u32 = cget(w, 27)
+  let vis: u32 = cget(w, 26)
+  let sp: u32 = 1
+  z = mstore32(st, from)
+  let hit: u32 = 0
+  for step in 0..T {
+    if hit == 0 {
+      if sp > 0 {
+        sp = sp + 4294967295
+        let x: u32 = mload32(st + (sp << 2))
+        if mload32(vis + (x << 2)) != stamp {
+          z = mstore32(vis + (x << 2), stamp)
+          if x == to {
+            hit = 1
+          } else {
+            let cs: u32 = d_call_start(w, x)
+            let cc: u32 = d_call_count(w, x)
+            for k in 0..cc {
+              let tg: u32 = mload32(cget(w, 9) + ((cs + k) << 2))
+              if tg < n {
+                z = mstore32(st + (sp << 2), tg)
+                sp = sp + 1
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return hit != 0
+}
+
+// ---- bindings (scopes as a flat stack in the workspace) --------------------
+
+fn d_add_binding(w: u32, nameTok: u32, ty: u32, slot: u32, lenSlot: u32, ro: u32) -> u32 {
+  let idx: u32 = cget(w, 11)
+  let p: u32 = cget(w, 10) + mul32(idx, 24)
+  let z: u32 = mstore32(p, d_start(w, nameTok))
+  z = mstore32(p + 4, d_end(w, nameTok))
+  z = mstore32(p + 8, ty)
+  z = mstore32(p + 12, slot)
+  z = mstore32(p + 16, lenSlot)
+  z = mstore32(p + 20, cget(w, 30) + (ro << 31))
+  z = cset(w, 11, idx + 1)
+  return z
+}
+
+// Binding index + 1, or 0 when the name is not bound.
+fn d_lookup(w: u32, nameTok: u32) -> u32 {
+  let n: u32 = cget(w, 11)
+  let bp: u32 = cget(w, 10)
+  let found: u32 = 0
+  for step in 0..n {
+    if found == 0 {
+      let idx: u32 = (n + 4294967295) + mul32(step, 4294967295)
+      let p: u32 = bp + mul32(idx, 24)
+      if d_bytes_eq(w, d_start(w, nameTok), d_end(w, nameTok), mload32(p), mload32(p + 4)) {
+        found = idx + 1
+      }
+    }
+  }
+  return found
+}
+
+fn d_current_has(w: u32, nameTok: u32) -> u32 {
+  let n: u32 = cget(w, 11)
+  let bp: u32 = cget(w, 10)
+  let dep: u32 = cget(w, 30)
+  let found: u32 = 0
+  for step in 0..n {
+    if found == 0 {
+      let p: u32 = bp + mul32(step, 24)
+      let fl: u32 = mload32(p + 20) & 2147483647
+      if fl == dep {
+        if d_bytes_eq(w, d_start(w, nameTok), d_end(w, nameTok), mload32(p), mload32(p + 4)) {
+          found = 1
+        }
+      }
+    }
+  }
+  return found
+}
+
+fn d_push_scope(w: u32) -> u32 {
+  return cset(w, 30, cget(w, 30) + 1)
+}
+
+fn d_pop_scope(w: u32) -> u32 {
+  let dep: u32 = cget(w, 30)
+  let n: u32 = cget(w, 11)
+  let stop: u32 = 0
+  let z: u32 = 0
+  for step in 0..n {
+    if stop == 0 {
+      if n > 0 {
+        let p: u32 = cget(w, 10) + mul32(n + 4294967295, 24)
+        let fl: u32 = mload32(p + 20) & 2147483647
+        if fl == dep {
+          n = n + 4294967295
+          z = cset(w, 11, n)
+        } else { stop = 1 }
+      } else { stop = 1 }
+    }
+  }
+  return cset(w, 30, dep + 4294967295)
+}
+
+// ---- code emission ---------------------------------------------------------
+
+fn d_emit(w: u32, b: u32) -> u32 {
+  let cl: u32 = cget(w, 20)
+  let z: u32 = mstore8(cget(w, 19) + cl, b)
+  z = cset(w, 20, cl + 1)
+  return z
+}
+
+fn d_emit_uleb(w: u32, n0: u32) -> u32 {
+  let n: u32 = n0
+  let done: u32 = 0
+  let z: u32 = 0
+  for step in 0..6 {
+    if done == 0 {
+      let b: u32 = n & 127
+      n = n >> 7
+      if n != 0 { b = b + 128 }
+      z = d_emit(w, b)
+      if n == 0 { done = 1 }
+    }
+  }
+  return z
+}
+
+fn d_emit_get(w: u32, slot: u32) -> u32 {
+  let z: u32 = d_emit(w, 32)
+  z = d_emit_uleb(w, slot)
+  return z
+}
+
+fn d_emit_set(w: u32, slot: u32) -> u32 {
+  let z: u32 = d_emit(w, 33)
+  z = d_emit_uleb(w, slot)
+  return z
+}
+
+// ---- expression nodes ------------------------------------------------------
+// 8 words: kind, at, nameTok/opPos, value, left, right, argStart, argCount.
+// kinds: 1 lit, 2 var, 3 len, 4 index, 5 call, 6 bin.
+
+fn d_new_node(w: u32, kind: u32, at: u32, nameTok: u32, value: u32) -> u32 {
+  let id: u32 = cget(w, 13)
+  let base: u32 = cget(w, 12) + (id << 5)
+  let z: u32 = mstore32(base, kind)
+  z = mstore32(base + 4, at)
+  z = mstore32(base + 8, nameTok)
+  z = mstore32(base + 12, value)
+  z = mstore32(base + 16, 0)
+  z = mstore32(base + 20, 0)
+  z = mstore32(base + 24, 0)
+  z = mstore32(base + 28, 0)
+  z = cset(w, 13, id + 1)
+  return id
+}
+
+fn d_op_meaning(c: u32) -> u32 {
+  let m: u32 = cmp_meaning(c)
+  if m != 0 { return m }
+  let bm: u32 = bit_meaning(c)
+  if bm != 0 { return bm }
+  let idx: u32 = op_index(c)
+  if idx == 0 { return 0 }
+  return op_at(idx + 4294967293, 3)
+}
+
+// ---- expression parser (iterative precedence climbing) ---------------------
+// Parse frames are 48 bytes: [kind, state, lo, hi, a, b, c, d, e, f, g, h].
+// BIN  (kind 1): a=minPrec, b=left, c=right, d=opPos, e=prec, f=dir.
+// ATOM (kind 2): a=at, b=nameTok, c=g(call token), d=arity, e=argIndex,
+//                f=alo, g=ahi, h=argStart.
+
+fn d_push_parse(w: u32, sp: u32, kind: u32, lo: u32, hi: u32) -> u32 {
+  let base: u32 = cget(w, 16) + mul32(sp, 48)
+  let z: u32 = mstore32(base, kind)
+  z = mstore32(base + 4, 0)
+  z = mstore32(base + 8, lo)
+  z = mstore32(base + 12, hi)
+  z = mstore32(base + 16, 0)
+  z = mstore32(base + 20, 0)
+  z = mstore32(base + 24, 0)
+  z = mstore32(base + 28, 0)
+  z = mstore32(base + 32, 0)
+  z = mstore32(base + 36, 0)
+  z = mstore32(base + 40, 0)
+  z = mstore32(base + 44, 0)
+  return sp + 1
+}
+
+// Returns the root node id, or 0xffffffff on syntax error (errCode=1).
+fn d_parse_expr(w: u32, lo: u32, hi: u32) -> u32 {
+  let pf: u32 = cget(w, 16)
+  let T: u32 = cget(w, 2)
+  let z: u32 = cset(w, 13, 0)
+  z = cset(w, 15, 0)
+  let pos: u32 = lo
+  let sp: u32 = d_push_parse(w, 0, 1, lo, hi)
+  let running: u32 = 1
+  let failed: u32 = 0
+  let ret: u32 = 4294967295
+  let limit: u32 = (T << 4) + 100
+  for step in 0..limit {
+    if running != 0 {
+      let fi: u32 = sp + 4294967295
+      let fb: u32 = pf + mul32(fi, 48)
+      let kind: u32 = mload32(fb)
+      let st: u32 = mload32(fb + 4)
+      if kind == 1 {
+        if st == 0 {
+          let nsp: u32 = d_push_parse(w, sp, 2, mload32(fb + 8), mload32(fb + 12))
+          z = mstore32(fb + 4, 1)
+          sp = nsp
+        } else {
+          if st == 1 {
+            z = mstore32(fb + 20, ret)
+            let hi2: u32 = mload32(fb + 12)
+            let advanced: u32 = 0
+            if pos < hi2 {
+              let c: u32 = d_sym(w, pos)
+              let prec: u32 = prec_of(c)
+              if prec != 0 {
+                if prec >= mload32(fb + 16) {
+                  let dir: u32 = dir_of(c)
+                  z = mstore32(fb + 28, pos)
+                  z = mstore32(fb + 32, prec)
+                  z = mstore32(fb + 36, dir)
+                  pos = pos + 1
+                  z = mstore32(fb + 4, 2)
+                  let childMin: u32 = prec
+                  if dir == 0 { childMin = prec + 1 }
+                  let nsp: u32 = d_push_parse(w, sp, 1, mload32(fb + 8), hi2)
+                  let cb: u32 = pf + mul32(sp, 48)
+                  z = mstore32(cb + 16, childMin)
+                  sp = nsp
+                  advanced = 1
+                }
+              }
+            }
+            if advanced == 0 {
+              ret = mload32(fb + 20)
+              sp = sp + 4294967295
+              if sp == 0 { running = 0 }
+            }
+          } else {
+            let opPos: u32 = mload32(fb + 28)
+            let m: u32 = d_op_meaning(d_sym(w, opPos))
+            let leftId: u32 = mload32(fb + 20)
+            let lat: u32 = mload32((cget(w, 12) + (leftId << 5)) + 4)
+            let nid: u32 = d_new_node(w, 6, lat, opPos, m)
+            let nb: u32 = cget(w, 12) + (nid << 5)
+            z = mstore32(nb + 16, leftId)
+            z = mstore32(nb + 20, ret)
+            z = mstore32(fb + 20, nid)
+            z = mstore32(fb + 4, 1)
+            ret = nid
+          }
+        }
+      } else {
+        if st == 0 {
+          if pos >= hi {
+            failed = 1
+            z = cset(w, 33, 1)
+            z = cset(w, 34, pos)
+            running = 0
+          } else {
+            let c: u32 = d_sym(w, pos)
+            if c == 40 {
+              pos = pos + 1
+              z = mstore32(fb + 4, 1)
+              sp = d_push_parse(w, sp, 1, lo, hi)
+            } else {
+              if c == 1 {
+                let at: u32 = pos
+                pos = pos + 1
+                ret = d_new_node(w, 1, at, at, d_decimal(w, at, 0))
+                sp = sp + 4294967295
+                if sp == 0 { running = 0 }
+              } else {
+                if c == 6 {
+                  let at: u32 = pos
+                  pos = pos + 1
+                  ret = d_new_node(w, 1, at, at, 1)
+                  sp = sp + 4294967295
+                  if sp == 0 { running = 0 }
+                } else {
+                  if c == 13 {
+                    let at: u32 = pos
+                    pos = pos + 1
+                    ret = d_new_node(w, 1, at, at, 0)
+                    sp = sp + 4294967295
+                    if sp == 0 { running = 0 }
+                  } else {
+                    if c == 2 {
+                      let at: u32 = pos
+                      let nameTok: u32 = pos
+                      let n1: u32 = d_at(w, pos + 1)
+                      if n1 == 91 {
+                        pos = pos + 2
+                        z = mstore32(fb + 16, at)
+                        z = mstore32(fb + 20, nameTok)
+                        z = mstore32(fb + 4, 2)
+                        sp = d_push_parse(w, sp, 1, lo, hi)
+                      } else {
+                        if n1 == 40 {
+                          let g: u32 = pos
+                          let arity: u32 = d_call_arity(w, g)
+                          let target: u32 = d_find_decl(w, g)
+                          let argStart: u32 = cget(w, 15)
+                          z = mstore32(fb + 16, at)
+                          z = mstore32(fb + 20, nameTok)
+                          z = mstore32(fb + 24, g)
+                          z = mstore32(fb + 28, arity)
+                          z = mstore32(fb + 32, 0)
+                          z = mstore32(fb + 44, argStart)
+                          z = cset(w, 15, argStart + arity)
+                          if arity == 0 {
+                            pos = d_skip_call(w, g, T)
+                            let bid0: u32 = d_builtin_id(w, g)
+                            let nid: u32 = 0
+                            if bid0 != 0 {
+                              nid = d_new_node(w, 7, at, nameTok, bid0)
+                            } else {
+                              nid = d_new_node(w, 5, at, nameTok, target)
+                            }
+                            let nb: u32 = cget(w, 12) + (nid << 5)
+                            z = mstore32(nb + 24, argStart)
+                            z = mstore32(nb + 28, 0)
+                            ret = nid
+                            sp = sp + 4294967295
+                            if sp == 0 { running = 0 }
+                          } else {
+                            let alo: u32 = d_call_arg_start(w, g, 0)
+                            let ahi: u32 = d_call_arg_end(w, g, 0)
+                            z = mstore32(fb + 36, alo)
+                            z = mstore32(fb + 40, ahi)
+                            pos = alo
+                            z = mstore32(fb + 4, 3)
+                            sp = d_push_parse(w, sp, 1, alo, ahi)
+                          }
+                        } else {
+                          pos = pos + 1
+                          ret = d_new_node(w, 2, at, nameTok, 0)
+                          sp = sp + 4294967295
+                          if sp == 0 { running = 0 }
+                        }
+                      }
+                    } else {
+                      if c == 21 {
+                        let at: u32 = pos
+                        pos = pos + 2
+                        let ok: u32 = 1
+                        if d_at(w, pos) != 2 {
+                          failed = 1
+                          z = cset(w, 33, 1)
+                          z = cset(w, 34, pos)
+                          running = 0
+                          ok = 0
+                        }
+                        if ok != 0 {
+                          let nameTok: u32 = pos
+                          pos = pos + 1
+                          if d_at(w, pos) != 41 {
+                            failed = 1
+                            z = cset(w, 33, 1)
+                            z = cset(w, 34, pos)
+                            running = 0
+                            ok = 0
+                          }
+                          if ok != 0 {
+                            pos = pos + 1
+                            ret = d_new_node(w, 3, at, nameTok, 0)
+                            sp = sp + 4294967295
+                            if sp == 0 { running = 0 }
+                          }
+                        }
+                      } else {
+                        failed = 1
+                        z = cset(w, 33, 1)
+                        z = cset(w, 34, pos)
+                        running = 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          if st == 1 {
+            if d_at(w, pos) != 41 {
+              failed = 1
+              z = cset(w, 33, 1)
+              z = cset(w, 34, pos)
+              running = 0
+            } else {
+              pos = pos + 1
+              sp = sp + 4294967295
+              if sp == 0 { running = 0 }
+            }
+          } else {
+            if st == 2 {
+              if d_at(w, pos) != 93 {
+                failed = 1
+                z = cset(w, 33, 1)
+                z = cset(w, 34, pos)
+                running = 0
+              } else {
+                pos = pos + 1
+                ret = d_new_node(w, 4, mload32(fb + 16), mload32(fb + 20), ret)
+                sp = sp + 4294967295
+                if sp == 0 { running = 0 }
+              }
+            } else {
+              if pos != mload32(fb + 40) {
+                failed = 1
+                z = cset(w, 33, 1)
+                z = cset(w, 34, pos)
+                running = 0
+              } else {
+                let g: u32 = mload32(fb + 24)
+                let arity: u32 = mload32(fb + 28)
+                let ai: u32 = mload32(fb + 32)
+                let argStart: u32 = mload32(fb + 44)
+                z = mstore32(cget(w, 14) + ((argStart + ai) << 2), ret)
+                let nai: u32 = ai + 1
+                if nai < arity {
+                  z = mstore32(fb + 32, nai)
+                  let alo: u32 = d_call_arg_start(w, g, nai)
+                  let ahi: u32 = d_call_arg_end(w, g, nai)
+                  z = mstore32(fb + 36, alo)
+                  z = mstore32(fb + 40, ahi)
+                  pos = alo
+                  sp = d_push_parse(w, sp, 1, alo, ahi)
+                } else {
+                  pos = d_skip_call(w, g, T)
+                  let bid1: u32 = d_builtin_id(w, g)
+                  let nid: u32 = 0
+                  if bid1 != 0 {
+                    nid = d_new_node(w, 7, mload32(fb + 16), mload32(fb + 20), bid1)
+                  } else {
+                    nid = d_new_node(w, 5, mload32(fb + 16), mload32(fb + 20), d_find_decl(w, g))
+                  }
+                  let nb: u32 = cget(w, 12) + (nid << 5)
+                  z = mstore32(nb + 24, argStart)
+                  z = mstore32(nb + 28, arity)
+                  ret = nid
+                  sp = sp + 4294967295
+                  if sp == 0 { running = 0 }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if failed != 0 { return 4294967295 }
+  if running != 0 {
+    z = cset(w, 33, 1)
+    z = cset(w, 34, pos)
+    return 4294967295
+  }
+  z = cset(w, 39, pos)
+  return ret
+}
+
+fn d_parse_compile(w: u32, lo: u32, hi: u32) -> u32 {
+  if lo >= hi {
+    let z: u32 = cset(w, 33, 1)
+    z = cset(w, 34, lo)
+    return 0
+  }
+  let root: u32 = d_parse_expr(w, lo, hi)
+  if root == 4294967295 { return 0 }
+  if cget(w, 39) != hi {
+    let z: u32 = cset(w, 33, 1)
+    z = cset(w, 34, cget(w, 39))
+    return 0
+  }
+  return d_compile_node(w, root)
+}
+
+// ---- expression compiler (iterative post-order over the node pool) ---------
+// Compile frames are 16 bytes: [node, state, aux1, aux2].
+// Returns the expression type (1 u32, 2 bool) or 0 on error.
+
+fn d_compile_node(w: u32, root: u32) -> u32 {
+  let cf: u32 = cget(w, 17)
+  let np: u32 = cget(w, 12)
+  let ap: u32 = cget(w, 14)
+  let bp: u32 = cget(w, 10)
+  let z: u32 = mstore32(cf, root)
+  z = mstore32(cf + 4, 0)
+  z = mstore32(cf + 8, 0)
+  z = mstore32(cf + 12, 0)
+  let sp: u32 = 1
+  let resType: u32 = 0
+  let resAt: u32 = 0
+  let done: u32 = 0
+  let failed: u32 = 0
+  let limit: u32 = (cget(w, 2) << 4) + 100
+  for step in 0..limit {
+    if done == 0 {
+      if failed == 0 {
+        let fi: u32 = sp + 4294967295
+        let fb: u32 = cf + (fi << 4)
+        let node: u32 = mload32(fb)
+        let st: u32 = mload32(fb + 4)
+        let aux1: u32 = mload32(fb + 8)
+        let aux2: u32 = mload32(fb + 12)
+        let nb: u32 = np + (node << 5)
+        let kind: u32 = mload32(nb)
+        let at: u32 = mload32(nb + 4)
+        let nameTok: u32 = mload32(nb + 8)
+        let value: u32 = mload32(nb + 12)
+        if kind == 1 {
+          for k in 0..6 {
+            z = d_emit(w, ins_byte(0, value, k) & 255)
+          }
+          if d_sym(w, at) == 1 { resType = 1 } else { resType = 2 }
+          resAt = at
+          sp = sp + 4294967295
+          if sp == 0 { done = 1 }
+        } else {
+          if kind == 2 {
+            let bi: u32 = d_lookup(w, nameTok)
+            if bi == 0 {
+              z = cset(w, 33, 3)
+              z = cset(w, 34, at)
+              failed = 1
+              done = 1
+            } else {
+              let bb: u32 = bp + mul32(bi + 4294967295, 24)
+              let ty: u32 = mload32(bb + 8)
+              if ty == 3 {
+                z = cset(w, 33, 2)
+                z = cset(w, 34, at)
+                failed = 1
+                done = 1
+              } else {
+                z = d_emit_get(w, mload32(bb + 12))
+                resType = ty
+                resAt = at
+                sp = sp + 4294967295
+                if sp == 0 { done = 1 }
+              }
+            }
+          } else {
+            if kind == 3 {
+              let bi: u32 = d_lookup(w, nameTok)
+              if bi == 0 {
+                z = cset(w, 33, 3)
+                z = cset(w, 34, nameTok)
+                failed = 1
+                done = 1
+              } else {
+                let bb: u32 = bp + mul32(bi + 4294967295, 24)
+                if mload32(bb + 8) != 3 {
+                  z = cset(w, 33, 2)
+                  z = cset(w, 34, nameTok)
+                  failed = 1
+                  done = 1
+                } else {
+                  z = d_emit_get(w, mload32(bb + 16))
+                  resType = 1
+                  resAt = at
+                  sp = sp + 4294967295
+                  if sp == 0 { done = 1 }
+                }
+              }
+            } else {
+              if kind == 4 {
+                if st == 0 {
+                  let bi: u32 = d_lookup(w, nameTok)
+                  if bi == 0 {
+                    z = cset(w, 33, 3)
+                    z = cset(w, 34, at)
+                    failed = 1
+                    done = 1
+                  } else {
+                    let bb: u32 = bp + mul32(bi + 4294967295, 24)
+                    if mload32(bb + 8) != 3 {
+                      z = cset(w, 33, 2)
+                      z = cset(w, 34, at)
+                      failed = 1
+                      done = 1
+                    } else {
+                      z = mstore32(fb + 8, bi)
+                      z = mstore32(fb + 4, 1)
+                      let cb: u32 = cf + (sp << 4)
+                      z = mstore32(cb, value)
+                      z = mstore32(cb + 4, 0)
+                      z = mstore32(cb + 8, 0)
+                      z = mstore32(cb + 12, 0)
+                      sp = sp + 1
+                    }
+                  }
+                } else {
+                  if resType != 1 {
+                    z = cset(w, 33, 2)
+                    z = cset(w, 34, resAt)
+                    failed = 1
+                    done = 1
+                  } else {
+                    let bb: u32 = bp + mul32(aux1 + 4294967295, 24)
+                    let tmp: u32 = cget(w, 29)
+                    z = cset(w, 29, tmp + 1)
+                    z = d_emit_set(w, tmp)
+                    z = d_emit_get(w, tmp)
+                    z = d_emit_get(w, mload32(bb + 16))
+                    z = d_emit(w, 79)
+                    z = d_emit(w, 4)
+                    z = d_emit(w, 64)
+                    z = d_emit(w, 0)
+                    z = d_emit(w, 11)
+                    z = d_emit_get(w, mload32(bb + 12))
+                    z = d_emit_get(w, tmp)
+                    z = d_emit(w, 65)
+                    z = d_emit(w, 2)
+                    z = d_emit(w, 116)
+                    z = d_emit(w, 106)
+                    z = d_emit(w, 40)
+                    z = d_emit(w, 2)
+                    z = d_emit(w, 0)
+                    resType = 1
+                    resAt = at
+                    sp = sp + 4294967295
+                    if sp == 0 { done = 1 }
+                  }
+                }
+              } else {
+                if kind == 5 {
+                  let argStart: u32 = mload32(nb + 24)
+                  let argc: u32 = mload32(nb + 28)
+                  if st == 0 {
+                    z = mstore32(fb + 4, 1)
+                    z = mstore32(fb + 8, 0)
+                  } else {
+                    if st == 1 {
+                      if aux1 >= argc {
+                        let size: u32 = call_size(value)
+                        for k in 0..size {
+                          z = d_emit(w, call_byte(value, k) & 255)
+                        }
+                        resType = d_ret_type(w, value)
+                        resAt = at
+                        sp = sp + 4294967295
+                        if sp == 0 { done = 1 }
+                      } else {
+                        let argId: u32 = mload32(ap + ((argStart + aux1) << 2))
+                        let ab: u32 = np + (argId << 5)
+                        let want: u32 = d_param_type(w, value, aux1)
+                        if want == 3 {
+                          if mload32(ab) != 2 {
+                            z = cset(w, 33, 2)
+                            z = cset(w, 34, mload32(ab + 4))
+                            failed = 1
+                            done = 1
+                          } else {
+                            let bi: u32 = d_lookup(w, mload32(ab + 8))
+                            if bi == 0 {
+                              z = cset(w, 33, 3)
+                              z = cset(w, 34, mload32(ab + 4))
+                              failed = 1
+                              done = 1
+                            } else {
+                              let bb: u32 = bp + mul32(bi + 4294967295, 24)
+                              if mload32(bb + 8) != 3 {
+                                z = cset(w, 33, 2)
+                                z = cset(w, 34, mload32(ab + 4))
+                                failed = 1
+                                done = 1
+                              } else {
+                                z = d_emit_get(w, mload32(bb + 12))
+                                z = d_emit_get(w, mload32(bb + 16))
+                                z = mstore32(fb + 8, aux1 + 1)
+                              }
+                            }
+                          }
+                        } else {
+                          z = mstore32(fb + 4, 2)
+                          z = mstore32(fb + 12, want)
+                          let cb: u32 = cf + (sp << 4)
+                          z = mstore32(cb, argId)
+                          z = mstore32(cb + 4, 0)
+                          z = mstore32(cb + 8, 0)
+                          z = mstore32(cb + 12, 0)
+                          sp = sp + 1
+                        }
+                      }
+                    } else {
+                      if resType != aux2 {
+                        z = cset(w, 33, 2)
+                        z = cset(w, 34, resAt)
+                        failed = 1
+                        done = 1
+                      } else {
+                        z = mstore32(fb + 8, aux1 + 1)
+                        z = mstore32(fb + 4, 1)
+                      }
+                    }
+                  }
+                } else {
+                  if kind == 7 {
+                    let bArgStart: u32 = mload32(nb + 24)
+                    let bArgc: u32 = mload32(nb + 28)
+                    let bWant: u32 = 1
+                    if value == 2 { bWant = 2 }
+                    if value == 4 { bWant = 2 }
+                    if st == 0 {
+                      if bArgc != bWant {
+                        z = cset(w, 33, 2)
+                        z = cset(w, 34, at)
+                        failed = 1
+                        done = 1
+                      } else {
+                        z = mstore32(fb + 4, 1)
+                        z = mstore32(fb + 8, 0)
+                      }
+                    } else {
+                      if st == 1 {
+                        if aux1 >= bArgc {
+                          if value == 5 {
+                            z = d_emit(w, 64)
+                            z = d_emit(w, 0)
+                          } else {
+                          if value == 1 {
+                            z = d_emit(w, 45)
+                            z = d_emit(w, 0)
+                            z = d_emit(w, 0)
+                          } else {
+                            if value == 3 {
+                              z = d_emit(w, 40)
+                              z = d_emit(w, 2)
+                              z = d_emit(w, 0)
+                            } else {
+                              if value == 2 {
+                                z = d_emit(w, 58)
+                                z = d_emit(w, 0)
+                                z = d_emit(w, 0)
+                              } else {
+                                z = d_emit(w, 54)
+                                z = d_emit(w, 2)
+                                z = d_emit(w, 0)
+                              }
+                              z = d_emit(w, 65)
+                              z = d_emit(w, 0)
+                            }
+                          }
+                          }
+                          resType = 1
+                          resAt = at
+                          sp = sp + 4294967295
+                          if sp == 0 { done = 1 }
+                        } else {
+                          let bArgId: u32 = mload32(ap + ((bArgStart + aux1) << 2))
+                          z = mstore32(fb + 4, 2)
+                          let cb: u32 = cf + (sp << 4)
+                          z = mstore32(cb, bArgId)
+                          z = mstore32(cb + 4, 0)
+                          z = mstore32(cb + 8, 0)
+                          z = mstore32(cb + 12, 0)
+                          sp = sp + 1
+                        }
+                      } else {
+                        if resType != 1 {
+                          z = cset(w, 33, 2)
+                          z = cset(w, 34, resAt)
+                          failed = 1
+                          done = 1
+                        } else {
+                          z = mstore32(fb + 8, aux1 + 1)
+                          z = mstore32(fb + 4, 1)
+                        }
+                      }
+                    }
+                  } else {
+                  if st == 0 {
+                    z = mstore32(fb + 4, 1)
+                    let cb: u32 = cf + (sp << 4)
+                    z = mstore32(cb, mload32(nb + 16))
+                    z = mstore32(cb + 4, 0)
+                    z = mstore32(cb + 8, 0)
+                    z = mstore32(cb + 12, 0)
+                    sp = sp + 1
+                  } else {
+                    if st == 1 {
+                      z = mstore32(fb + 8, resType)
+                      z = mstore32(fb + 12, resAt)
+                      z = mstore32(fb + 4, 2)
+                      let cb: u32 = cf + (sp << 4)
+                      z = mstore32(cb, mload32(nb + 20))
+                      z = mstore32(cb + 4, 0)
+                      z = mstore32(cb + 8, 0)
+                      z = mstore32(cb + 12, 0)
+                      sp = sp + 1
+                    } else {
+                      let opPos: u32 = nameTok
+                      let side: u32 = op_side(value, aux1, resType)
+                      if side != 0 {
+                        let token: u32 = opPos
+                        if side == 1 { token = aux2 }
+                        if side == 2 { token = resAt }
+                        z = cset(w, 33, 2)
+                        z = cset(w, 34, token)
+                        failed = 1
+                        done = 1
+                      } else {
+                        let ty: u32 = op_type(value, aux1, resType)
+                        if ty == 0 {
+                          z = cset(w, 33, 2)
+                          z = cset(w, 34, opPos)
+                          failed = 1
+                          done = 1
+                        } else {
+                          let size: u32 = ins_size(value)
+                          for k in 0..size {
+                            z = d_emit(w, ins_byte(value, 0, k) & 255)
+                          }
+                          resType = ty
+                          resAt = aux2
+                          sp = sp + 4294967295
+                          if sp == 0 { done = 1 }
+                        }
+                      }
+                    }
+                  }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  if failed != 0 { return 0 }
+  if done == 0 {
+    z = cset(w, 33, 1)
+    z = cset(w, 34, 0)
+    return 0
+  }
+  return resType
+}
+
+// ---- statement / block compiler (iterative over an explicit frame stack) ---
+// Statement frames are 40 bytes:
+//  0 kind (1 block, 2 if, 3 for)   4 state (block: returned)
+//  8 e (limit)                    12 i (current token / statement token)
+// 16 thenClose / bodyClose        20 thenReturns
+// 24 hasElse                      28 elseReturns
+// 32 next / elseClose             36 iv (for)
+
+fn d_push_sframe(w: u32, sp: u32, kind: u32, e: u32, i: u32) -> u32 {
+  let base: u32 = cget(w, 18) + mul32(sp, 40)
+  let z: u32 = mstore32(base, kind)
+  z = mstore32(base + 4, 0)
+  z = mstore32(base + 8, e)
+  z = mstore32(base + 12, i)
+  z = mstore32(base + 16, 0)
+  z = mstore32(base + 20, 0)
+  z = mstore32(base + 24, 0)
+  z = mstore32(base + 28, 0)
+  z = mstore32(base + 32, 0)
+  z = mstore32(base + 36, 0)
+  return sp + 1
+}
+
+// Deliver an if/for result (next, returns) to the parent frame at sp-1.
+fn d_deliver(w: u32, sp: u32, next: u32, rets: u32) -> u32 {
+  let pb: u32 = cget(w, 18) + mul32(sp + 4294967295, 40)
+  let z: u32 = 0
+  if mload32(pb) == 1 {
+    z = mstore32(pb + 12, next)
+    z = mstore32(pb + 4, rets)
+  } else {
+    z = mstore32(pb + 28, rets)
+    z = mstore32(pb + 32, next)
+  }
+  return z
+}
+
+// Returns 1 when the body compiled, 0 on error (errCode/errPos in ctx).
+// On success ctx blockReturn says whether the body definitely returns.
+fn d_compile_body(w: u32, start: u32, end: u32) -> u32 {
+  let sf: u32 = cget(w, 18)
+  let T: u32 = cget(w, 2)
+  let z: u32 = cset(w, 38, 0)
+  let sp: u32 = d_push_sframe(w, 0, 1, end, start)
+  let running: u32 = 1
+  let failed: u32 = 0
+  let limit: u32 = (T << 5) + 100
+  for step in 0..limit {
+    if running != 0 {
+      if failed == 0 {
+        let fi: u32 = sp + 4294967295
+        let fb: u32 = sf + mul32(fi, 40)
+        let kind: u32 = mload32(fb)
+        if kind == 1 {
+          let e: u32 = mload32(fb + 8)
+          let i: u32 = mload32(fb + 12)
+          let returned: u32 = mload32(fb + 4)
+          if i >= e {
+            sp = sp + 4294967295
+            if sp == 0 {
+              z = cset(w, 38, returned)
+              running = 0
+            } else {
+              let pb: u32 = sf + mul32(sp + 4294967295, 40)
+              let pk: u32 = mload32(pb)
+              if pk == 2 {
+                if mload32(pb + 4) == 1 {
+                  z = mstore32(pb + 20, returned)
+                } else {
+                  z = mstore32(pb + 28, returned)
+                }
+              }
+            }
+          } else {
+            if returned != 0 {
+              z = cset(w, 33, 6)
+              z = cset(w, 34, i)
+              failed = 1
+              running = 0
+            } else {
+              let k: u32 = d_sym(w, i)
+              if k == 5 {
+                let ce: u32 = d_expr_end(w, 0, T, i + 1, e)
+                let r: u32 = d_parse_compile(w, i + 1, ce)
+                if r == 0 {
+                  failed = 1
+                  running = 0
+                } else {
+                  if r != cget(w, 32) {
+                    z = cset(w, 33, 2)
+                    z = cset(w, 34, i + 1)
+                    failed = 1
+                    running = 0
+                  } else {
+                    z = d_emit(w, 15)
+                    z = mstore32(fb + 12, ce)
+                    z = mstore32(fb + 4, 1)
+                  }
+                }
+              } else {
+                if k == 18 {
+                  let nameTok: u32 = i + 1
+                  let ty: u32 = 2
+                  if d_sym(w, i + 3) == 4 { ty = 1 }
+                  if d_current_has(w, nameTok) != 0 {
+                    z = cset(w, 33, 5)
+                    z = cset(w, 34, i + 1)
+                    failed = 1
+                    running = 0
+                  } else {
+                    let ce: u32 = d_expr_end(w, 0, T, i + 5, e)
+                    let r: u32 = d_parse_compile(w, i + 5, ce)
+                    if r == 0 {
+                      failed = 1
+                      running = 0
+                    } else {
+                      if r != ty {
+                        z = cset(w, 33, 2)
+                        z = cset(w, 34, i + 5)
+                        failed = 1
+                        running = 0
+                      } else {
+                        let slot: u32 = cget(w, 29)
+                        z = cset(w, 29, slot + 1)
+                        z = d_add_binding(w, nameTok, ty, slot, 4294967295, 0)
+                        z = d_emit_set(w, slot)
+                        z = mstore32(fb + 12, ce)
+                        z = mstore32(fb + 4, 0)
+                      }
+                    }
+                  }
+                } else {
+                  if k == 2 {
+                    if d_sym(w, i + 1) == 61 {
+                      let bi: u32 = d_lookup(w, i)
+                      if bi == 0 {
+                        z = cset(w, 33, 3)
+                        z = cset(w, 34, i)
+                        failed = 1
+                        running = 0
+                      } else {
+                        let bb: u32 = cget(w, 10) + mul32(bi + 4294967295, 24)
+                        let ty: u32 = mload32(bb + 8)
+                        let flags: u32 = mload32(bb + 20)
+                        if (flags >> 31) != 0 {
+                          z = cset(w, 33, 7)
+                          z = cset(w, 34, i)
+                          failed = 1
+                          running = 0
+                        } else {
+                          if ty == 3 {
+                            z = cset(w, 33, 2)
+                            z = cset(w, 34, i)
+                            failed = 1
+                            running = 0
+                          } else {
+                            let ce: u32 = d_expr_end(w, 0, T, i + 2, e)
+                            let r: u32 = d_parse_compile(w, i + 2, ce)
+                            if r == 0 {
+                              failed = 1
+                              running = 0
+                            } else {
+                              if r != ty {
+                                z = cset(w, 33, 2)
+                                z = cset(w, 34, i + 2)
+                                failed = 1
+                                running = 0
+                              } else {
+                                z = d_emit_set(w, mload32(bb + 12))
+                                z = mstore32(fb + 12, ce)
+                                z = mstore32(fb + 4, 0)
+                              }
+                            }
+                          }
+                        }
+                      }
+                    } else {
+                      z = cset(w, 33, 1)
+                      z = cset(w, 34, i)
+                      failed = 1
+                      running = 0
+                    }
+                  } else {
+                    if k == 14 {
+                      sp = d_push_sframe(w, sp, 2, e, i)
+                    } else {
+                      if k == 16 {
+                        sp = d_push_sframe(w, sp, 3, e, i)
+                      } else {
+                        z = cset(w, 33, 1)
+                        z = cset(w, 34, i)
+                        failed = 1
+                        running = 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          if kind == 2 {
+            let st: u32 = mload32(fb + 4)
+            if st == 0 {
+              let i: u32 = mload32(fb + 12)
+              let e: u32 = mload32(fb + 8)
+              let ce: u32 = d_expr_end(w, 0, T, i + 1, e)
+              let r: u32 = d_parse_compile(w, i + 1, ce)
+              if r == 0 {
+                failed = 1
+                running = 0
+              } else {
+                if r != 2 {
+                  z = cset(w, 33, 2)
+                  z = cset(w, 34, i + 1)
+                  failed = 1
+                  running = 0
+                } else {
+                  let thenClose: u32 = d_match_brace(w, 0, T, ce, e)
+                  z = d_emit(w, 4)
+                  z = d_emit(w, 64)
+                  z = d_push_scope(w)
+                  z = mstore32(fb + 16, thenClose)
+                  z = mstore32(fb + 4, 1)
+                  sp = d_push_sframe(w, sp, 1, thenClose, ce + 1)
+                }
+              }
+            } else {
+              if st == 1 {
+                let thenClose: u32 = mload32(fb + 16)
+                z = d_pop_scope(w)
+                let hasElse: u32 = 0
+                if d_at(w, thenClose + 1) == 15 {
+                  hasElse = 1
+                  let n: u32 = d_at(w, thenClose + 2)
+                  if n == 123 {
+                    let e: u32 = mload32(fb + 8)
+                    let elseClose: u32 = d_match_brace(w, 0, T, thenClose + 2, e)
+                    z = d_emit(w, 5)
+                    z = d_push_scope(w)
+                    z = mstore32(fb + 24, hasElse)
+                    z = mstore32(fb + 32, elseClose)
+                    z = mstore32(fb + 4, 2)
+                    sp = d_push_sframe(w, sp, 1, elseClose, thenClose + 3)
+                  } else {
+                    if n == 14 {
+                      z = d_emit(w, 5)
+                      z = mstore32(fb + 24, hasElse)
+                      z = mstore32(fb + 4, 3)
+                      sp = d_push_sframe(w, sp, 2, mload32(fb + 8), thenClose + 2)
+                    } else {
+                      z = cset(w, 33, 1)
+                      z = cset(w, 34, thenClose + 2)
+                      failed = 1
+                      running = 0
+                    }
+                  }
+                } else {
+                  z = d_emit(w, 11)
+                  sp = sp + 4294967295
+                  z = d_deliver(w, sp, thenClose + 1, 0)
+                }
+              } else {
+                if st == 2 {
+                  z = d_pop_scope(w)
+                  z = d_emit(w, 11)
+                  let rets: u32 = 0
+                  if mload32(fb + 24) != 0 {
+                    if mload32(fb + 20) != 0 {
+                      if mload32(fb + 28) != 0 { rets = 1 }
+                    }
+                  }
+                  sp = sp + 4294967295
+                  z = d_deliver(w, sp, mload32(fb + 32) + 1, rets)
+                } else {
+                  z = d_emit(w, 11)
+                  let rets: u32 = 0
+                  if mload32(fb + 24) != 0 {
+                    if mload32(fb + 20) != 0 {
+                      if mload32(fb + 28) != 0 { rets = 1 }
+                    }
+                  }
+                  sp = sp + 4294967295
+                  z = d_deliver(w, sp, mload32(fb + 32), rets)
+                }
+              }
+            }
+          } else {
+            if mload32(fb + 4) == 0 {
+              let i: u32 = mload32(fb + 12)
+              let e: u32 = mload32(fb + 8)
+              let se: u32 = d_expr_end(w, 0, T, i + 3, e)
+              let ee: u32 = d_expr_end(w, 0, T, se + 1, e)
+              let r1: u32 = d_parse_compile(w, i + 3, se)
+              if r1 == 0 {
+                failed = 1
+                running = 0
+              } else {
+                if r1 != 1 {
+                  z = cset(w, 33, 2)
+                  z = cset(w, 34, i + 3)
+                  failed = 1
+                  running = 0
+                } else {
+                  let r2: u32 = d_parse_compile(w, se + 1, ee)
+                  if r2 == 0 {
+                    failed = 1
+                    running = 0
+                  } else {
+                    if r2 != 1 {
+                      z = cset(w, 33, 2)
+                      z = cset(w, 34, se + 1)
+                      failed = 1
+                      running = 0
+                    } else {
+                      let iv: u32 = cget(w, 29)
+                      let endSlot: u32 = iv + 1
+                      z = cset(w, 29, iv + 2)
+                      z = d_emit_set(w, endSlot)
+                      z = d_emit_set(w, iv)
+                      z = d_emit(w, 2)
+                      z = d_emit(w, 64)
+                      z = d_emit(w, 3)
+                      z = d_emit(w, 64)
+                      z = d_emit_get(w, iv)
+                      z = d_emit_get(w, endSlot)
+                      z = d_emit(w, 79)
+                      z = d_emit(w, 13)
+                      z = d_emit(w, 1)
+                      let bodyClose: u32 = d_match_brace(w, 0, T, ee, e)
+                      z = d_push_scope(w)
+                      z = d_add_binding(w, i + 1, 1, iv, 4294967295, 1)
+                      z = mstore32(fb + 16, bodyClose)
+                      z = mstore32(fb + 36, iv)
+                      z = mstore32(fb + 4, 1)
+                      sp = d_push_sframe(w, sp, 1, bodyClose, ee + 1)
+                    }
+                  }
+                }
+              }
+            } else {
+              z = d_pop_scope(w)
+              let iv: u32 = mload32(fb + 36)
+              z = d_emit_get(w, iv)
+              z = d_emit(w, 65)
+              z = d_emit(w, 1)
+              z = d_emit(w, 106)
+              z = d_emit_set(w, iv)
+              z = d_emit(w, 12)
+              z = d_emit(w, 0)
+              z = d_emit(w, 11)
+              z = d_emit(w, 11)
+              sp = sp + 4294967295
+              z = d_deliver(w, sp, mload32(fb + 16) + 1, 0)
+            }
+          }
+        }
+      }
+    }
+  }
+  if failed != 0 { return 0 }
+  if running != 0 {
+    z = cset(w, 33, 1)
+    z = cset(w, 34, 0)
+    return 0
+  }
+  return 1
+}
+
+// Draft 10 linear-memory primitives: 1 mload8, 2 mstore8, 3 mload32, 4 mstore32.
+fn d_builtin_id(w: u32, tok: u32) -> u32 {
+  let p: u32 = d_start(w, tok)
+  let n: u32 = d_end(w, tok) + mul32(p, 4294967295)
+  if n == 6 {
+    if d_byte(w, p) == 109 {
+      if d_byte(w, p + 1) == 108 {
+        if d_byte(w, p + 2) == 111 {
+          if d_byte(w, p + 3) == 97 {
+            if d_byte(w, p + 4) == 100 {
+              if d_byte(w, p + 5) == 56 { return 1 }
+            }
+          }
+        }
+      }
+    }
+    return 0
+  }
+  if n == 7 {
+    if d_byte(w, p) == 109 {
+      if d_byte(w, p + 1) == 101 {
+        if d_byte(w, p + 2) == 109 {
+          if d_byte(w, p + 3) == 103 {
+            if d_byte(w, p + 4) == 114 {
+              if d_byte(w, p + 5) == 111 {
+                if d_byte(w, p + 6) == 119 { return 5 }
+              }
+            }
+          }
+        }
+      }
+      if d_byte(w, p + 1) == 115 {
+        if d_byte(w, p + 2) == 116 {
+          if d_byte(w, p + 3) == 111 {
+            if d_byte(w, p + 4) == 114 {
+              if d_byte(w, p + 5) == 101 {
+                if d_byte(w, p + 6) == 56 { return 2 }
+              }
+            }
+          }
+        }
+      }
+      if d_byte(w, p + 1) == 108 {
+        if d_byte(w, p + 2) == 111 {
+          if d_byte(w, p + 3) == 97 {
+            if d_byte(w, p + 4) == 100 {
+              if d_byte(w, p + 5) == 51 {
+                if d_byte(w, p + 6) == 50 { return 3 }
+              }
+            }
+          }
+        }
+      }
+    }
+    return 0
+  }
+  if n == 8 {
+    if d_byte(w, p) == 109 {
+      if d_byte(w, p + 1) == 115 {
+        if d_byte(w, p + 2) == 116 {
+          if d_byte(w, p + 3) == 111 {
+            if d_byte(w, p + 4) == 114 {
+              if d_byte(w, p + 5) == 101 {
+                if d_byte(w, p + 6) == 51 {
+                  if d_byte(w, p + 7) == 50 { return 4 }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return 0
+  }
+  return 0
+}
+
+// ---- preparation: tokens, layout, headers, names, call graph --------------
+
+fn d_prepare(w: u32, capacity: u32) -> u32 {
+  let L: u32 = cget(w, 1)
+  let z: u32 = 0
+  let base: u32 = w + 544
+  z = cset(w, 4, base)
+  z = cset(w, 5, base + (L << 2))
+  z = cset(w, 6, base + (L << 3))
+  let i: u32 = 0
+  let tc: u32 = 0
+  for step in 0..L {
+    if i < L {
+      i = d_resume_at(w, i)
+      if i < L {
+        let e: u32 = d_token_end(w, i)
+        if e != 0 {
+          let sy: u32 = d_symbol(w, i, e)
+          z = mstore32(cget(w, 4) + (tc << 2), sy)
+          z = mstore32(cget(w, 5) + (tc << 2), i)
+          z = mstore32(cget(w, 6) + (tc << 2), e)
+          tc = tc + 1
+        }
+        i = i + 1
+      }
+    }
+  }
+  z = cset(w, 2, tc)
+  let n: u32 = 0
+  for k in 0..tc {
+    if d_sym(w, k) == 3 { n = n + 1 }
+  }
+  z = cset(w, 3, n)
+  let p: u32 = (w + 544) + ((L << 3) + (L << 2))
+  z = cset(w, 7, p)
+  p = p + mul32(n, 40)
+  z = cset(w, 8, p)
+  p = p + (tc << 2)
+  z = cset(w, 9, p)
+  p = p + (tc << 2)
+  z = cset(w, 10, p)
+  p = p + mul32(tc, 24)
+  z = cset(w, 12, p)
+  p = p + (tc << 5)
+  z = cset(w, 14, p)
+  p = p + (tc << 2)
+  z = cset(w, 16, p)
+  p = p + mul32(tc, 96)
+  z = cset(w, 17, p)
+  p = p + mul32(tc, 16)
+  z = cset(w, 18, p)
+  p = p + mul32(tc, 40)
+  z = cset(w, 19, p)
+  p = p + mul32(tc, 16)
+  z = cset(w, 21, p)
+  p = p + mul32(tc, 16)
+  z = cset(w, 23, p)
+  p = p + tc
+  z = cset(w, 25, p)
+  p = p + mul32(n, 24)
+  z = cset(w, 26, p)
+  p = p + (n << 2)
+  z = cset(w, 27, p)
+  p = p + (tc << 2)
+  z = cset(w, 28, p)
+  // Grow enough memory for the whole layout plus the largest possible output
+  // before writing anything past the token arrays.
+  let outMax: u32 = (128 + L) + mul32(tc, 48)
+  let needEnd: u32 = p + outMax
+  let curPages: u32 = memgrow(0)
+  let limit: u32 = mul32(curPages, 65536)
+  if needEnd > limit {
+    let more: u32 = ((needEnd + mul32(limit, 4294967295)) >> 16) + 2
+    let pr: u32 = memgrow(more)
+    if pr == 4294967295 { return 4294967295 }
+  }
+  for k in 0..n {
+    z = mstore32(cget(w, 26) + (k << 2), 0)
+  }
+  z = cset(w, 37, 0)
+
+  // 1. Headers and syntax.
+  let tokcur: u32 = 0
+  for d in 0..n {
+    let ds: u32 = tc
+    let found: u32 = 0
+    for k in tokcur..tc {
+      if found == 0 {
+        if d_sym(w, k) == 3 {
+          ds = k
+          found = 1
+        }
+      }
+    }
+    let de: u32 = tc
+    let found2: u32 = 0
+    for k in (ds + 1)..tc {
+      if found2 == 0 {
+        if d_sym(w, k) == 3 {
+          de = k
+          found2 = 1
+        }
+      }
+    }
+    tokcur = ds + 1
+    let ln: u32 = de + mul32(ds, 4294967295)
+    let e: u32 = d_ext_validate(w, ds, ln, 0)
+    if e != 0 {
+      let ii: u32 = d_ext_validate(w, ds, ln, 1)
+      let ft: u32 = de
+      if ii < ln { ft = ds + ii }
+      z = cset(w, 34, ft)
+      return e
+    }
+    let p2: u32 = ds + 3
+    let slots: u32 = 0
+    let cnt: u32 = 0
+    if d_at(w, p2) != 41 {
+      let done: u32 = 0
+      for k in 0..120 {
+        if done == 0 {
+          if d_at(w, p2 + 2) == 91 {
+            slots = slots + 2
+            p2 = p2 + 5
+          } else {
+            slots = slots + 1
+            p2 = p2 + 3
+          }
+          cnt = cnt + 1
+          if d_at(w, p2) == 41 { done = 1 } else { p2 = p2 + 1 }
+        }
+      }
+    }
+    let rt: u32 = 2
+    if d_at(w, p2 + 2) == 4 { rt = 1 }
+    let dp: u32 = cget(w, 7) + mul32(d, 40)
+    z = mstore32(dp, ds)
+    z = mstore32(dp + 4, de)
+    z = mstore32(dp + 8, p2 + 4)
+    z = mstore32(dp + 12, de + 4294967295)
+    z = mstore32(dp + 16, cnt)
+    z = mstore32(dp + 20, slots)
+    z = mstore32(dp + 24, rt)
+    z = mstore32(dp + 28, ds + 1)
+    z = mstore32(dp + 32, 0)
+    z = mstore32(dp + 36, 0)
+  }
+
+  // 2. Function names: duplicates and the reserved linear-memory name.
+  for d in 0..n {
+    let nt: u32 = d_name_tok(w, d)
+    if d_name_is_memory(w, nt) {
+      z = cset(w, 34, nt)
+      return 5
+    }
+    for e in 0..d {
+      if d_token_eq(w, nt, d_name_tok(w, e)) {
+        z = cset(w, 34, nt)
+        return 5
+      }
+    }
+  }
+
+  // 3. Call graph: undefined callee (3), arity (2), recursion (6).
+  let ci: u32 = 0
+  for d in 0..n {
+    let cs: u32 = ci
+    let bs: u32 = d_body_start(w, d)
+    let be: u32 = d_body_end(w, d)
+    for g in bs..be {
+      if d_sym(w, g) == 2 {
+        if d_sym(w, g + 1) == 40 {
+          if d_builtin_id(w, g) == 0 {
+            let tg: u32 = d_find_decl(w, g)
+            z = mstore32(cget(w, 8) + (ci << 2), g)
+            z = mstore32(cget(w, 9) + (ci << 2), tg)
+            ci = ci + 1
+          }
+        }
+      }
+    }
+    let dp: u32 = cget(w, 7) + mul32(d, 40)
+    z = mstore32(dp + 32, cs)
+    z = mstore32(dp + 36, ci + mul32(cs, 4294967295))
+  }
+  for d in 0..n {
+    let cs: u32 = d_call_start(w, d)
+    let cc: u32 = d_call_count(w, d)
+    for k in 0..cc {
+      let g: u32 = mload32(cget(w, 8) + ((cs + k) << 2))
+      let tg: u32 = mload32(cget(w, 9) + ((cs + k) << 2))
+      if tg == n {
+        z = cset(w, 34, g)
+        return 3
+      }
+      if d_call_arity(w, g) != d_param_count(w, tg) {
+        z = cset(w, 34, g)
+        return 2
+      }
+      if d_reaches(w, tg, d) {
+        z = cset(w, 34, g)
+        return 6
+      }
+    }
+  }
+  return 0
+}
+
+// ---- linking (port of module.fool's single-module linker) ------------------
+
+fn d_meta(w: u32, d: u32, f: u32) -> u32 {
+  return mload32((cget(w, 25) + mul32(d, 24)) + (f << 2))
+}
+
+fn d_type_content_size(w: u32) -> u32 {
+  let n: u32 = cget(w, 3)
+  let s: u32 = 5
+  for d in 0..n { s = (s + 8) + d_meta(w, d, 3) }
+  return s
+}
+
+fn d_export_content_size(w: u32) -> u32 {
+  let n: u32 = cget(w, 3)
+  let s: u32 = 18
+  for d in 0..n { s = (s + 11) + d_meta(w, d, 1) }
+  return s
+}
+
+fn d_code_content_size(w: u32) -> u32 {
+  let n: u32 = cget(w, 3)
+  let s: u32 = 5
+  for d in 0..n { s = (s + 5) + d_meta(w, d, 5) }
+  return s
+}
+
+fn d_link_size(w: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  let tc: u32 = d_type_content_size(w)
+  let fc: u32 = (5 + (count << 2)) + count
+  let ec: u32 = d_export_content_size(w)
+  let cc: u32 = d_code_content_size(w)
+  return (((((8 + (6 + tc)) + (6 + fc)) + 9) + (6 + ec)) + (6 + cc))
+}
+
+fn d_type_byte(w: u32, pos: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  if pos < 5 { return leb_byte(count, pos, false) }
+  let base: u32 = 5
+  for d in 0..count {
+    let slots: u32 = d_meta(w, d, 3)
+    let size: u32 = 8 + slots
+    if pos < (base + size) {
+      let q: u32 = pos + mul32(base, 4294967295)
+      if q == 0 { return 96 }
+      if q < 6 { return leb_byte(slots, q + 4294967295, false) }
+      if q < (6 + slots) { return 127 }
+      if q == (6 + slots) { return 1 }
+      return 127
+    }
+    base = base + size
+  }
+  return 0
+}
+
+fn d_func_byte(w: u32, pos: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  if pos < 5 { return leb_byte(count, pos, false) }
+  let base: u32 = 5
+  for d in 0..count {
+    if pos < (base + 5) {
+      return leb_byte(d, pos + mul32(base, 4294967295), false)
+    }
+    base = base + 5
+  }
+  return 0
+}
+
+fn d_export_byte(w: u32, pos: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  if pos < 5 { return leb_byte(count + 1, pos, false) }
+  let base: u32 = 5
+  for d in 0..count {
+    let no: u32 = d_meta(w, d, 0)
+    let nl: u32 = d_meta(w, d, 1)
+    let size: u32 = 11 + nl
+    if pos < (base + size) {
+      let q: u32 = pos + mul32(base, 4294967295)
+      if q < 5 { return leb_byte(nl, q, false) }
+      if q < (5 + nl) { return mload8(cget(w, 23) + ((no + q) + 4294967291)) }
+      if q == (5 + nl) { return 0 }
+      return leb_byte(d, q + mul32(6 + nl, 4294967295), false)
+    }
+    base = base + size
+  }
+  let q: u32 = pos + mul32(base, 4294967295)
+  if q < 5 { return leb_byte(6, q, false) }
+  if q == 5 { return 109 }
+  if q == 6 { return 101 }
+  if q == 7 { return 109 }
+  if q == 8 { return 111 }
+  if q == 9 { return 114 }
+  if q == 10 { return 121 }
+  if q == 11 { return 2 }
+  return 0
+}
+
+fn d_code_byte(w: u32, pos: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  if pos < 5 { return leb_byte(count, pos, false) }
+  let base: u32 = 5
+  for d in 0..count {
+    let bo: u32 = d_meta(w, d, 4)
+    let bl: u32 = d_meta(w, d, 5)
+    let size: u32 = 5 + bl
+    if pos < (base + size) {
+      let q: u32 = pos + mul32(base, 4294967295)
+      if q < 5 { return leb_byte(bl, q, false) }
+      return mload8(cget(w, 21) + ((bo + q) + 4294967291))
+    }
+    base = base + size
+  }
+  return 0
+}
+
+fn d_link_byte(w: u32, offset: u32) -> u32 {
+  let count: u32 = cget(w, 3)
+  if offset < 8 {
+    if offset == 0 { return 0 }
+    if offset == 1 { return 97 }
+    if offset == 2 { return 115 }
+    if offset == 3 { return 109 }
+    if offset == 4 { return 1 }
+    return 0
+  }
+  let tc: u32 = d_type_content_size(w)
+  let fc: u32 = (5 + (count << 2)) + count
+  let ec: u32 = d_export_content_size(w)
+  let cc: u32 = d_code_content_size(w)
+  let tcs: u32 = 14
+  let fs: u32 = tcs + tc
+  let fcs: u32 = fs + 6
+  let ms: u32 = fcs + fc
+  let es: u32 = ms + 9
+  let ecs: u32 = es + 6
+  let ks: u32 = ecs + ec
+  let kcs: u32 = ks + 6
+  if offset < tcs {
+    if offset == 8 { return 1 }
+    return leb_byte(tc, offset + 4294967287, false)
+  }
+  if offset < fs { return d_type_byte(w, offset + mul32(tcs, 4294967295)) }
+  if offset < fcs {
+    if offset == fs { return 3 }
+    return leb_byte(fc, (offset + mul32(fs, 4294967295)) + 4294967295, false)
+  }
+  if offset < ms { return d_func_byte(w, offset + mul32(fcs, 4294967295)) }
+  if offset < es {
+    let q: u32 = offset + mul32(ms, 4294967295)
+    if q == 0 { return 5 }
+    if q < 6 { return leb_byte(3, q + 4294967295, false) }
+    if q == 6 { return 1 }
+    if q == 7 { return 0 }
+    return 1
+  }
+  if offset < ecs {
+    if offset == es { return 7 }
+    return leb_byte(ec, (offset + mul32(es, 4294967295)) + 4294967295, false)
+  }
+  if offset < ks { return d_export_byte(w, offset + mul32(ecs, 4294967295)) }
+  if offset < kcs {
+    if offset == ks { return 10 }
+    return leb_byte(cc, (offset + mul32(ks, 4294967295)) + 4294967295, false)
+  }
+  return d_code_byte(w, offset + mul32(kcs, 4294967295))
+}
+
+// ---- per-declaration compile and final assembly ----------------------------
+
+fn d_bput(w: u32, b: u32) -> u32 {
+  let bl: u32 = cget(w, 22)
+  let z: u32 = mstore8(cget(w, 21) + bl, b)
+  z = cset(w, 22, bl + 1)
+  return z
+}
+
+fn d_bput_uleb(w: u32, n0: u32) -> u32 {
+  let n: u32 = n0
+  let done: u32 = 0
+  let z: u32 = 0
+  for step in 0..6 {
+    if done == 0 {
+      let b: u32 = n & 127
+      n = n >> 7
+      if n != 0 { b = b + 128 }
+      z = d_bput(w, b)
+      if n == 0 { done = 1 }
+    }
+  }
+  return z
+}
+
+fn d_compile_decl(w: u32, d: u32) -> u32 {
+  let ds: u32 = d_ds(w, d)
+  let z: u32 = cset(w, 31, d)
+  z = cset(w, 32, d_ret_type(w, d))
+  z = cset(w, 20, 0)
+  z = cset(w, 11, 0)
+  z = cset(w, 30, 0)
+  let slots: u32 = d_slots(w, d)
+  z = cset(w, 29, slots)
+  // Parameters live in the outermost scope and are read-only.
+  let p: u32 = ds + 3
+  let sl: u32 = 0
+  if d_at(w, p) != 41 {
+    let done: u32 = 0
+    for k in 0..120 {
+      if done == 0 {
+        let nameTok: u32 = p
+        let ty: u32 = 2
+        let lenSlot: u32 = 4294967295
+        let slot: u32 = sl
+        if d_at(w, p + 2) == 91 {
+          ty = 3
+          lenSlot = sl + 1
+          sl = sl + 2
+          p = p + 5
+        } else {
+          if d_at(w, p + 2) == 4 { ty = 1 } else { ty = 2 }
+          sl = sl + 1
+          p = p + 3
+        }
+        z = d_add_binding(w, nameTok, ty, slot, lenSlot, 1)
+        if d_at(w, p) == 41 { done = 1 } else { p = p + 1 }
+      }
+    }
+  }
+  z = cset(w, 30, 1)
+  let ok: u32 = d_compile_body(w, d_body_start(w, d), d_body_end(w, d))
+  if ok == 0 { return 0 }
+  if cget(w, 38) == 0 {
+    z = cset(w, 33, 6)
+    z = cset(w, 34, d_body_end(w, d))
+    return 0
+  }
+  z = d_emit(w, 0)
+  let extra: u32 = cget(w, 29) + mul32(slots, 4294967295)
+  let bodyStart: u32 = cget(w, 22)
+  if extra == 0 {
+    z = d_bput(w, 0)
+  } else {
+    z = d_bput(w, 1)
+    z = d_bput_uleb(w, extra)
+    z = d_bput(w, 127)
+  }
+  let cl: u32 = cget(w, 20)
+  for k in 0..cl {
+    z = d_bput(w, mload8(cget(w, 19) + k))
+  }
+  z = d_bput(w, 11)
+  let bodyLen: u32 = cget(w, 22) + mul32(bodyStart, 4294967295)
+  let nt: u32 = d_name_tok(w, d)
+  let no: u32 = cget(w, 24)
+  let nbeg: u32 = d_start(w, nt)
+  let nl: u32 = d_end(w, nt) + mul32(nbeg, 4294967295)
+  for k in 0..nl {
+    z = mstore8((cget(w, 23) + no) + k, mload8((cget(w, 0) + nbeg) + k))
+  }
+  z = cset(w, 24, no + nl)
+  let mp: u32 = cget(w, 25) + mul32(d, 24)
+  z = mstore32(mp, no)
+  z = mstore32(mp + 4, nl)
+  z = mstore32(mp + 8, d_param_count(w, d))
+  z = mstore32(mp + 12, slots)
+  z = mstore32(mp + 16, bodyStart)
+  z = mstore32(mp + 20, bodyLen)
+  return 1
+}
+
+fn d_fail(ws: u32, w: u32, code: u32) -> u32 {
+  let pos: u32 = cget(w, 1)
+  let ep: u32 = cget(w, 34)
+  if ep < cget(w, 2) { pos = d_start(w, ep) }
+  let z: u32 = mstore32(ws, 0)
+  z = mstore32(ws + 4, code)
+  z = mstore32(ws + 8, pos)
+  z = mstore32(ws + 12, 2)
+  return 2
+}
+
+fn d_capfail(ws: u32, ln: u32) -> u32 {
+  let z: u32 = mstore32(ws, ln)
+  z = mstore32(ws + 4, 4294967295)
+  z = mstore32(ws + 8, 0)
+  z = mstore32(ws + 12, 1)
+  return 1
+}
+
+// ---- ABI exports -----------------------------------------------------------
+
+fn result_len(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr) }
+fn result_error(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr + 4) }
+fn result_position(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr + 8) }
+
+fn workspace_required(input_len: u32) -> u32 {
+  // Capacity only counts the 32-byte header and the output bytes.  The
+  // driver's own scratch lives in memory it grows itself with memgrow.
+  return 96 + mul32(input_len, 24)
+}
+
+fn compile(input_ptr: u32, input_len: u32, workspace_ptr: u32, capacity: u32) -> u32 {
+  let end: u32 = input_ptr + input_len
+  if end < input_ptr { return 3 }
+  if capacity < 32 { return 1 }
+  let ws: u32 = workspace_ptr
+  let z: u32 = mstore32(ws, 0)
+  z = mstore32(ws + 4, 0)
+  z = mstore32(ws + 8, 0)
+  z = mstore32(ws + 12, 0)
+  z = mstore32(ws + 16, 0)
+  z = mstore32(ws + 20, 0)
+  z = mstore32(ws + 24, 0)
+  z = mstore32(ws + 28, 0)
+  if input_len == 0 {
+    z = mstore32(ws + 4, 1)
+    z = mstore32(ws + 12, 2)
+    return 2
+  }
+  // Scratch: grow the compiler's own memory.  w is the first byte of the
+  // newly grown region; the workspace is never used for anything but the
+  // header and the final output.
+  let initNeed: u32 = 544 + ((input_len << 3) + (input_len << 2))
+  let pages1: u32 = (initNeed >> 16) + 2
+  let prev: u32 = memgrow(pages1)
+  if prev == 4294967295 { return 3 }
+  let w: u32 = mul32(prev, 65536)
+  z = cset(w, 0, input_ptr)
+  z = cset(w, 1, input_len)
+  let e: u32 = d_prepare(w, 0)
+  if e == 4294967295 { return 3 }
+  if e != 0 { return d_fail(ws, w, e) }
+  let T: u32 = cget(w, 2)
+  let outMax: u32 = (128 + input_len) + mul32(T, 48)
+  let needEnd: u32 = cget(w, 28) + outMax
+  let curPages: u32 = memgrow(0)
+  let limit: u32 = mul32(curPages, 65536)
+  if needEnd > limit {
+    let more: u32 = ((needEnd + mul32(limit, 4294967295)) >> 16) + 2
+    let prev2: u32 = memgrow(more)
+    if prev2 == 4294967295 { return 3 }
+  }
+  let n: u32 = cget(w, 3)
+  for d in 0..n {
+    let ok: u32 = d_compile_decl(w, d)
+    if ok == 0 { return d_fail(ws, w, cget(w, 33)) }
+  }
+  let size: u32 = d_link_size(w)
+  if capacity < (32 + size) { return d_capfail(ws, size) }
+  let out: u32 = cget(w, 28)
+  for i in 0..size {
+    z = mstore8(out + i, d_link_byte(w, i) & 255)
+  }
+  for i in 0..size {
+    z = mstore8((ws + 32) + i, mload8(out + i))
+  }
+  z = mstore32(ws, size)
+  z = mstore32(ws + 12, 0)
+  return 0
+}

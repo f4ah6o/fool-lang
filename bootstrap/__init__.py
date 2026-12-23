@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 
 def compiler_source(rules=None):
     parts = [rules_source(rules)]
-    for name in ('lexer', 'parser', 'wasm', 'module'):
+    for name in ('lexer', 'parser', 'wasm', 'module', 'driver'):
         parts.append((HERE / f'{name}.fool').read_text(encoding='utf-8'))
     return '\n'.join(parts)
 
