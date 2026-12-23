@@ -1,9 +1,10 @@
-name: Deploy GitHub Pages
+name: Build GitHub Pages Assets
 
 on:
   push:
-    branches: ["main"]
+    branches: ["gh-pages"]
     paths:
+      - "index.html"
       - "web/**"
       - "bootstrap/**"
       - "seed/**"
@@ -18,20 +19,22 @@ permissions:
   contents: write
 
 concurrency:
-  group: "pages-deploy"
+  group: "gh-pages-assets"
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
-    name: Build fool-lang demo and publish to gh-pages
+  build-assets:
+    name: Build stage2.wasm & WGSL bundle on gh-pages
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - name: Check out repository
+      - name: Check out gh-pages branch
         uses: actions/checkout@v4
+        with:
+          ref: gh-pages
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
@@ -58,21 +61,22 @@ jobs:
           export PATH="$HOME/.moon/bin:$PATH"
           moon version --all
 
-      - name: Build Stage2 Wasm, WGSL bundle, and static Pages site
+      - name: Build Stage2 Wasm, compiler source S, and WGSL bundle into assets/
         run: |
           set -euo pipefail
-          python web/build_site.py --out _site
-          ls -lh _site _site/assets
+          python web/build_site.py --assets-only --out assets
+          ls -lh assets
 
-      - name: Publish _site to gh-pages branch
+      - name: Commit updated assets/ to gh-pages
         run: |
           set -euo pipefail
-          SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
-          REMOTE_URL="$(git remote get-url origin)"
-          cd _site
-          git init -b gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "Deploy fool-lang Pages demo from ${SOURCE_SHA}"
-          git push --force "${REMOTE_URL}" HEAD:gh-pages
+          git add assets/
+          if git diff --cached --quiet; then
+            echo "No asset changes to commit."
+            exit 0
+          fi
+          SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
+          git commit -m "chore(pages): build stage2.wasm and demo assets from ${SOURCE_SHA} [skip ci]"
+          git push origin gh-pages

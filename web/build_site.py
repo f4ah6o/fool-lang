@@ -1,13 +1,12 @@
-"""Build the static GitHub Pages site for the fool-lang browser demo.
+"""Build assets (or full static site) for the fool-lang GitHub Pages demo.
 
 Generates:
-  - <out>/assets/stage2.wasm           (self-hosted Draft 10 compiler Wasm)
-  - <out>/assets/compiler-source.fool  (concatenated compiler source S)
-  - <out>/assets/stage-manifest.json   (build-time Stage1/2/3 verification summary)
-  - <out>/assets/gpu-shaders.json      (WGSL compute shaders exported from gpu/compiler/)
-  - <out>/*                            (static HTML/CSS/JS files from web/)
+  - <assets>/stage2.wasm           (self-hosted Draft 10 compiler Wasm)
+  - <assets>/compiler-source.fool  (concatenated compiler source S)
+  - <assets>/stage-manifest.json   (build-time Stage1/2/3 verification summary)
+  - <assets>/gpu-shaders.json      (WGSL compute shaders exported from gpu/compiler/)
 
-No WebGPU adapter or wgpu/numpy package is required to build the site; the WGSL
+No WebGPU adapter or wgpu/numpy package is required to build the assets; the WGSL
 shader strings are pure Python constants in ``gpu.compiler.wgsl`` and
 ``gpu.compiler.wasm_wgsl``.
 """
@@ -33,8 +32,7 @@ import bootstrap  # noqa: E402
 from bootstrap import stage as bootstrap_stage  # noqa: E402
 from gpu.compiler import wasm_wgsl, wgsl  # noqa: E402
 
-STATIC_FILES = (
-    "index.html",
+WEB_STATIC_FILES = (
     "style.css",
     "app.js",
     "fool-wasm.js",
@@ -141,25 +139,16 @@ def _compact_manifest(manifest: dict[str, Any], commit: str | None) -> dict[str,
     }
 
 
-def build_site(out_dir: Path, *, skip_wasm: bool = False) -> None:
-    out_dir = out_dir.resolve()
-    assets_dir = out_dir / "assets"
+def build_assets(assets_dir: Path, *, skip_wasm: bool = False) -> None:
+    assets_dir = assets_dir.resolve()
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy static web files.
-    for filename in STATIC_FILES:
-        src = WEB_DIR / filename
-        if not src.is_file():
-            raise FileNotFoundError(f"missing static file: {src}")
-        shutil.copyfile(src, out_dir / filename)
-    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
-
-    # 2. Export concatenated compiler source S.
+    # 1. Export concatenated compiler source S.
     source_text = bootstrap.compiler_source()
     source_bytes = source_text.encode("utf-8")
     (assets_dir / "compiler-source.fool").write_bytes(source_bytes)
 
-    # 3. Export WGSL compute shaders directly from gpu/compiler/.
+    # 2. Export WGSL compute shaders directly from gpu/compiler/.
     shaders_bundle = _export_gpu_shaders()
     (assets_dir / "gpu-shaders.json").write_text(
         json.dumps(shaders_bundle, ensure_ascii=False),
@@ -168,7 +157,7 @@ def build_site(out_dir: Path, *, skip_wasm: bool = False) -> None:
 
     commit = _git_commit()
 
-    # 4. Build and verify Stage1/2/3 outside the repository, then copy Stage2 Wasm.
+    # 3. Build and verify Stage1/2/3 outside the repository, then copy Stage2 Wasm.
     if skip_wasm:
         placeholder = {
             "schema": "fool-pages-manifest/1",
@@ -189,7 +178,7 @@ def build_site(out_dir: Path, *, skip_wasm: bool = False) -> None:
             json.dumps(placeholder, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        print(f"built static site (without stage2.wasm) -> {out_dir}")
+        print(f"built assets (without stage2.wasm) -> {assets_dir}")
         return
 
     with tempfile.TemporaryDirectory(prefix="fool-pages-stage-") as tmp:
@@ -208,18 +197,37 @@ def build_site(out_dir: Path, *, skip_wasm: bool = False) -> None:
             encoding="utf-8",
         )
         print(
-            f"built fool-lang site -> {out_dir} "
+            f"built fool-lang assets -> {assets_dir} "
             f"(stage2.wasm={stage2_path.stat().st_size} bytes, "
             f"sha256={compact['stages']['stage2']['sha256'][:16]}...)"
         )
 
 
+def build_site(out_dir: Path, *, skip_wasm: bool = False) -> None:
+    out_dir = out_dir.resolve()
+    out_web = out_dir / "web"
+    out_web.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO_ROOT / "index.html", out_dir / "index.html")
+    (out_dir / ".nojekyll").write_text("", encoding="utf-8")
+    for filename in WEB_STATIC_FILES:
+        src = WEB_DIR / filename
+        if not src.is_file():
+            raise FileNotFoundError(f"missing static file: {src}")
+        shutil.copyfile(src, out_web / filename)
+    build_assets(out_dir / "assets", skip_wasm=skip_wasm)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the fool-lang GitHub Pages demo site.")
+    parser = argparse.ArgumentParser(description="Build the fool-lang GitHub Pages demo assets.")
     parser.add_argument(
         "--out",
-        default="_site",
-        help="output directory for the built static site (default: _site)",
+        default="assets",
+        help="output directory (default: assets when --assets-only, else site root)",
+    )
+    parser.add_argument(
+        "--assets-only",
+        action="store_true",
+        help="generate only assets (stage2.wasm, compiler-source.fool, gpu-shaders.json, stage-manifest.json)",
     )
     parser.add_argument(
         "--skip-wasm",
@@ -227,7 +235,10 @@ def main(argv: list[str] | None = None) -> int:
         help="skip building Stage1/2/3 Wasm (UI/shader preview only)",
     )
     args = parser.parse_args(argv)
-    build_site(Path(args.out), skip_wasm=args.skip_wasm)
+    if args.assets_only:
+        build_assets(Path(args.out), skip_wasm=args.skip_wasm)
+    else:
+        build_site(Path(args.out), skip_wasm=args.skip_wasm)
     return 0
 
 
