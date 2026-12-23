@@ -78,5 +78,5 @@ jobs:
             exit 0
           fi
           SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
-          git commit -m "chore(pages): build stage2.wasm and demo assets from ${SOURCE_SHA} [skip ci]"
+          git commit -m "chore(pages): build stage2.wasm and demo assets from ${SOURCE_SHA}"
           git push origin gh-pages
