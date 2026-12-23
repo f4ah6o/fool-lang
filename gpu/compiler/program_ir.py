@@ -483,6 +483,7 @@ _WGSL_FRONT = _WGSL_COMMON + r"""
 @group(0) @binding(17) var<storage, read_write> ef: array<u32>;     // F x MAX_EF
 @group(0) @binding(18) var<storage, read_write> cframes: array<u32>; // F x MAX_CF x 6
 @group(0) @binding(19) var<storage, read_write> ebase: array<u32>;  // F x 12
+@group(0) @binding(20) var<storage, read> fact: array<u32>;        // F: 1 = this kernel handles f
 
 const MAX_LOCALS: u32 = 128u;
 const MAX_FRAMES: u32 = 64u;
@@ -739,6 +740,13 @@ fn after_operand(i0: u32) -> u32 {
     return 0xffffffffu;
   }
   if (k == 3u && is_rparen(i)) {
+    // If an open call frame exists above the innermost paren entry, this ')'
+    // closes the call argument list: let the call-close step handle it.
+    let ct = fstate[FS + 12u];
+    if (ct > 0u) {
+      let cb0 = cf_base() + (ct - 1u) * 6u;
+      if (fstate[FS + 11u] <= cframes[cb0 + 5u]) { return 0xffffffffu; }
+    }
     var has_paren = false;
     for (var q = fstate[FS + 11u]; q > 0u; q -= 1u) {
       if (is_paren_entry(ef[ef_base_arr() + q - 1u])) { has_paren = true; break; }
@@ -802,7 +810,11 @@ fn parse_expr() -> bool {
           let cb = cf_base() + ct * 6u;
           cframes[cb + 0u] = i; cframes[cb + 1u] = g; cframes[cb + 2u] = want;
           cframes[cb + 3u] = 0u; cframes[cb + 4u] = fstate[FS + 14u];
-          cframes[cb + 5u] = fstate[FS + 11u];
+          var base_ef = fstate[FS + 11u];
+          for (var q = fstate[FS + 11u]; q > 0u; q -= 1u) {
+            if (is_paren_entry(ef[ef_base_arr() + q - 1u])) { base_ef = q - 1u; break; }
+          }
+          cframes[cb + 5u] = base_ef;
           fstate[FS + 12u] = ct + 1u;
           i += 2u;
           if (i < r && is_rparen(i)) {
@@ -852,6 +864,12 @@ fn parse_expr() -> bool {
         }
         if (fstate[FS + 14u] != fr_base + fr_want) {
           return fail(2u, tstart(fr_name), tend(fr_name));
+        }
+        for (var ak = 0u; ak < fr_want; ak += 1u) {
+          let an = val[val_base() + fr_base + ak];
+          if (nodes[node_base() + an * 5u + 0u] != 1u) {
+            return fail(2u, tstart(fr_name), tend(fr_name));
+          }
         }
         fstate[FS + 12u] = ct - 1u;
         i += 1u;
@@ -915,6 +933,7 @@ fn finish_for() {
   let d = fstate[FS + 10u];
   let fb = frame_at(d - 1u);
   let iv = frames[fb + 4u];
+  pop_scope();
   emit(0x20u, iv);
   emit(0x41u, 1u);
   emit(0x6au, 0u);
@@ -923,15 +942,29 @@ fn finish_for() {
   emit(0x0bu, 0u);
   emit(0x0bu, 0u);
   fstate[FS + 10u] = d - 1u;
-  pop_scope();
+  fstate[FS + 9u] = frames[fb + 3u];
 }
 
 // Advance the explicit frame machine by ONE event (a complete statement, a
 // block close, or an `else`), parsing at most one expression.
 fn stmt_step() -> bool {
   let r = fre();
-  let pending = fstate[FS + 16u];
-  if (pending != 0u) {
+  let raw_pending = fstate[FS + 16u];
+  if (raw_pending >= 16u) { return false; }
+  if (raw_pending != 0u) {
+    // pending 1..7 = waiting for the expression kernel
+    return true;
+  }
+  return stmt_ready(r);
+}
+
+// Consume a completed expression (pending 16..23 = RESUME_STMT).
+fn resume_stmt() -> bool {
+  let r = fre();
+  let raw_pending = fstate[FS + 16u];
+  if (raw_pending < 16u) { return true; }
+  let pending = raw_pending - 16u;
+  if (pending >= 1u && pending <= 7u) {
     let ty = ebase[EB + TY];
     let pos = fpos();
     let itok = fstate[FS + 17u];
@@ -950,7 +983,13 @@ fn stmt_step() -> bool {
       emit(0x0fu, 0u);
       fstate[FS + 5u] = 1u;
       let d = fstate[FS + 10u];
-      frames[frame_at(d - 1u) + 1u] = 1u;
+      let tf = frame_at(d - 1u);
+      if (frames[tf + 0u] == 2u) {
+        if (frames[tf + 1u] == 2u) { frames[tf + 7u] = 1u; }
+        else { frames[tf + 6u] = 1u; }
+      } else {
+        frames[tf + 1u] = 1u;
+      }
       let se = stmt_end(pos);
       if (!se) {
         return fail(1u, tstart(pos), tstart(pos));
@@ -962,6 +1001,10 @@ fn stmt_step() -> bool {
       let base = pos;
       set_fpos(pos + 1u);
       if (!push_frame(2u, base)) { return false; }
+      let d = fstate[FS + 10u];
+      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
+      frames[frame_at(d - 1u) + 1u] = 1u;
+      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
     } else if (pending == 4u) {
       if (ty != 1u) { return fail(2u, tstart(ftok), tend(ftok)); }
       let iidx = add_local(ivar, ivar, 1u, 1u);
@@ -995,6 +1038,11 @@ fn stmt_step() -> bool {
       let d = fstate[FS + 10u];
       frames[frame_at(d - 1u) + 4u] = iidx;
       frames[frame_at(d - 1u) + 5u] = tidx;
+      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
+      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
+      if (!push_frame(1u, base)) { return false; }
+      let d3 = fstate[FS + 10u];
+      frames[frame_at(d3 - 1u) + 4u] = 3u;
     } else if (pending == 6u) {
       if (ty != 1u) { return fail(2u, tstart(name_tok), tend(name_tok)); }
       emit(0x21u, li);
@@ -1006,33 +1054,94 @@ fn stmt_step() -> bool {
       let base = pos;
       set_fpos(pos + 1u);
       if (!push_frame(2u, base)) { return false; }
+      let d = fstate[FS + 10u];
+      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
+      frames[frame_at(d - 1u) + 1u] = 1u;
+      // nested inside the outer if (phase 2): mark as then-arm of an else-if
+      if (d >= 2u) { frames[frame_at(d - 2u) + 4u] = 1u; }
+      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
     } else {
       return fail(1u, tstart(pos), tstart(pos));
     }
     fstate[FS + 16u] = 0u;
     return true;
   }
+  return true;
+}
+
+fn stmt_ready(r: u32) -> bool {
   let pos = fpos();
   if (pos >= r) { return fail(1u, tstart(pos), tstart(pos)); }
   if (is_rbrace(pos)) {
     let d = fstate[FS + 10u];
     let fb = frame_at(d - 1u);
     let kind = frames[fb + 0u];
-    if (kind == 1u) {
-      let ret = frames[fb + 1u] == 1u;
-      fstate[FS + 10u] = d - 1u;
-      pop_scope();
-      set_fpos(pos + 1u);
-      if (d - 1u == 0u) { return true; }
-      let pb = frame_at(d - 2u);
-      if (frames[pb + 0u] == 2u) {
-        if (frames[pb + 1u] == 1u) { frames[pb + 6u] = select(0u, 1u, ret); }
-        else if (frames[pb + 1u] == 2u) { frames[pb + 7u] = select(0u, 1u, ret); }
-      }
-      return true;
-    } else if (kind == 3u) {
+    if (kind == 3u) {
       finish_for();
       set_fpos(pos + 1u);
+      return true;
+    }
+    if (kind == 2u) {
+      let ph = frames[fb + 1u];
+      if (ph == 1u) {
+        if (pos + 1u < r && kw(pos + 1u, 4u)) {
+          set_fpos(pos + 1u);
+          return true;
+        }
+        frames[fb + 1u] = 2u;
+        fstate[FS + 10u] = d - 1u;
+        fstate[FS + 9u] = frames[fb + 3u];
+        set_fpos(pos + 1u);
+        // an `if` without `else` never definitely returns: no propagation
+        emit(0x0bu, 0u);
+        return true;
+      }
+      if (ph == 2u) {
+        let ret = frames[fb + 6u] == 1u && frames[fb + 7u] == 1u;
+        emit(0x0bu, 0u);
+        fstate[FS + 10u] = d - 1u;
+        fstate[FS + 9u] = frames[fb + 3u];
+        set_fpos(pos + 1u);
+        if (d >= 2u) {
+          let pb = frame_at(d - 2u);
+          if (frames[pb + 0u] == 2u) {
+            if (frames[pb + 1u] == 2u) { frames[pb + 7u] = select(0u, 1u, ret); }
+            else if (frames[pb + 1u] == 1u) { frames[pb + 6u] = select(0u, 1u, ret); }
+          } else if (frames[pb + 0u] == 1u) {
+            if (ret) { frames[pb + 1u] = 1u; }
+          }
+        }
+        return true;
+      }
+      if (ph == 3u) {
+        // the else-if condition was pushed as a nested frame: mark it so the
+        // next step closes it like a then-arm and the outer frame can see a
+        // following `else`
+        let nb = frame_at(d - 2u);
+        frames[nb + 4u] = 1u;
+        set_fpos(pos);
+        return fail(1u, tstart(pos), tstart(pos));
+      }
+      return fail(1u, tstart(pos), tstart(pos));
+    }
+    if (kind == 1u) {
+      let ret = frames[fb + 1u] == 1u;
+      let is_loop_body = frames[fb + 4u] == 3u;
+      fstate[FS + 10u] = d - 1u;
+      fstate[FS + 9u] = frames[fb + 3u];
+      if (is_loop_body) {
+        finish_for();
+        set_fpos(pos + 1u);
+        return true;
+      }
+      set_fpos(pos + 1u);
+      if (d >= 2u) {
+        let pb = frame_at(d - 2u);
+        if (frames[pb + 0u] == 2u) {
+          if (frames[pb + 1u] == 1u) { frames[pb + 6u] = select(0u, 1u, ret); }
+          else if (frames[pb + 1u] == 2u) { frames[pb + 7u] = select(0u, 1u, ret); }
+        }
+      }
       return true;
     }
     return fail(1u, tstart(pos), tstart(pos));
@@ -1040,17 +1149,22 @@ fn stmt_step() -> bool {
   if (kw(pos, 4u)) {
     let d = fstate[FS + 10u];
     let fb = frame_at(d - 1u);
-    if (frames[fb + 0u] != 2u || frames[fb + 1u] != 1u) { return fail(1u, tstart(pos), tstart(pos)); }
+    let fph = frames[fb + 1u];
+    if (frames[fb + 0u] != 2u || (fph != 1u && fph != 3u)) { return fail(1u, tstart(pos), tstart(pos)); }
     emit(0x05u, 0u);
-    frames[fb + 8u] = 1u;
     let after = pos + 1u;
     if (after < r && is_lbrace(after)) {
       frames[fb + 1u] = 2u;
+      frames[fb + 8u] = 1u;
+      frames[fb + 3u] = fstate[FS + 9u];
+      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
       set_fpos(after + 1u);
-      return push_frame(1u, after);
+      return true;
     }
     if (after < r && kw(after, 3u)) {
-      frames[fb + 1u] = 2u;
+      // else if: phase 3, parse the condition, then push a nested if frame
+      frames[fb + 1u] = 3u;
+      frames[fb + 8u] = 1u;
       set_fpos(after + 1u);
       if (!expr_start(after + 1u)) { return fail(1u, tstart(after + 1u), tstart(after + 1u)); }
       fstate[FS + 17u] = after;
@@ -1063,12 +1177,16 @@ fn stmt_step() -> bool {
   let fb = frame_at(d - 1u);
   let cur_kind = frames[fb + 0u];
   if (cur_kind == 1u && frames[fb + 1u] == 1u) { return fail(6u, tstart(pos), tstart(pos)); }
+  // unreachable statements inside if/else arms: a return already made the
+  // current arm definitely return.
   if (cur_kind == 2u) {
     if (frames[fb + 1u] == 1u && frames[fb + 6u] == 1u) { return fail(6u, tstart(pos), tstart(pos)); }
-    if (frames[fb + 1u] == 2u && frames[fb + 8u] == 1u && frames[fb + 6u] == 1u && frames[fb + 7u] == 1u) {
+    if (frames[fb + 1u] == 2u && frames[fb + 6u] == 1u && frames[fb + 7u] == 1u) {
       return fail(6u, tstart(pos), tstart(pos));
     }
   }
+  // return analysis is finalized at the closing brace of each block/frame;
+  // statements after a `return` inside an if arm are handled there.
   if (kw(pos, 2u)) {
     let itok = pos;
     if (!(pos + 1u < r && is_ident(pos + 1u))) { return fail(1u, tstart(pos + 1u), tstart(pos + 1u)); }
@@ -1128,8 +1246,9 @@ fn stmt_step() -> bool {
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let f = gid.x;
-  let F = gmeta[1];
+  F = gmeta[1];
   if (f >= F) { return; }
+  if (fact[f] == 0u && gmeta[3] != 3u) { return; }
   fid = f;
   T = gmeta[0];
   L = gmeta[2];
@@ -1144,7 +1263,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     res[r + 1u] = decl[d + 3u];
     res[r + 2u] = 0u;
     res[r + 3u] = 0u;
-    res[r + 4u] = gmeta[4];
+    res[r + 4u] = f * 4096u;
     res[r + 5u] = f * 32u;
     res[r + 6u] = 0u;
     res[r + 7u] = 0u;
@@ -1186,7 +1305,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   if (kind2 == 1u) {
-    var ok = stmt_step();
+    if (res[r + 6u] != 0u || fstate[FS + 21u] != 0u) { return; }
+    var ok = true;
+    if (fstate[FS + 16u] >= 16u) { ok = resume_stmt(); }
+    else { ok = stmt_step(); }
     let be = body_bounds[f * 2u + 1u];
     if (ok && fstate[FS + 10u] == 0u && fstate[FS + 0u] == be + 1u) {
       // the root block closed: all paths must return and the body ends with
@@ -1201,6 +1323,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         res[r + 3u] = fstate[FS + 7u];
         res[r + 7u] = fstate[FS + 5u];
         fstate[FS + 21u] = 1u;
+        fstate[FS + 16u] = 0u;
       }
     }
     if (!ok || !fok()) {
@@ -1212,15 +1335,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   if (kind2 == 2u) {
+    if (res[r + 6u] != 0u || fstate[FS + 21u] != 0u) { return; }
+    let st = fstate[FS + 16u];
+    if (st == 0u || st >= 16u) { return; }
     let ok = parse_expr();
     if (!ok || !fok()) {
       res[r + 6u] = 1u;
       res[r + 13u] = ebase[EB + 0u];
       res[r + 14u] = ebase[EB + 1u];
       res[r + 15u] = ebase[EB + 2u];
+    } else {
+      // expression produced: hand control back to the statement kernel.
+      fstate[FS + 16u] = st + 16u;
     }
     return;
   }
+  // kind 3 = idle: fact[] is zero for every function
+  if (kind2 == 3u) { return; }
 }
 """
 
@@ -1228,6 +1359,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 # Patches call-graph edges the body parser could not reach (a call inside a
 # function that already has a diagnostic) so the recursion closure is complete
 # even when a function fails to parse.
+# --------------------------------------------------------------------------- duplicate declaration kernel
+_WGSL_DUP = _WGSL_COMMON + r"""
+@group(0) @binding(7) var<storage, read_write> decl: array<u32>; // MAX_FUNCTIONS x 8
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  let F = gmeta[1];
+  if (f >= F) { return; }
+  T = gmeta[0];
+  L = gmeta[2];
+  let d = f * 8u;
+  if (decl[d + 4u] != 0u) { return; }
+  let nt = decl[d + 0u];
+  if (nt >= T) { return; }
+  for (var g = 0u; g < f; g += 1u) {
+    let gd = g * 8u;
+    if (decl[gd + 4u] == 0u && decl[gd + 0u] < T && same_name(decl[gd + 0u], nt)) {
+      decl[d + 4u] = 5u;
+      decl[d + 5u] = tok_start[nt];
+      decl[d + 6u] = tok_end[nt];
+      break;
+    }
+  }
+}
+"""
+
 _WGSL_FIXUP = r"""
 const MAX_FUNCTIONS: u32 = 2048u;
 @group(0) @binding(0) var<storage, read> calls: array<u32>;        // F x 32 x 3
@@ -1291,7 +1449,7 @@ def _sort_diags(diags: list[dict]) -> list[dict]:
     return diags
 
 
-def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
+def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list | None = None) -> dict:
     """GPU program IR frontend on an existing Engine (see ``program_ir``)."""
     t_start = time.perf_counter_ns() if profile else 0
     timings: dict[str, float] = {}
@@ -1303,7 +1461,9 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
             timings[name] = (now - t_mark[0]) / 1e6
             t_mark[0] = now
 
-    raw = source.encode("utf-8")
+    raw = source.encode("utf-8") if isinstance(source, str) else bytes(source)
+    if not isinstance(source, str):
+        source = raw.decode("utf-8")
     L = len(raw)
     adapter = engine.adapter_info
     base: dict[str, Any] = {
@@ -1374,12 +1534,14 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
     clo_a = clo_b = None
     _CLOSURE_FINAL = [None]
 
-    cap = max(INITIAL_INSTR_CAP, 8 * T)
+    # Each function owns a fixed instruction region of 4096 pairs; regions
+    # never overlap. gmeta[4] is the closure row width, not an instruction base.
+    cap = F * 4096
     plan_buf = _null_buf(engine, cap * 2 * 4, "pir_plan")
     res_buf = _null_buf(engine, F * _RES_FIELDS * 4, "pir_res")
     fdiags_buf = _null_buf(engine, F * 4 * 4, "pir_fdiags")
     gmeta_buf = engine._upload(np.array([T, F, L, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_meta")
-    cm_buf = engine._upload(np.zeros(8, dtype=U32).tobytes(), "pir_cm")
+    cm_buf = engine._upload(np.array([0, F, 0, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_cm")
 
     def run_closure(cp, n_steps: int = 12) -> None:
         # fresh ping-pong buffers per closure pass (no aliasing inside a dispatch)
@@ -1411,10 +1573,12 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
     ef_buf = _null_buf(engine, F * 128 * 4, "pir_ef")
     cframes_buf = _null_buf(engine, F * 32 * 6 * 4, "pir_cframes")
     ebase_buf = _null_buf(engine, F * 12 * 4, "pir_ebase")
-    front_acc = ["ro"] * 10 + ["rw"] * 10
+    active_buf = engine._upload(np.zeros(F, dtype=U32).tobytes(), "pir_active")
+    active_now = [active_buf]
+    front_acc = ["ro"] * 10 + ["rw"] * 10 + ["ro"]
     front_bufs = lambda: common + [decl_buf, params_buf, bounds_buf, plan_buf, res_buf,
                                    fstate_buf, locals_buf, frames_buf, nodes_buf, val_buf,
-                                   ef_buf, cframes_buf, ebase_buf]
+                                   ef_buf, cframes_buf, ebase_buf, active_buf]
 
     def run_meta(kind: int) -> None:
         gmeta = np.frombuffer(engine._read(gmeta_buf, 0, 32), dtype=U32).copy()
@@ -1424,28 +1588,36 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
     def run_front(kind: int, cp) -> None:
         engine._encode(cp, "pir_front", _WGSL_FRONT, front_acc, front_bufs(), F)
 
+    def run_front_kind(kind: int, mask) -> None:
+        mbuf = engine._upload(np.asarray(mask, dtype=U32).tobytes(), "pir_active")
+        run_meta(kind)
+        enc = engine.device.create_command_encoder(label="program_ir_k")
+        cp = enc.begin_compute_pass(label="program_ir_k")
+        engine._encode(cp, "pir_front", _WGSL_FRONT, front_acc,
+                       common + [decl_buf, params_buf, bounds_buf, plan_buf, res_buf,
+                                 fstate_buf, locals_buf, frames_buf, nodes_buf, val_buf,
+                                 ef_buf, cframes_buf, ebase_buf, mbuf], F)
+        cp.end()
+        engine.device.queue.submit([enc.finish()])
+        base["dispatches"] += 1
+        active_now[0] = mbuf
+
     # ---- dispatch: declarations, call graph, closure, init, host-driven loop
     enc = engine.device.create_command_encoder(label="program_ir")
     cp = enc.begin_compute_pass(label="program_ir")
     common = [src_buf, p1["tok_kind"], p1["tok_start"], p1["tok_end"], engine._ops_buf, engine._types_buf, gmeta_buf]
     engine._encode(cp, "pir_decl", _WGSL_DECL, ["ro"] * 9 + ["rw"] * 3,
                    common + [f_start_buf, f_end_buf, decl_buf, params_buf, bounds_buf], F)
+    engine._encode(cp, "pir_dup", _WGSL_DUP, ["ro"] * 7 + ["rw"], common + [decl_buf], F)
     engine._encode(cp, "pir_graph", _WGSL_GRAPH, ["ro"] * 9 + ["rw"] * 3,
                    common + [decl_buf, bounds_buf, edges_buf, calls_buf, gresult_buf], F)
     run_closure(cp, 12)
     cp.end()
     engine.device.queue.submit([enc.finish()])
-    base["dispatches"] += 1 + 1 + 14
+    base["dispatches"] += 1 + 1 + 1 + 14
 
     # frontend kernel kind 0: initialise per-function state (frames, params)
-    run_meta(0)
-    enc = engine.device.create_command_encoder(label="program_ir_init")
-    cp = enc.begin_compute_pass(label="program_ir_init")
-    run_front(0, cp)
-    cp.end()
-    engine.device.queue.submit([enc.finish()])
-    base["dispatches"] += 1
-
+    run_front_kind(0, [1] * F)
     def read_res():
         return np.frombuffer(engine._read(res_buf, 0, F * _RES_FIELDS * 4), dtype=U32).reshape(F, _RES_FIELDS)
 
@@ -1456,46 +1628,54 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
     while True:
         res_now = read_res()
         live = [int(res_now[f, 6]) == _STATE_OK for f in range(F)]
-        # check instruction buffer capacity
-        counts = [int(res_now[f, 3]) for f in range(F) if int(res_now[f, 6]) == _STATE_OK]
-        need = sum(counts)
-        if need > cap:
-            cap = need + 64
-            plan_buf = _null_buf(engine, cap * 2 * 4, "pir_plan")
-            run_meta(1)
-            enc = engine.device.create_command_encoder(label="program_ir_stmt")
-            cp = enc.begin_compute_pass(label="program_ir_stmt")
-            run_front(1, cp)
-            cp.end()
-            engine.device.queue.submit([enc.finish()])
-            base["dispatches"] += 1
-            continue
         fs = np.frombuffer(engine._read(fstate_buf, 0, F * 24 * 4), dtype=U32).reshape(F, 24)
         eb = np.frombuffer(engine._read(ebase_buf, 0, F * 12 * 4), dtype=U32).reshape(F, 12)
-        pending = [live[f] and int(fs[f, 16]) != 0 for f in range(F)]
+        # 0 = READY_STMT, 1..7 = NEED_EXPR, 16..23 = RESUME_STMT, done/error in res.
+        pending = [live[f] and 0 < int(fs[f, 16]) < 16 for f in range(F)]
         done = [not live[f] or (int(fs[f, 21]) == 1) for f in range(F)]
+        if steps > step_limit:
+            raise RuntimeError("program_ir: frontend did not converge within the dispatch limit")
         if all(done) or steps > step_limit:
             break
-        # if any function is waiting for an expression result, run the expr kernel
-        if any(pending):
-            run_meta(2)
-            enc = engine.device.create_command_encoder(label="program_ir_expr")
-            cp = enc.begin_compute_pass(label="program_ir_expr")
-            run_front(2, cp)
-            cp.end()
-            engine.device.queue.submit([enc.finish()])
-            base["dispatches"] += 1
-        else:
-            run_meta(1)
-            enc = engine.device.create_command_encoder(label="program_ir_stmt")
-            cp = enc.begin_compute_pass(label="program_ir_stmt")
-            run_front(1, cp)
-            cp.end()
-            engine.device.queue.submit([enc.finish()])
-            base["dispatches"] += 1
-        steps += 1
+        # per-function dispatch: expressions for NEED_EXPR functions, the
+        # statement kernel for READY_STMT / RESUME_STMT, idle for done/error.
+        snapshot = [(bool(live[f]), int(fs[f, 16]), int(fs[f, 21])) for f in range(F)]
+        progress = False
+        for kind in (2, 1):
+            mask = []
+            for (alive, pend, fin) in snapshot:
+                if not alive or fin == 1:
+                    mask.append(0)
+                elif kind == 2:
+                    mask.append(1 if 0 < pend < 16 else 0)
+                else:
+                    mask.append(1 if (pend == 0 or pend >= 16) else 0)
+            if any(mask):
+                run_front_kind(kind, mask)
+                steps += 1
+                progress = True
+                if trace is not None:
+                    _t = np.frombuffer(engine._read(fstate_buf, 0, F * 24 * 4), dtype=U32).reshape(F, 24)
+                    _r = read_res()
+                    trace.append({"step": steps, "kind": kind, "mask": list(mask),
+                                  "pos": _t[:, 0].tolist(), "depth": _t[:, 10].tolist(),
+                                  "pending": _t[:, 16].tolist(), "done": _t[:, 21].tolist(),
+                                  "state": _r[:, 6].tolist(), "err_code": _r[:, 13].tolist(),
+                                  "err_start": _r[:, 14].tolist()})
+        if not progress:
+            raise RuntimeError("program_ir: frontend stalled (no runnable function state)")
+        if steps > step_limit:
+            raise RuntimeError("program_ir: frontend did not converge within the dispatch limit")
     # instruction buffer check / capacity re-dispatch
     res_arr = read_res()
+    res_now = read_res()
+    fs_now = np.frombuffer(engine._read(fstate_buf, 0, F * 24 * 4), dtype=U32).reshape(F, 24)
+    for f in range(F):
+        if int(res_now[f, 6]) == _STATE_OK and int(fs_now[f, 21]) != 1:
+            raise RuntimeError(f"program_ir: function {f} incomplete after dispatch loop")
+    for f in range(F):
+        if int(res_arr[f, 3]) > _MAX_OUT:
+            raise RuntimeError(f"program_ir: function {f} instruction count exceeds fixed region")
     counts = [int(res_arr[f, 3]) for f in range(F) if int(res_arr[f, 6]) == _STATE_OK]
     need = sum(counts)
     base["instruction_capacity"] = cap
@@ -1522,23 +1702,15 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
     cyc_arr = np.frombuffer(engine._read(cyc_buf, 0, F * 4), dtype=U32)
     # final closure rows (after the second closure pass) for cycle reporting
     clo_rows = np.frombuffer(engine._read(_CLOSURE_FINAL[0], 0, F * nw * 4), dtype=U32).reshape(F, nw)
-    plan_arr = np.frombuffer(engine._read(plan_buf, 0, max(1, need) * 2 * 4), dtype=U32).reshape(-1, 2) if need else np.zeros((0, 2), dtype=U32)
-
+    plan_arr = np.frombuffer(engine._read(plan_buf, 0, F * 4096 * 2 * 4), dtype=U32).reshape(-1, 2)
     diagnostics: list[dict] = []
     # 1. declaration diagnostics (syntax, reserved name, name length)
     for f in range(F):
         row = decl_arr[f]
         if int(row[4]) != 0:
             diagnostics.append(_diag(int(row[4]), int(row[5]), int(row[6])))
-    # 2. duplicate function names (later declaration reported)
-    for f in range(F):
-        if int(decl_arr[f, 4]) != 0:
-            continue
-        nt = int(decl_arr[f, 0])
-        for g in range(f):
-            if int(decl_arr[g, 4]) == 0 and int(decl_arr[g, 0]) == nt:
-                diagnostics.append(_diag(5, int(tok_start_arr[nt]), int(tok_end_arr[nt])))
-                break
+    # 2. duplicate function names are detected on the GPU by `_WGSL_DUP`
+    #    (same_name on token bytes) and arrive as declaration errors.
     # 3. call-graph diagnostics: undefined callee, arity, recursion
     for f in range(F):
         gcode, gs, ge = int(gres_arr[f, 0]), int(gres_arr[f, 1]), int(gres_arr[f, 2])
@@ -1596,13 +1768,11 @@ def program_ir_engine(engine, source: str, *, profile: bool = False) -> dict:
         pnames = [raw[s:e].decode("utf-8") for s, e in pranges]
         instrs = [{"op": int(plan_arr[ibase + k, 0]), "imm": int(plan_arr[ibase + k, 1])} for k in range(icount)]
         calls = []
-        seen = set()
         for k in range(32):
             to = int(calls_arr[f, k, 2])
             if int(calls_arr[f, k, 0]) == 0:
                 break
-            if to != 0xFFFFFFFF and to not in seen:
-                seen.add(to)
+            if to != 0xFFFFFFFF:
                 calls.append(to)
         functions.append({
             "name": name, "param_count": pcount, "param_names": pnames,

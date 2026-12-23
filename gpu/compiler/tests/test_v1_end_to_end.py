@@ -1,22 +1,16 @@
-"""Draft 12 M2/M3 end-to-end test kept as pending evidence (not discovered).
-
-The GPU frontend `program_ir` is blocked by a Metal shader miscompile in the
-split frontend (see docs/STATUS.md).  This file preserves the intended
-end-to-end check; run it explicitly once the frontend is fixed:
-
-    .venv/bin/python -m unittest gpu.compiler.tests.pending.test_v1_end_to_end -v
-"""
+"""Draft 12 M2/M3 end-to-end test: unmodified v1.fool through program_ir/program_wasm."""
 from __future__ import annotations
 import hashlib
 import unittest
 from pathlib import Path
 
-from gpu.compiler import program_wasm as pw
+import importlib
+pw = importlib.import_module('gpu.compiler.program_wasm')
 from gpu.compiler.engine import get_engine
 from seed.api import load_rules
 from seed.wasm import run_calls
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 RULES = load_rules()
 
 
@@ -33,10 +27,9 @@ class TestProgramEndToEnd(unittest.TestCase):
     """Raw language/v1.fool -> GPU frontend program_ir -> GPU encoder."""
 
     def test_v1_fool_end_to_end(self):
-        from gpu.compiler import program_ir
-
+        pir = importlib.import_module('gpu.compiler.program_ir')
         source = (ROOT / "language" / "v1.fool").read_text(encoding="utf-8")
-        plan = program_ir(source, RULES)
+        plan = pir.program_ir(source, RULES)
         self.assertEqual(plan["status"], "ok", plan.get("diagnostics"))
         result = pw.encode_program_gpu(plan, engine=get_engine(RULES))
         self.assertEqual(result["status"], "ok", result.get("unsupported_instructions"))

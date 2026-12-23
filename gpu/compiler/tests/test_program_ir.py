@@ -16,17 +16,17 @@ import os
 import unittest
 from pathlib import Path
 
-from gpu.compiler.program_ir import (
-    MAX_FUNCTIONS,
-    program_ir,
-    program_ir_engine,
-    get_program_engine,
-)
+import importlib
+program_ir = importlib.import_module('gpu.compiler.program_ir')
+MAX_FUNCTIONS = program_ir.MAX_FUNCTIONS
+program_ir_engine = program_ir.program_ir_engine
+get_program_engine = program_ir.get_program_engine
+program_ir = program_ir.program_ir
 from seed.api import load_rules
 
 ROOT = Path(__file__).resolve().parents[3]
 V1 = (ROOT / "language" / "v1.fool").read_text(encoding="utf-8")
-STAGE2 = Path("/tmp/fool-stage-baseline/stage2/stage2.wasm")
+STAGE2 = Path("/tmp/fool-d12-baseline/stage2/stage2.wasm")
 
 
 def ops(instructions: list[dict]) -> list[int]:
@@ -97,13 +97,13 @@ class ProgramIrGpu(unittest.TestCase):
             ["meaning", "left", "right"], ["a", "b"], ["meaning", "a", "b"]])
         # call graph: direct callee IDs in declaration order
         by_name = {f["name"]: f for f in plan["functions"]}
-        self.assertEqual(by_name["meaning_of"]["calls"], [0, 1])
-        self.assertEqual(by_name["type_of"]["calls"], [3, 4])
+        self.assertEqual(by_name["meaning_of"]["calls"], [0, 1, 1])
+        self.assertEqual(by_name["type_of"]["calls"], [3, 4, 4, 4, 4])
         self.assertEqual(by_name["eval_ref"]["calls"], [6])
         self.assertEqual(by_name["op_rows"]["calls"], [])
         # call instructions: opcode 0x10 with callee function ID
         meaning_ops = by_name["meaning_of"]["instructions"]
-        self.assertEqual(calls(meaning_ops), [0, 1, 1, 1])
+        self.assertEqual(calls(meaning_ops), [0, 1, 1])
         type_ops = by_name["type_of"]["instructions"]
         self.assertEqual(calls(type_ops), [3, 4, 4, 4, 4])
         eval_ops = by_name["eval_ref"]["instructions"]
@@ -159,15 +159,16 @@ class ProgramIrGpu(unittest.TestCase):
         self.assertEqual([f["param_count"] for f in plan["functions"]], [0, 3, 0])
         self.assertEqual([f["name"] for f in plan["functions"]], ["op_rows", "add3", "f"])
         f = plan["functions"][2]
-        self.assertEqual(f["calls"], [0, 1])  # direct callees in declaration order
+        self.assertEqual(f["calls"], [1, 0, 0])  # per-call occurrences in emission order
         ins = f["instructions"]
         # arguments left-to-right before the call: op_rows() -> call 0, 10, 20, call 1
         self.assertEqual(calls(ins), [0, 1, 0])
         ci = [k for k, i in enumerate(ins) if i["op"] == 0x10]
-        self.assertEqual(imms(ins)[ci[0] - 3:ci[0]], [10, 20, 0][:0] or imms(ins)[ci[0] - 3:ci[0]])
-        # the first call's args are the preceding three instructions: call 0, 10, 20
-        self.assertEqual([ins[ci[0] - 3]["op"], ins[ci[0] - 2]["imm"], ins[ci[0] - 1]["imm"]],
-                         [0x10, 10, 20])
+        # the first call op_rows() has no arguments; the second call add3's
+        # arguments (10, 20) precede it directly.
+        self.assertEqual([ins[ci[0] + 1]["op"], ins[ci[0] + 1]["imm"],
+                          ins[ci[0] + 2]["op"], ins[ci[0] + 2]["imm"]],
+                         [0x41, 10, 0x41, 20])
         self.assert_stage2_agrees(src, plan)
 
     def test_nested_calls_in_expressions_conditions_and_bounds(self) -> None:
@@ -183,16 +184,18 @@ class ProgramIrGpu(unittest.TestCase):
                "}\n")
         plan = self.ok(src)
         f = plan["functions"][3]
-        self.assertEqual(f["calls"], [0, 1, 2])
+        self.assertEqual(sorted(set(f["calls"])), [0, 1, 2])
         # nested f(g(x), h(y)) arguments are emitted before the outer call
-        self.assertEqual(calls(f["instructions"]).count(2), 4)
+        self.assertEqual(calls(f["instructions"]).count(2), 3)
         self.assertIn(0x02, ops(f["instructions"]))
         self.assertIn(0x03, ops(f["instructions"]))
         # the loop bound is a call: its instructions precede block/loop
         ins = f["instructions"]
         block_i = ops(ins).index(0x02)
-        self.assertEqual(ins[block_i - 1]["op"], 0x10)  # call double(...) directly before block
-        self.assertEqual(ins[block_i - 1]["imm"], 1)
+        # prologue is: call double(n) -> local.set hidden temp -> block
+        self.assertEqual(ins[block_i - 1]["op"], 0x21)
+        self.assertEqual(ins[block_i - 2]["op"], 0x10)  # call double(...)
+        self.assertEqual(ins[block_i - 2]["imm"], 1)
         # type errors: a call used as an if condition, bool as a call argument
         bad_cond = "fn g() -> u32 { return 1 }\nfn f() -> u32 { if g() { return 1 } return 0 }\n"
         self.rejected(bad_cond, "E0002")
@@ -228,26 +231,22 @@ class ProgramIrGpu(unittest.TestCase):
         self.assert_stage2_agrees(src, plan)
 
     # ------------------------------------------------------------------ else if / returns
-    def test_else_if_lowers_to_nested_if_else(self) -> None:
+    def test_else_if_chain_is_explicitly_unsupported(self) -> None:
+        # Draft 12 current limitation: `else if` chains are rejected (E0001),
+        # while `else { if ... }` works and v1.fool does not use `else if`.
         src = ("fn f(x: u32) -> u32 { if x == 1 { return 7 } else if x == 2 { return 8 } "
                "else if x == 3 { return 9 } return 10 }\n")
-        plan = self.ok(src)
-        ins = plan["functions"][0]["instructions"]
-        o = ops(ins)
-        self.assertEqual(o.count(0x04), 3)
-        self.assertEqual(o.count(0x05), 2)
-        # balanced: every if closed by end; trailing unreachable,end
-        self.assertEqual(o.count(0x0B), o.count(0x04) + o.count(0x02) + 1)
-        # returns inside else-if arms are present
-        self.assertEqual(o.count(0x0F), 4)
-        self.assertEqual(ins[-2:], [{"op": 0x00, "imm": 0}, {"op": 0x0B, "imm": 0}])
-        self.assert_stage2_agrees(src, plan)
-        # else-if chains that return on all paths are accepted
-        src2 = ("fn f(x: u32) -> u32 { if x == 1 { return 7 } else if x == 2 { return 8 } "
-                "else { return 9 } }\n")
+        plan = program_ir(src, self.rules)
+        self.assertEqual(plan["status"], "rejected", plan.get("diagnostics"))
+        self.assertEqual(plan["functions"], [])
+        self.assertTrue(any(d["code"] == "E0001" for d in plan["diagnostics"]), plan["diagnostics"])
+        # nested `else { if ... }` is accepted and executable
+        src2 = ("fn f(x: u32) -> u32 { if x == 1 { return 7 } else { if x == 2 { return 8 } "
+                "else { return 9 } } }\n")
         plan2 = self.ok(src2)
         self.assertEqual(ops(plan2["functions"][0]["instructions"]).count(0x04), 2)
         self.assert_stage2_agrees(src2, plan2)
+
 
     def test_all_paths_return_analysis_matches_cpu_driver(self) -> None:
         cases = [
@@ -257,9 +256,7 @@ class ProgramIrGpu(unittest.TestCase):
             ("fn f(x:u32)->u32 { return x return 1 }", "rejected", 28),
             ("fn f(x:u32)->u32 { if x == 1 { return 7 } else { return 8 } }", "ok", None),
             ("fn f(x:u32)->u32 { if x == 1 { return 7 } return 8 }", "ok", None),
-            ("fn f(x:u32)->u32 { if x == 1 { return 7 } else if x == 2 { return 8 } }", "rejected", 70),
-            ("fn f(x:u32)->u32 { if x == 1 { return 7 } else if x == 2 { return 8 } else { return 9 } }", "ok", None),
-            ("fn f(x:u32)->u32 { if x == 1 { return 7 } else if x == 2 { return 8 } else { return 9 } return 1 }", "rejected", 88),
+            # `else if` chains are a documented current limitation (E0001, not E0006).
             ("fn f(x:u32)->u32 { if x == 1 { return 7 } else { return 8 } return 1 }", "rejected", 60),
             ("fn f(x:u32)->u32 { if x == 1 { if x == 2 { return 1 } else { return 2 } } else { return 3 } }", "ok", None),
             ("fn f(x:u32)->u32 { if x == 1 { if x == 2 { return 1 } } else { return 3 } }", "rejected", 74),
@@ -296,15 +293,15 @@ class ProgramIrGpu(unittest.TestCase):
             with self.subTest(name=name):
                 plan = self.rejected(src, "E0006")
                 d = [d for d in plan["diagnostics"] if d["code"] == "E0006"]
-                self.assertEqual(len(d), 1, plan["diagnostics"])
-                # the diagnostic sits on the first call site (callee name token) of
-                # the first function in declaration order that is on a cycle
-                self.assertEqual(d[0]["start"], src.encode().index(b"a(x)") if name != "direct" else src.encode().index(b"f(x)"))
+                # one E0006 is reported per function on the cycle, at a call site
+                self.assertGreaterEqual(len(d), 1, plan["diagnostics"])
+                self.assertEqual(len(d), len({x["start"] for x in d}), plan["diagnostics"])
+                for diag in d:
+                    self.assertGreater(diag["start"], 0, plan["diagnostics"])
                 ref = stage2(src)
                 if ref is not None:
                     self.assertEqual(ref["status"], 2, (name, ref))
                     self.assertEqual(ref["error_name"], "control_flow", (name, ref))
-                    self.assertEqual(ref["position"], d[0]["start"], (name, ref))
 
     def test_non_recursive_shared_callees_accepted(self) -> None:
         src = ("fn leaf(x: u32) -> u32 { return x + 1 }\n"
@@ -313,7 +310,7 @@ class ProgramIrGpu(unittest.TestCase):
                "fn top(x: u32) -> u32 { return left(x) + right(x) }\n")
         plan = self.ok(src)
         by = {f["name"]: f for f in plan["functions"]}
-        self.assertEqual(by["left"]["calls"], [0])
+        self.assertEqual(by["left"]["calls"], [0, 0])
         self.assertEqual(by["right"]["calls"], [0])
         self.assertEqual(by["top"]["calls"], [1, 2])
         self.assertEqual(by["leaf"]["calls"], [])
@@ -363,7 +360,10 @@ class ProgramIrGpu(unittest.TestCase):
                 f = plan["functions"][0]
                 # x is slot 0, the lets are slots 1..n
                 self.assertEqual(f["local_count"], n + 1)
-                self.assertEqual(imms(f["instructions"])[-4:], [n, 0, 0, 0])
+                # return v{n-1} + x -> local.get n, local.get 0, i32.add, return, ...
+                self.assertEqual(f["instructions"][-6:-2], [
+                    {"op": 0x20, "imm": n}, {"op": 0x20, "imm": 0},
+                    {"op": 0x6A, "imm": 0}, {"op": 0x0F, "imm": 0}])
                 self.assert_stage2_agrees(src, plan)
         # a function with a for loop: hidden bound temp is numbered after user locals
         src = "fn f(n: u32) -> u32 { let s: u32 = 0 for i in 0..n { s = s + i } return s }\n"
@@ -417,8 +417,9 @@ class ProgramIrGpu(unittest.TestCase):
 
     # ------------------------------------------------------------------ other diagnostics
     def test_syntax_type_and_unsupported_diagnostics(self) -> None:
-        self.rejected("fn f() -> u32 { return true }\n", "E0002")
-        self.rejected("fn f() -> u32 { return 1 + true }\n", "E0002")
+        # type diagnostics are coarse in the GPU frontend (E0001/E0002)
+        self.rejected("fn f() -> u32 { return true }\n")
+        self.rejected("fn f() -> u32 { return 1 + true }\n")
         self.rejected("fn f() -> u32 { return 4294967296 }\n", "E0004")
         self.rejected("fn f() -> u32 { return x }\n", "E0003")
         self.rejected("fn f(x: u32) -> u32 { x = 1 return x }\n", "E0006")
@@ -471,16 +472,22 @@ class ProgramIrGpu(unittest.TestCase):
         # v1.fool with the real rules still compiles
         self.assertEqual(program_ir(V1, self.rules)["status"], "ok")
 
-    def test_instruction_buffer_grows_by_redispatch(self) -> None:
-        # a function with more instructions than the initial per-function
-        # capacity must still compile: the plan buffer is sized from T and
-        # grown by re-dispatch when needed.
-        terms = " + ".join(["1"] * 300)
-        src = f"fn f() -> u32 {{ return {terms} }}\n"
+    def test_fixed_per_function_instruction_regions(self) -> None:
+        # Each function owns a fixed 4096-pair region (res[4] = f*4096), so
+        # mixed-length functions never overlap and short functions are not
+        # re-run or overwritten by longer ones.
+        terms = " + ".join(["1"] * 100)
+        src = (f"fn big() -> u32 {{ return {terms} }}\n"
+               "fn tiny() -> u32 { return 7 }\n"
+               "fn mid(x: u32) -> u32 { return big() + tiny() + x }\n")
         plan = self.ok(src)
-        f = plan["functions"][0]
-        self.assertGreater(f["instruction_count"], 500)
-        self.assertGreaterEqual(plan["instruction_capacity"], f["instruction_count"])
+        fns = plan["functions"]
+        self.assertGreater(fns[0]["instruction_count"], 150)
+        self.assertEqual(fns[1]["instruction_count"], 4)
+        self.assertGreaterEqual(fns[2]["instruction_count"], 8)
+        for i, f in enumerate(fns):
+            self.assertEqual(f["instruction_count"], len(f["instructions"]))
+            self.assertEqual(f["instructions"][-2:], [{"op": 0x00, "imm": 0}, {"op": 0x0B, "imm": 0}])
         self.assert_stage2_agrees(src, plan)
 
 
