@@ -77,4 +77,4 @@
 - Stage2 Wasm を Node のみ（PATH は node のディレクトリだけ）で `bootstrap/host.mjs` に渡して S を再構築した結果も 29,910 bytes、SHA-256 `5ef455c0…cae4c` で Stage2/Stage3 と完全一致した。
 - `qa/check_links.py` は 23 Markdown / 198 相対リンク成功、`qa/run_conformance.py --freeze-check-only` は 5 PASS、`git diff --check` は成功。
 
-push した SHA と GitHub Actions の Run URL は、この文書を書いた後に実測で追記する。
+GitHub Actions は push 後に同じ SHA の実行を追跡する。初回の `4da1c0347b32b074c2241f225f01992c5a88b6f4` では Run `51224189083` の **CPU required (no GPU) が成功**し、任意の `gpu-optional` は実機ランナー未接続のため skipped だった（成功には含めない）。文書更新後の最終 SHA と Run URL は最終回答に記す。
