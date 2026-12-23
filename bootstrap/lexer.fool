@@ -40,9 +40,27 @@ fn token_end(s: [u32], i: u32) -> u32 {
     let prev: u32 = s[i + 4294967295]
     if word(prev) { if word(c) { return 0 } }
     if prev == 45 { if c == 62 { return 0 } }
+    if c == 61 {
+      if prev == 61 { return 0 }
+      if prev == 33 { return 0 }
+      if prev == 60 { return 0 }
+      if prev == 62 { return 0 }
+    }
   }
   if c == 45 {
     if next < len(s) { if s[next] == 62 { return next + 1 } }
+  }
+  if c == 61 {
+    if next < len(s) { if s[next] == 61 { return next + 1 } }
+  }
+  if c == 33 {
+    if next < len(s) { if s[next] == 61 { return next + 1 } }
+  }
+  if c == 60 {
+    if next < len(s) { if s[next] == 61 { return next + 1 } }
+  }
+  if c == 62 {
+    if next < len(s) { if s[next] == 61 { return next + 1 } }
   }
   if word(c) {
     for j in next..len(s) {
@@ -74,6 +92,9 @@ fn token_kind(s: [u32], i: u32, end: u32) -> u32 {
   if c == 125 { return 3 }
   if c == 58 { return 3 }
   if c == 44 { return 3 }
+  if c == 61 { return 3 }
+  if c == 60 { return 3 }
+  if c == 62 { return 3 }
   if op_index(c) != 0 { return 3 }
   return 4
 }

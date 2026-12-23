@@ -1,11 +1,19 @@
-// One function with u32 arguments. All indices in this pass are token indices.
-// Symbols: 1 number, 2 name, 3 fn, 4 u32, 5 return, 6 bool, 7 arrow.
+// One function. All indices in this pass are token indices.
+// Symbols: 1 number, 2 name, 3 fn, 4 u32, 5 return, 6 true, 7 arrow,
+// 8 bool type, 9 ==, 10 !=, 11 <=, 12 >=, 13 false, 14 if, 15 else,
+// 16 for, 17 in, 18 let. Single-character symbols keep their ASCII byte.
 fn symbol(s: [u32], a: u32, b: u32) -> u32 {
   let k: u32 = token_kind(s, a, b)
   if k == 4 { return 0 }
   if k == 2 { return 1 }
   if k == 3 {
-    if b == (a + 2) { return 7 }
+    if b == (a + 2) {
+      if s[a] == 45 { return 7 }
+      if s[a] == 61 { return 9 }
+      if s[a] == 33 { return 10 }
+      if s[a] == 60 { return 11 }
+      return 12
+    }
     return s[a]
   }
   let lo: u32 = 0
@@ -22,7 +30,12 @@ fn symbol(s: [u32], a: u32, b: u32) -> u32 {
   if lo == 1970562418 { if hi == 28274 { return 5 } }
   if lo == 1702195828 { if hi == 0 { return 6 } }
   if lo == 1819242338 { if hi == 0 { return 8 } }
-  if lo == 1936482662 { if hi == 101 { return 6 } }
+  if lo == 1936482662 { if hi == 101 { return 13 } }
+  if lo == 26217 { if hi == 0 { return 14 } }
+  if lo == 1702063205 { if hi == 0 { return 15 } }
+  if lo == 7499622 { if hi == 0 { return 16 } }
+  if lo == 28265 { if hi == 0 { return 17 } }
+  if lo == 7628140 { if hi == 0 { return 18 } }
   return 2
 }
 
@@ -64,7 +77,298 @@ fn at(t: [u32], i: u32) -> u32 {
   return t[i]
 }
 
-// Fields 0 and 1 give the error and position; 2 and 3 describe a valid header.
+// Meaning IDs of the comparison symbols: 3 Eq, 4 Ne, 5 Lt, 6 Le, 7 Gt, 8 Ge.
+fn cmp_meaning(c: u32) -> u32 {
+  if c == 9 { return 3 }
+  if c == 10 { return 4 }
+  if c == 60 { return 5 }
+  if c == 11 { return 6 }
+  if c == 62 { return 7 }
+  if c == 12 { return 8 }
+  return 0
+}
+
+fn is_operator(c: u32) -> bool {
+  if cmp_meaning(c) != 0 { return true }
+  return op_index(c) != 0
+}
+
+fn is_leaf_sym(c: u32) -> bool {
+  if c == 1 { return true }
+  if c == 2 { return true }
+  if c == 6 { return true }
+  return c == 13
+}
+
+// Comparisons bind looser than every operator of the rules table.
+fn prec_of(c: u32) -> u32 {
+  if cmp_meaning(c) != 0 { return 5 }
+  let op: u32 = op_index(c)
+  if op == 0 { return 0 }
+  return op_at(op + 4294967293, 1)
+}
+
+fn dir_of(c: u32) -> u32 {
+  if cmp_meaning(c) != 0 { return 0 }
+  let op: u32 = op_index(c)
+  if op == 0 { return 0 }
+  return op_at(op + 4294967293, 2)
+}
+
+// Type rules of the v0 binary operators. 0 means ill-typed. 1 is u32, 2 bool.
+// op_side names the faulty operand: 0 ok, 1 left, 2 right, 3 the operator.
+fn op_side(m: u32, left: u32, right: u32) -> u32 {
+  if m == 3 {
+    if left == right {
+      if left == 1 { return 0 }
+      if left == 2 { return 0 }
+    }
+    if left != 1 {
+      if left != 2 { return 1 }
+    }
+    if right != 1 {
+      if right != 2 { return 2 }
+    }
+    return 3
+  }
+  if m == 4 {
+    if left == right {
+      if left == 1 { return 0 }
+      if left == 2 { return 0 }
+    }
+    if left != 1 {
+      if left != 2 { return 1 }
+    }
+    if right != 1 {
+      if right != 2 { return 2 }
+    }
+    return 3
+  }
+  if m > 4 {
+    if m < 9 {
+      if left != 1 { return 1 }
+      if right != 1 { return 2 }
+      return 0
+    }
+  }
+  if left != 1 { return 1 }
+  if right != 1 { return 2 }
+  if type_of(m, left, right) == 0 { return 3 }
+  return 0
+}
+
+fn op_type(m: u32, left: u32, right: u32) -> u32 {
+  if op_side(m, left, right) != 0 { return 0 }
+  if m > 2 { return 2 }
+  return type_of(m, left, right)
+}
+
+// Syntax of one expression in the token range [lo, hi). 0 means valid;
+// otherwise the returned value encodes the first failing token index.
+fn check_expr(s: [u32], a: [u32], b: [u32], t: [u32], lo: u32, hi: u32, count: u32, field: u32) -> u32 {
+  let depth: u32 = 0
+  let need: bool = true
+  for j in lo..hi {
+    let c: u32 = t[j]
+    if need {
+      if c == 40 { depth = depth + 1 }
+      else {
+        if c == 1 {
+          if decimal(s, a[j], b[j], true) != 0 { return issue(field, 4, j) }
+        } else {
+          if c == 2 {
+            if lookup(s, a, b, j, count) == count { return issue(field, 3, j) }
+          } else {
+            if is_leaf_sym(c) == false { return issue(field, 1, j) }
+          }
+        }
+        need = false
+      }
+    } else {
+      if c == 41 {
+        if depth == 0 { return issue(field, 1, j) }
+        depth = depth + 4294967295
+      } else {
+        if is_operator(c) == false { return issue(field, 1, j) }
+        need = true
+      }
+    }
+  }
+  if need { return issue(field, 1, hi) }
+  if depth != 0 { return issue(field, 1, hi) }
+  return 0
+}
+
+// Index just after the expression that starts at i, stopping before limit.
+fn expr_end(t: [u32], i: u32, limit: u32) -> u32 {
+  let depth: u32 = 0
+  let need: bool = true
+  for j in i..limit {
+    let c: u32 = t[j]
+    if need {
+      if c == 40 { depth = depth + 1 }
+      else {
+        if is_leaf_sym(c) { need = false }
+        else { return j }
+      }
+    } else {
+      if c == 41 {
+        if depth == 0 { return j }
+        depth = depth + 4294967295
+      } else {
+        if is_operator(c) { need = true }
+        else { return j }
+      }
+    }
+  }
+  return limit
+}
+
+// Index of the '}' matching the '{' at open, or limit + 1 when unmatched.
+// limit is the index of the closing '}' of the enclosing block.
+fn match_brace(t: [u32], open: u32, limit: u32) -> u32 {
+  let depth: u32 = 1
+  for j in (open + 1)..(limit + 1) {
+    let c: u32 = t[j]
+    if c == 123 { depth = depth + 1 }
+    if c == 125 { depth = depth + 4294967295 }
+    if depth == 0 { return j }
+  }
+  return limit + 1
+}
+
+// Index of the '{' matching the '}' at i, searching no lower than floor.
+fn open_of(t: [u32], i: u32, floor: u32) -> u32 {
+  let depth: u32 = 1
+  let pos: u32 = i
+  for step in floor..i {
+    pos = pos + 4294967295
+    let c: u32 = t[pos]
+    if c == 125 { depth = depth + 1 }
+    if c == 123 { depth = depth + 4294967295 }
+    if depth == 0 { return pos }
+  }
+  return 0
+}
+
+// 1 return, 2 if, 0 anything else.
+fn stmt_kind(t: [u32], i: u32) -> u32 {
+  let c: u32 = at(t, i)
+  if c == 5 { return 1 }
+  if c == 14 { return 2 }
+  return 0
+}
+
+fn stmt_end(t: [u32], i: u32, limit: u32) -> u32 {
+  let c: u32 = at(t, i)
+  if c == 5 { return expr_end(t, i + 1, limit) }
+  if c != 14 { return i }
+  let j: u32 = i
+  for step in i..limit {
+    let ce: u32 = expr_end(t, j + 1, limit)
+    let close: u32 = match_brace(t, ce, limit)
+    let k: u32 = close + 1
+    if at(t, k) != 15 { return k }
+    let n: u32 = at(t, k + 1)
+    if n == 123 { return match_brace(t, k + 1, limit) + 1 }
+    if n == 14 { j = k + 1 }
+    else { return k + 1 }
+  }
+  return limit
+}
+
+// First token of the else part of the if at i, or 0 when there is no else.
+fn else_start(t: [u32], i: u32, limit: u32) -> u32 {
+  if at(t, i) != 14 { return 0 }
+  let ce: u32 = expr_end(t, i + 1, limit)
+  let close: u32 = match_brace(t, ce, limit)
+  let k: u32 = close + 1
+  if at(t, k) != 15 { return 0 }
+  let n: u32 = at(t, k + 1)
+  if n == 123 { return k + 2 }
+  if n == 14 { return k + 1 }
+  return 0
+}
+
+// Exclusive end of the else part of the if at i, or 0 when there is no else.
+fn else_end(t: [u32], i: u32, limit: u32) -> u32 {
+  if at(t, i) != 14 { return 0 }
+  let ce: u32 = expr_end(t, i + 1, limit)
+  let close: u32 = match_brace(t, ce, limit)
+  let k: u32 = close + 1
+  if at(t, k) != 15 { return 0 }
+  let n: u32 = at(t, k + 1)
+  if n == 123 { return match_brace(t, k + 1, limit) }
+  if n == 14 { return stmt_end(t, k + 1, limit) }
+  return 0
+}
+
+// Control-flow rule: does the statement at i definitely return?
+// then_ret and else_ret say whether the then and else blocks definitely return.
+fn stmt_returns(t: [u32], i: u32, limit: u32, then_ret: u32, else_ret: u32) -> u32 {
+  let c: u32 = at(t, i)
+  if c == 5 { return 1 }
+  if c != 14 { return 0 }
+  if else_start(t, i, limit) == 0 { return 0 }
+  if then_ret == 0 { return 0 }
+  return else_ret
+}
+
+// Linear syntax and control-flow scan over the function body [start, end).
+// end is the index of the function's closing '}'. Nested blocks are scanned
+// in place: a '}' closes the current block and may be followed by else.
+fn check_block(s: [u32], a: [u32], b: [u32], t: [u32], start: u32, end: u32, count: u32, field: u32) -> u32 {
+  let i: u32 = start
+  for step in start..end {
+    if i >= end { return 0 }
+    let c: u32 = t[i]
+    if c == 5 {
+      let ce: u32 = expr_end(t, i + 1, end)
+      let e: u32 = check_expr(s, a, b, t, i + 1, ce, count, field)
+      if e != 0 { return e }
+      i = ce
+    } else {
+      if c == 14 {
+        let ce: u32 = expr_end(t, i + 1, end)
+        let e: u32 = check_expr(s, a, b, t, i + 1, ce, count, field)
+        if e != 0 { return e }
+        if at(t, ce) != 123 { return issue(field, 1, ce) }
+        let close: u32 = match_brace(t, ce, end)
+        if close >= end { return issue(field, 1, end) }
+        i = ce + 1
+      } else {
+        if c == 125 {
+          let open: u32 = open_of(t, i, start)
+          if open < start { return issue(field, 1, i) }
+          if at(t, open + 4294967295) == 15 {
+            i = i + 1
+            if at(t, i) == 15 { return issue(field, 1, i) }
+          } else {
+            let j: u32 = i + 1
+            if at(t, j) == 15 {
+              let n: u32 = at(t, j + 1)
+              if n == 123 {
+                // The else block must close before the function's own brace.
+                let c2: u32 = match_brace(t, j + 1, end)
+                if c2 >= end { return issue(field, 1, end) }
+                i = j + 2
+              } else {
+                if n == 14 { i = j + 1 }
+                else { return issue(field, 1, j + 1) }
+              }
+            } else { i = j }
+          }
+        } else {
+          return issue(field, 1, i)
+        }
+      }
+    }
+  }
+  return 0
+}
+
+// Fields 0 and 1 give the error and position; 2 and 3 describe a valid header;
+// field 4 is the return type ID (1 u32, 2 bool).
 fn validate(s: [u32], a: [u32], b: [u32], t: [u32], field: u32) -> u32 {
   if at(t, 0) != 3 { return issue(field, 1, 0) }
   if at(t, 1) != 2 { return issue(field, 1, 1) }
@@ -76,7 +380,10 @@ fn validate(s: [u32], a: [u32], b: [u32], t: [u32], field: u32) -> u32 {
       if at(t, p) != 2 { return issue(field, 1, p) }
       if lookup(s, a, b, p, count) != count { return issue(field, 5, p) }
       if at(t, p + 1) != 58 { return issue(field, 1, p + 1) }
-      if at(t, p + 2) != 4 { return issue(field, 1, p + 2) }
+      let ty: u32 = at(t, p + 2)
+      if ty != 4 {
+        if ty != 8 { return issue(field, 1, p + 2) }
+      }
       count = count + 1
       p = p + 3
       if at(t, p) == 41 { return validate_body(s, a, b, t, field, count, p) }
@@ -90,125 +397,136 @@ fn validate(s: [u32], a: [u32], b: [u32], t: [u32], field: u32) -> u32 {
 
 fn validate_body(s: [u32], a: [u32], b: [u32], t: [u32], field: u32, count: u32, p: u32) -> u32 {
   if at(t, p + 1) != 7 { return issue(field, 1, p + 1) }
-  if at(t, p + 2) != 4 { return issue(field, 1, p + 2) }
+  let rt: u32 = at(t, p + 2)
+  if rt != 4 {
+    if rt != 8 { return issue(field, 1, p + 2) }
+  }
   if at(t, p + 3) != 123 { return issue(field, 1, p + 3) }
-  if at(t, p + 4) != 5 { return issue(field, 1, p + 4) }
-  let start: u32 = p + 5
+  // Field 2 is the first token of the body (the first statement), p + 4.
+  let start: u32 = p + 4
   if field == 2 { return start }
   if field == 3 { return count }
-  let depth: u32 = 0
-  let need: bool = true
-  for j in start..len(t) {
-    let c: u32 = t[j]
-    if need {
-      if c == 40 { depth = depth + 1 }
-      else {
-        if c == 6 { return issue(field, 2, j) }
-        if c == 1 {
-          if decimal(s, a[j], b[j], true) != 0 { return issue(field, 4, j) }
-        } else {
-          if c != 2 { return issue(field, 1, j) }
-          if lookup(s, a, b, j, count) == count {
-            return issue(field, 3, j)
-          }
-        }
-        need = false
-      }
-    } else {
-      if c == 125 {
-        if depth != 0 { return issue(field, 1, j) }
-        if (j + 1) != len(t) { return issue(field, 1, j + 1) }
-        return 0
-      }
-      if c == 41 {
-        if depth == 0 { return issue(field, 1, j) }
-        depth = depth + 4294967295
-      } else {
-        let op: u32 = op_index(c)
-        if op == 0 { return issue(field, 1, j) }
-        if type_of(op_at(op + 4294967293, 3), 1, 1) != 1 {
-          return issue(field, 2, j)
-        }
-        need = true
-      }
-    }
+  if field == 4 {
+    if rt == 4 { return 1 }
+    return 2
   }
-  return issue(field, 1, len(t))
+  let last: u32 = len(t) + 4294967295
+  if at(t, last) != 125 { return issue(field, 1, len(t)) }
+  return check_block(s, a, b, t, start, last, count, field)
+}
+
+// Type ID of parameter k (1 u32, 2 bool).
+fn param_type(t: [u32], k: u32) -> u32 {
+  let p: u32 = param_at(k) + 2
+  if at(t, p) == 4 { return 1 }
+  return 2
 }
 
 // E01: compare by depth, priority, then position. No recursion or writes to input.
-fn depth_at(t: [u32], start: u32, i: u32) -> u32 {
+fn depth_at_r(t: [u32], lo: u32, hi: u32, i: u32) -> u32 {
   let d: u32 = 0
-  for j in start..i {
+  for j in lo..i {
     if t[j] == 40 { d = d + 1 }
     if t[j] == 41 { d = d + 4294967295 }
   }
   return d
 }
 
-fn before(t: [u32], d: [u32], i: u32, j: u32) -> bool {
-  let op: u32 = op_index(t[i])
-  if op == 0 { return false }
-  let other: u32 = op_index(t[j])
-  if other == 0 { return true }
-  if d[i] != d[j] { return d[i] < d[j] }
-  let row: u32 = op + 4294967293
-  let p: u32 = op_at(row, 1)
-  let q: u32 = op_at(other + 4294967293, 1)
+fn before(t: [u32], d: [u32], lo: u32, i: u32, j: u32) -> bool {
+  let p: u32 = prec_of(t[i])
+  if p == 0 { return false }
+  let q: u32 = prec_of(t[j])
+  if q == 0 { return true }
+  if d[i + mul32(lo, 4294967295)] != d[j + mul32(lo, 4294967295)] {
+    return d[i + mul32(lo, 4294967295)] < d[j + mul32(lo, 4294967295)]
+  }
   if p != q { return p < q }
-  if op_at(row, 2) == 0 { return i > j }
+  if dir_of(t[i]) == 0 { return i > j }
   return i < j
 }
 
-fn left_candidate(t: [u32], d: [u32], start: u32, i: u32) -> u32 {
+fn left_candidate_r(t: [u32], d: [u32], lo: u32, hi: u32, i: u32) -> u32 {
   let pos: u32 = i
-  for step in start..i {
+  for step in lo..i {
     pos = pos + 4294967295
-    if before(t, d, pos, i) { return pos }
+    if before(t, d, lo, pos, i) { return pos }
   }
-  return len(t)
+  return hi
 }
 
-fn parent_at(t: [u32], d: [u32], start: u32, i: u32) -> u32 {
-  let left: u32 = left_candidate(t, d, start, i)
-  for j in (i + 1)..len(t) {
-    if before(t, d, j, i) {
-      if left == len(t) { return j }
-      if before(t, d, left, j) { return j }
+fn parent_at_r(t: [u32], d: [u32], lo: u32, hi: u32, i: u32) -> u32 {
+  let left: u32 = left_candidate_r(t, d, lo, hi, i)
+  for j in (i + 1)..hi {
+    if before(t, d, lo, j, i) {
+      if left == hi { return j }
+      if before(t, d, lo, left, j) { return j }
       return left
     }
   }
   return left
 }
 
-// Tags 1 and 2 mean literal and argument. Operators start at 3; 0 is not a node.
-fn node_tag(t: [u32], start: u32, i: u32) -> u32 {
-  if i < start { return 0 }
-  if t[i] == 1 { return 1 }
-  if t[i] == 2 { return 2 }
-  return op_index(t[i])
+// Tags: 1 literal (number or bool), 2 argument, 64 + meaning for comparisons,
+// otherwise the operator row tag (row + 3). 0 is not a node.
+fn node_tag_r(t: [u32], lo: u32, hi: u32, i: u32) -> u32 {
+  if i < lo { return 0 }
+  if i >= hi { return 0 }
+  let c: u32 = t[i]
+  if c == 1 { return 1 }
+  if c == 2 { return 2 }
+  if c == 6 { return 1 }
+  if c == 13 { return 1 }
+  let m: u32 = cmp_meaning(c)
+  if m != 0 { return 64 + m }
+  return op_index(c)
 }
 
 fn meaning(tag: u32) -> u32 {
   if tag == 1 { return 0 }
   if tag == 2 { return 4294967295 }
+  if tag > 66 { return tag + 4294967232 }
   return op_at(tag + 4294967293, 3)
 }
 
 fn immediate(s: [u32], a: [u32], b: [u32], t: [u32], i: u32, count: u32) -> u32 {
   if t[i] == 1 { return decimal(s, a[i], b[i], false) }
   if t[i] == 2 { return lookup(s, a, b, i, count) }
+  if t[i] == 6 { return 1 }
+  if t[i] == 13 { return 0 }
   return 0
 }
 
+fn first_leaf_r(t: [u32], lo: u32, hi: u32) -> u32 {
+  for j in lo..hi {
+    if is_leaf_sym(t[j]) { return j }
+  }
+  return hi
+}
+
+fn next_post_r(t: [u32], parents: [u32], lo: u32, hi: u32, i: u32) -> u32 {
+  let p: u32 = parents[i + mul32(lo, 4294967295)]
+  if p == hi { return p }
+  if i < p { return first_leaf_r(t, p + 1, hi) }
+  return p
+}
+
+// Whole-tail wrappers kept for callers of the single-expression interface.
+fn depth_at(t: [u32], start: u32, i: u32) -> u32 {
+  return depth_at_r(t, start, len(t), i)
+}
+
+fn parent_at(t: [u32], d: [u32], start: u32, i: u32) -> u32 {
+  return parent_at_r(t, d, start, len(t), i)
+}
+
+fn node_tag(t: [u32], start: u32, i: u32) -> u32 {
+  return node_tag_r(t, start, len(t), i)
+}
+
 fn first_leaf(t: [u32], start: u32) -> u32 {
-  for j in start..len(t) { if t[j] <= 2 { return j } }
-  return len(t)
+  return first_leaf_r(t, start, len(t))
 }
 
 fn next_post(t: [u32], parents: [u32], i: u32) -> u32 {
-  let p: u32 = parents[i]
-  if p == len(t) { return p }
-  if i < p { return first_leaf(t, p + 1) }
-  return p
+  return next_post_r(t, parents, 0, len(t), i)
 }

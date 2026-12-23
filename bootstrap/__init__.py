@@ -32,18 +32,28 @@ def run(cases, rules=None):
             continue
         if 'error' in result:
             continue
-        stack = []
-        for op, value in result.pop('post'):
-            if op == 0:
-                stack.append(['lit', 1, value])
-            elif op == 0xffffffff:
-                stack.append(['arg', 1, value])
-            else:
-                right = stack.pop()
-                stack.append([op, 1, stack.pop(), right])
-        body, = stack
+        # `post` is present only for a body that is a single return expression.
+        # Control-flow bodies have no expression tree; callers check `values`.
+        post = result.pop('post', None)
         params = result.pop('params')
-        signature = {'param': params[0]} if len(params) == 1 else {'params': params}
-        result['ir'] = [{'name': result.pop('name'), **signature, 'body': body}]
+        name = result.pop('name')
+        if post is not None:
+            stack = []
+            for op, value in post:
+                if op == 0:
+                    stack.append(['lit', 1, value])
+                elif op == 9:
+                    stack.append(['lit', 2, 1])
+                elif op == 10:
+                    stack.append(['lit', 2, 0])
+                elif op == 0xffffffff:
+                    stack.append(['arg', 1, value])
+                else:
+                    right = stack.pop()
+                    type_id = 2 if 3 <= op <= 8 else 1
+                    stack.append([op, type_id, stack.pop(), right])
+            body, = stack
+            signature = {'param': params[0]} if len(params) == 1 else {'params': params}
+            result['ir'] = [{'name': name, **signature, 'body': body}]
         result['binary'] = base64.b64decode(result['binary'])
     return answers

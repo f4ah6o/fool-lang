@@ -1,4 +1,6 @@
 // Orchestration only: marshal immutable arrays, schedule v0, serialize results.
+// Statements are walked here in source order; every syntactic, type and
+// control-flow decision is made by an export of the compiler Wasm.
 import { readFileSync } from 'node:fs';
 const { wasm, cases } = JSON.parse(readFileSync(0, 'utf8'));
 const { instance } = await WebAssembly.instantiate(Buffer.from(wasm, 'base64'));
@@ -50,24 +52,172 @@ function run({source, xs, document = false}) {
     return {tokens, error, position: starts[i] ?? bytes.length};
   }
   const start = v.validate(...args, 2), count = v.validate(...args, 3);
-  const depth = put(symbols.map((_, i) => v.depth_at(...t, start, i)));
-  const tags = symbols.map((_, i) => v.node_tag(...t, start, i));
-  const parents = put(tags.map((tag, i) => tag ? v.parent_at(...t, ...depth, start, i) : 0));
-  const code = [], post = [];
-  let pos = v.first_leaf(...t, start);
-  for (let step = 0; pos < tags.length; step++) {
-    if (step >= tags.length || !tags[pos]) throw Error('invalid traversal');
-    const id = v.meaning(tags[pos]) >>> 0;
-    const n = v.immediate(...args, pos, count) >>> 0;
-    post.push([id, n]);
-    for (let i = 0; i < v.ins_size(id); i++) {
-      const b = v.ins_byte(id, n, i);
-      if (b >>> 8) throw Error('unsupported instruction');
-      code.push(b);
-    }
-    pos = v.next_post(...t, ...parents, pos);
+  const retType = v.validate(...args, 4);
+  const bodyEnd = symbols.length - 1;
+  const ptypes = Array.from({length: count}, (_, k) => v.param_type(...t, k));
+  const fail = bad => ({tokens, error: bad.error, position: starts[bad.position] ?? bytes.length});
+
+  // --- control flow: all paths return, and no statement after a definite return.
+  function stmtReturns(i, e) {
+    if (v.stmt_kind(...t, i) !== 2) return v.stmt_returns(...t, i, e, 0, 0) === 1;
+    const condEnd = v.expr_end(...t, i + 1, e);
+    const thenEnd = v.match_brace(...t, condEnd, e);
+    const thenRet = blockReturns(condEnd + 1, thenEnd) ? 1 : 0;
+    let elseRet = 0;
+    const es = v.else_start(...t, i, e);
+    if (es) elseRet = blockReturns(es, v.else_end(...t, i, e)) ? 1 : 0;
+    return v.stmt_returns(...t, i, e, thenRet, elseRet) === 1;
   }
-  if (post.length !== tags.filter(Boolean).length) throw Error('lost node');
+  function blockReturns(s, e) {
+    for (let i = s; i < e;) {
+      if (stmtReturns(i, e)) return true;
+      i = v.stmt_end(...t, i, e);
+    }
+    return false;
+  }
+  function flowBlock(s, e) {
+    let returned = false;
+    for (let i = s; i < e;) {
+      if (returned) return {error: 6, position: i};
+      if (v.stmt_kind(...t, i) === 2) {
+        const condEnd = v.expr_end(...t, i + 1, e);
+        const thenEnd = v.match_brace(...t, condEnd, e);
+        let bad = flowBlock(condEnd + 1, thenEnd);
+        if (bad) return bad;
+        const es = v.else_start(...t, i, e);
+        if (es) { bad = flowBlock(es, v.else_end(...t, i, e)); if (bad) return bad; }
+      }
+      returned = stmtReturns(i, e);
+      i = v.stmt_end(...t, i, e);
+    }
+    return null;
+  }
+  let bad = flowBlock(start, bodyEnd);
+  if (bad) return fail(bad);
+  if (!blockReturns(start, bodyEnd)) return fail({error: 6, position: bodyEnd});
+
+  // --- types: fold the postorder of every expression with the Wasm type rules.
+  const nodeTypes = new Map();
+  function exprType(lo, hi) {
+    const n = hi - lo;
+    if (n <= 0) throw Error('empty expression');
+    const slice = symbols.slice(lo, hi);
+    const depth = put(slice.map((_, k) => v.depth_at_r(...t, lo, hi, lo + k)));
+    const tags = slice.map((_, k) => v.node_tag_r(...t, lo, hi, lo + k));
+    const parents = put(tags.map((tag, k) => tag ? v.parent_at_r(...t, ...depth, lo, hi, lo + k) : 0));
+    const stack = [];
+    let pos = v.first_leaf_r(...t, lo, hi), step = 0;
+    while (pos < hi) {
+      const tag = tags[pos - lo];
+      if (!tag || step >= n) throw Error('invalid traversal');
+      let type, at = pos;
+      if (tag === 1) {
+        type = symbols[pos] === 1 ? 1 : 2;
+      } else if (tag === 2) {
+        type = ptypes[v.immediate(...args, pos, count)];
+      } else {
+        const right = stack.pop(), left = stack.pop();
+        const m = v.meaning(tag);
+        const side = v.op_side(m, left.type, right.type);
+        if (side !== 0) {
+          const token = side === 1 ? left.at : side === 2 ? right.at : pos;
+          return {error: 2, position: token};
+        }
+        type = v.op_type(m, left.type, right.type);
+        at = left.at;
+      }
+      nodeTypes.set(pos, type);
+      stack.push({type, at});
+      pos = v.next_post_r(...t, ...parents, lo, hi, pos);
+      step++;
+    }
+    if (step !== tags.filter(Boolean).length || stack.length !== 1) throw Error('invalid traversal');
+    return {type: stack[0].type};
+  }
+  function walkTypes(s, e, want) {
+    for (let i = s; i < e;) {
+      const kind = v.stmt_kind(...t, i);
+      if (kind === 1) {
+        const hi = v.expr_end(...t, i + 1, e);
+        const got = exprType(i + 1, hi);
+        if (got.error) return got;
+        if (got.type !== want) return {error: 2, position: i + 1};
+        i = hi;
+      } else if (kind === 2) {
+        const condEnd = v.expr_end(...t, i + 1, e);
+        const got = exprType(i + 1, condEnd);
+        if (got.error) return got;
+        if (got.type !== 2) return {error: 2, position: i + 1};
+        const thenEnd = v.match_brace(...t, condEnd, e);
+        let bad = walkTypes(condEnd + 1, thenEnd, want);
+        if (bad) return bad;
+        const es = v.else_start(...t, i, e);
+        if (es) { bad = walkTypes(es, v.else_end(...t, i, e), want); if (bad) return bad; }
+        i = v.stmt_end(...t, i, e);
+      } else throw Error('unexpected statement');
+    }
+    return null;
+  }
+  bad = walkTypes(start, bodyEnd, retType);
+  if (bad) return fail(bad);
+
+  // --- emission: expression nodes become instruction bytes; statements add
+  // fixed control bytes (if 0x04 0x40, else 0x05, end 0x0b, return 0x0f).
+  const simple = v.stmt_kind(...t, start) === 1 && v.stmt_end(...t, start, bodyEnd) === bodyEnd;
+  const code = [], post = [];
+  function emitExpr(lo, hi, collect) {
+    const n = hi - lo;
+    if (n <= 0) throw Error('empty expression');
+    const slice = symbols.slice(lo, hi);
+    const depth = put(slice.map((_, k) => v.depth_at_r(...t, lo, hi, lo + k)));
+    const tags = slice.map((_, k) => v.node_tag_r(...t, lo, hi, lo + k));
+    const parents = put(tags.map((tag, k) => tag ? v.parent_at_r(...t, ...depth, lo, hi, lo + k) : 0));
+    let pos = v.first_leaf_r(...t, lo, hi), step = 0;
+    while (pos < hi) {
+      const tag = tags[pos - lo];
+      if (!tag || step >= n) throw Error('invalid traversal');
+      const id = v.meaning(tag) >>> 0;
+      const n0 = v.immediate(...args, pos, count) >>> 0;
+      if (collect) {
+        // Postorder entries stay [id, immediate]. Bool literals use ids 9/10
+        // so that the IR builder can tell them from the u32 literals 1/0.
+        if (tag === 1 && symbols[pos] === 6) post.push([9, 1]);
+        else if (tag === 1 && symbols[pos] === 13) post.push([10, 0]);
+        else post.push([id, n0]);
+      }
+      for (let i = 0; i < v.ins_size(id); i++) {
+        const b = v.ins_byte(id, n0, i);
+        if (b >>> 8) throw Error('unsupported instruction');
+        code.push(b);
+      }
+      pos = v.next_post_r(...t, ...parents, lo, hi, pos);
+      step++;
+    }
+    if (step !== tags.filter(Boolean).length) throw Error('lost node');
+  }
+  function emitBlock(s, e) {
+    for (let i = s; i < e;) {
+      if (v.stmt_kind(...t, i) === 1) {
+        const hi = v.expr_end(...t, i + 1, e);
+        emitExpr(i + 1, hi, false);
+        code.push(0x0f);
+        i = hi;
+      } else {
+        const condEnd = v.expr_end(...t, i + 1, e);
+        emitExpr(i + 1, condEnd, false);
+        code.push(0x04, 0x40);
+        const thenEnd = v.match_brace(...t, condEnd, e);
+        emitBlock(condEnd + 1, thenEnd);
+        const es = v.else_start(...t, i, e);
+        if (es) { code.push(0x05); emitBlock(es, v.else_end(...t, i, e)); }
+        code.push(0x0b);
+        i = v.stmt_end(...t, i, e);
+      }
+    }
+  }
+  if (simple) emitExpr(start + 1, bodyEnd, true);
+  else { emitBlock(start, bodyEnd); code.push(0x00); }
+
   const text = i => bytes.subarray(starts[i], ends[i]);
   const name = text(1).toString();
   const params = Array.from({length: count}, (_, k) => text(v.param_at(k)).toString());
@@ -80,6 +230,8 @@ function run({source, xs, document = false}) {
     if (argv.length !== count) throw Error('wrong arity');
     return mod.exports[name](...argv) >>> 0;
   });
-  return {tokens, name, params, post, binary: binary.toString('base64'), values};
+  const result = {tokens, name, params, binary: binary.toString('base64'), values};
+  if (simple) result.post = post;
+  return result;
 }
 process.stdout.write(JSON.stringify(cases.map(run)));
