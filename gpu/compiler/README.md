@@ -101,10 +101,9 @@ CPU は字句解析、優先順位判断、構文木構築、親探索、型判�
 
 ## 試験と実行コマンド
 
-基点は `fool/`。
+基点はリポジトリ直下。
 
 ```bash
-cd fool
 .venv/bin/python -m unittest discover -s gpu/compiler/tests -t . -v    # 担当Cの試験
 .venv/bin/python qa/run_conformance.py --suite gpu                      # 独立QAのGPUスイート
 .venv/bin/python -m gpu.compiler.measure                                # 計測（full）

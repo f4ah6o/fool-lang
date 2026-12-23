@@ -1,6 +1,6 @@
 # F: 独立 QA と反証
 
-`fool/` を実行基点に `.venv/bin/python` で動かす。期待値は実装を読む前に
+リポジトリ直下を実行基点に `.venv/bin/python` で動かす。期待値は実装を読む前に
 `conformance/` へ手書きで凍結し（`conformance/README.md`, `FREEZE.sha256`）、
 このディレクトリの試験は実装の規則・評価器・構文解析器を期待値生成に使わない。
 `conformance/reference.py` は実装を import しない独立オラクルで、手書き表の自己検証と
@@ -9,7 +9,6 @@
 ## 実行
 
 ```sh
-cd fool
 
 # 全適合試験（成功 0 / 失敗 1 / 必須の未実行あり 77）
 .venv/bin/python qa/run_conformance.py --json qa/reports/conformance_report.json
@@ -25,7 +24,7 @@ cd fool
 ```
 
 依存: Python 3.13 の `.venv`、Node.js（Seed の独立 Wasm 実行と `targets.run_wasm`）、
-wgpu（`targets.run_wgsl`）、Lean 4（`fool/.cache/lean/bin/lean` または `FOOL_LEAN`/PATH）。
+wgpu（`targets.run_wgsl`）、Lean 4（`.cache/lean/bin/lean` または `FOOL_LEAN`/PATH）。
 任意依存が無い試験は PASS にせず `UNAVAILABLE` とし、終了コード 77 で集計する。
 `--root DIR` は隔離コピーを試験する内部用（変異試験が使用）。
 
@@ -80,7 +79,7 @@ wgpu（`targets.run_wgsl`）、Lean 4（`fool/.cache/lean/bin/lean` または `F
 
 ## 変異試験の結果
 
-`qa/reports/mutation_report.json` を参照。各変異は `fool/` 全体（`.venv`・`.cache`・`qa`・`conformance` を除く）を
+`qa/reports/mutation_report.json` を参照。各変異はリポジトリ全体（`.venv`・`.cache`・`qa`・`conformance` を除く）を
 一時ディレクトリへ複製し、対象ファイルの文字列を1箇所だけ置換してから全ランナーを実行する。
 実装作業ツリーは変更しない。`KILLED` はランナー終了コード 1 かつ期待した試験IDの FAIL を意味する。
 

@@ -1,6 +1,6 @@
 # fool Seed C0 と v0 規則 API（共有契約 1.0・担当 B）
 
-実行基点は `fool/`。Python は `.venv/bin/python`（3.13.18）を使う。
+実行基点はリポジトリ直下。Python は `.venv/bin/python`（3.13.18）を使う。
 MoonBit 0.1.20261126、Node v26.15.1（V8 WebAssembly）、WABT 1.0.42
 （`wasm-validate`）を実際に使用した。
 
@@ -150,7 +150,6 @@ binop   := "+" | "<<" | ">>" | "&" | "==" | "!=" | "<" | "<=" | ">" | ">="
 ## 8. 試験と再現コマンド
 
 ```sh
-cd fool
 # 1) C0 をビルド（seed.api も既定で初回に自動実行する）
 (cd seed/c0 && moon build cmd/main --target native)
 

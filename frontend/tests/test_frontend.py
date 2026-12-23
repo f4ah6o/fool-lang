@@ -1,6 +1,6 @@
 """CPU frontend tests: lexer, parser, type checker, linter, IR, formatter.
 
-Run from fool/:
+Run from repository root:
     .venv/bin/python -m unittest discover -s frontend/tests -t . -v
 """
 

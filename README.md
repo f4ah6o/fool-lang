@@ -12,7 +12,6 @@ WebGPU が利用できる場合は Python に wgpu と NumPy を入れる。
 この環境で作成済みの `.venv` を使う場合、環境作成とインストールは不要である。
 
 ```sh
-cd fool
 # 初回のみ。Python 3.13 と uv を使う例
 uv venv .venv --python 3.13
 uv pip install --python .venv/bin/python wgpu==0.33.0 numpy==2.5.5

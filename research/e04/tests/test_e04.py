@@ -1,10 +1,10 @@
 """E04 の独立試験。
 
-実行（fool/ で）:
+実行（リポジトリ直下で）:
     .venv/bin/python -m unittest research.e04.tests.test_e04 -v
 
 実装のキー・スタック・再走査は使わず、oracle.py の操車場法パーサと Python ast を
-期待値にする。E03 の原本 fool/original/fool-probe.py は、E03 の数値の再現と
+期待値にする。E03 の原本 original/fool-probe.py は、E03 の数値の再現と
 固定長モデルが E03 と同じ結果・同じ比較回数になることの照合にだけ使う。
 """
 

@@ -11,14 +11,13 @@
 ## 実行環境（2026-12-23、Asia/Tokyo）
 
 - macOS 26.5.2 arm64、Apple M4
-- Python 3.13.18（`fool/.venv/bin/python`、`-O` なし、`sys.flags.optimize == 0`）
+- Python 3.13.18（`.venv/bin/python`、`-O` なし、`sys.flags.optimize == 0`）
 - 外部パッケージなし。標準ライブラリのみ。
-- 実行基点は `fool/`。
+- 実行基点はリポジトリ直下。
 
 ## 再現コマンド
 
 ```sh
-cd fool
 
 # 1. E03 原本の再実行（最適化なし）。E03 の比較回数が仕様の表と一致することを確認。
 .venv/bin/python fool-probe.py > research/e04/results/probe_original.log

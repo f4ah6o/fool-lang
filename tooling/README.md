@@ -1,6 +1,6 @@
 # tooling（D: CLI / LSP）
 
-`fool/` を実行基点に `.venv/bin/python` から使う。CLI・LSP とも既定では起動時に
+リポジトリ直下を実行基点に `.venv/bin/python` から使う。CLI・LSP とも既定では起動時に
 `seed.api.load_rules()` を呼び、C0 が `language/v1.fool` から読み取った規則をそのまま
 `frontend` へ渡す。Seed が import できない場合や既定規則を読めない場合は、手書き表へ
 フォールバックせず終了コード 77 で終了する。
@@ -111,7 +111,6 @@ LSP は実 stdio サーバへ `didOpen` を送って `publishDiagnostics` を受
 ## 試験
 
 ```sh
-cd fool
 .venv/bin/python -m unittest discover -s tooling/tests -t . -v
 ```
 

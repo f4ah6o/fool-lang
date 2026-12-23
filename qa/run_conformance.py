@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent QA runner for fool (task F).
 
-Usage (from fool/):
+Usage (from repository root):
     .venv/bin/python qa/run_conformance.py
     .venv/bin/python qa/run_conformance.py --root /tmp/mutant --suite placement --json /tmp/out.json
 
@@ -1202,7 +1202,7 @@ def suite_targets(rep, root):
             if bundled.is_file():
                 lean = str(bundled)
         if not lean:
-            raise Unavailable("lean executable not found on PATH, FOOL_LEAN or fool/.cache/lean/bin/lean; Lean kernel checks not executed")
+            raise Unavailable("lean executable not found on PATH, FOOL_LEAN or .cache/lean/bin/lean; Lean kernel checks not executed")
         checked = 0
         values = 0
         for cid, func, xs, expected in eval_cases:
@@ -1272,7 +1272,7 @@ SUITES = [
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default=str(REPO_FOOL), help="directory that contains the implementation packages (default: fool/)")
+    parser.add_argument("--root", default=str(REPO_FOOL), help="directory that contains the implementation packages (default: repository root)")
     parser.add_argument("--suite", action="append", choices=[name for name, _ in SUITES], help="run only this suite (repeatable)")
     parser.add_argument("--json", dest="json_path", help="write machine-readable report to this path")
     parser.add_argument("--list", action="store_true", help="list suites and exit")

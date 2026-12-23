@@ -6,7 +6,7 @@ real working tree is never edited.  The QA runner is then executed against the
 isolated copy.  A mutation is "killed" only when the runner exits 1 and at
 least one test in the expected failure area fails.
 
-Usage (from fool/):
+Usage (from repository root):
     .venv/bin/python qa/mutation_check.py
     .venv/bin/python qa/mutation_check.py --only M01 --only M03
     .venv/bin/python qa/mutation_check.py --json qa/reports/mutation_report.json

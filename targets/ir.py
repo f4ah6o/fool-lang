@@ -1,6 +1,6 @@
 """Typed IR accepted by the three E targets (Wasm, WGSL, Lean).
 
-The exchange shape is the one fixed by 共有契約 1.0 (fool/CONTRACT.md):
+The exchange shape is the one fixed by 共有契約 1.0 (CONTRACT.md):
 
     {"name": "f", "param": "x", "body": <expr>}
 

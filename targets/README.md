@@ -4,7 +4,7 @@
 Wasm と WGSL を実際に実行して u32 の結果を読み戻す。生成器は IR の構造だけを
 たどり、例の答えや特定の式を埋め込まない。
 
-## 公開 API（`import targets`、実行基点 `fool/`）
+## 公開 API（`import targets`、実行基点はリポジトリ直下）
 
 | 関数 | 入力 | 出力 |
 |---|---|---|
@@ -71,14 +71,13 @@ Wasm と WGSL を実際に実行して u32 の結果を読み戻す。生成器�
 ## 試験
 
 ```sh
-cd fool
 .venv/bin/python -m targets.test_targets
 ```
 
 終了コードは 0（全 PASS）、1（FAIL あり）、77（Node / wgpu / Lean の必須依存が
 欠けて未実行あり）。個別の依存が無い場合は該当群を SKIP として集計し、成功終了では
 隠さない。Lean は `FOOL_LEAN`、次に `PATH` 上の `lean`、次に
-`fool/.cache/lean/bin/lean` を探す。Node は `FOOL_NODE` か `PATH` 上の `node`。
+`.cache/lean/bin/lean` を探す。Node は `FOOL_NODE` か `PATH` 上の `node`。
 
 試験内容（2026-12-23 時点で 21 件すべて PASS、内訳は 4 群 + 実結合 1 件）:
 
@@ -120,7 +119,7 @@ cd fool
 
 ## 変更ファイル
 
-`fool/targets/` のみ: `__init__.py`, `ir.py`, `wasm.py`, `wasm_driver.mjs`,
+`targets/` のみ: `__init__.py`, `ir.py`, `wasm.py`, `wasm_driver.mjs`,
 `wgsl.py`, `lean.py`, `examples.py`, `gen_proofs.py`, `test_targets.py`,
-`README.md`, `logs/`。`fool/proofs/GeneratedExamples.lean` は
+`README.md`, `logs/`。`proofs/GeneratedExamples.lean` は
 `.venv/bin/python -m targets.gen_proofs` で再生成できる。

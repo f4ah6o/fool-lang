@@ -1,13 +1,12 @@
 # proofs（担当 E: Lean 4 による検証）
 
-Lean 4.24.0（`fool/.cache/lean/bin/lean`、arm64-apple-darwin）で検査した。
+Lean 4.24.0（`.cache/lean/bin/lean`、arm64-apple-darwin）で検査した。
 Mathlib は使わず、Lean コアの `Init.Data.BitVec.Basic` と標準 Nat 補題だけを使う。
 `sorry`・`admit`・独自公理は無い。依存公理は各ファイル末尾の `#print axioms` で表示する。
 
 ## ファイルと実行コマンド
 
 ```sh
-cd fool
 export PATH=$PWD/.cache/lean/bin:$PATH
 lean proofs/Mul32.lean              # 終了コード 0
 lean proofs/RedAt.lean              # 終了コード 0

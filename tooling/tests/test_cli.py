@@ -108,7 +108,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 77)
 
     def test_missing_seed_in_real_subprocess_returns_77(self):
-        # Run from fool/ with a meta path finder that blocks seed imports, and
+        # Run from repository root with a meta path finder that blocks seed imports, and
         # a stub stdin carrying valid source: the CLI must not fall back to a
         # fixture rule table when the Seed is missing.
         launcher = (

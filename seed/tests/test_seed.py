@@ -1,6 +1,6 @@
 """Seed B test suite: MoonBit C0, v0 rules, Wasm execution, mutations, diagnostics.
 
-Run from fool/:
+Run from repository root:
     .venv/bin/python seed/tests/test_seed.py
 or:
     .venv/bin/python -m unittest discover -s seed/tests -v

@@ -1,6 +1,6 @@
 # frontend（D: 共通 CPU 解析と Formatter）
 
-`fool/` を実行基点に `.venv/bin/python` から使う。演算子記号・優先順位・結合方向・型規則は
+リポジトリ直下を実行基点に `.venv/bin/python` から使う。演算子記号・優先順位・結合方向・型規則は
 引数 `rules` だけから読み、このパッケージ内に手書きの演算子表やフォールバックは持たない。
 本番では呼び出し側（`tooling.cli` / `tooling.lsp`）が `seed.api.load_rules()` の戻り値を渡す。
 
@@ -126,7 +126,6 @@ Python 3.13.18（`sys.getrecursionlimit() == 1000`、変更なし）で、既定
 ## 試験
 
 ```sh
-cd fool
 .venv/bin/python -m unittest discover -s frontend/tests -t . -v
 ```
 

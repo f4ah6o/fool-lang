@@ -8,4 +8,4 @@
 
 E04 の成果物は、モデル実装 `e04/impl.py`、独立オラクル `e04/tests/oracle.py`、
 独立試験 `e04/tests/test_e04.py`、ベンチマーク `e04/bench.py`、生データ
-`e04/results/e04_bench.json`・`e04_bench.csv`、再現ログ。実行基点は `fool/`。
+`e04/results/e04_bench.json`・`e04_bench.csv`、再現ログ。実行基点はリポジトリ直下。

@@ -1,6 +1,6 @@
 """Measure the GPU compiler path and write raw data under results/.
 
-Run from fool/::
+Run from repository root::
 
     .venv/bin/python -m gpu.compiler.measure
 

@@ -1,6 +1,6 @@
 # E（targets / proofs）実行証跡 — 2026-12-23
 
-実行基点 `fool/`。生ログは `targets/logs/` と `proofs/logs/`。
+実行基点はリポジトリ直下。生ログは `targets/logs/` と `proofs/logs/`。
 
 ## 環境（`targets/logs/environment.log`）
 
@@ -14,7 +14,6 @@
 ## 実行コマンドと結果
 
 ```sh
-cd fool
 .venv/bin/python -m targets.test_targets
 # exit 0: ir 4/4, wasm 4/4, wgsl 6/6, lean 6/6, integration 1/1 PASS（SKIP 0）
 

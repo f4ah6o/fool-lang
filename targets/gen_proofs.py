@@ -1,6 +1,6 @@
-"""Regenerate ``fool/proofs/GeneratedExamples.lean`` from the fixed IR examples.
+"""Regenerate ``proofs/GeneratedExamples.lean`` from the fixed IR examples.
 
-Run from ``fool/``::
+Run from repository root::
 
     .venv/bin/python -m targets.gen_proofs
 

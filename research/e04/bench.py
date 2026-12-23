@@ -1,6 +1,6 @@
 """E04 の生ベンチマーク。
 
-実行（fool/ で）:
+実行（リポジトリ直下で）:
     .venv/bin/python -m research.e04.bench
 
 出力:

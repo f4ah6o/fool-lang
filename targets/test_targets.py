@@ -1,6 +1,5 @@
 """E の個別試験入口。
 
-    cd fool
     .venv/bin/python -m targets.test_targets
 
 Wasm は Node.js の V8 WebAssembly（独立した検証器・実行器）、WGSL は wgpu の
