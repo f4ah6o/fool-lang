@@ -46,19 +46,33 @@ from bootstrap import stage  # noqa: E402
 #   (0, 0)  Stage1 was not produced or its smoke compilation failed
 #   (1, p)  Stage1 ok; Stage2 failed with a compile error at byte p
 #   (2, p)  Stage1 and Stage2 ok; Stage3 failed with a compile error at byte p
-#   (3, 0)  Stage2 and Stage3 both produced (comparison/validation checked)
+#   (3, 0)  Stage2 and Stage3 both produced, but not a validated, byte-identical
+#           self-hosted success (byte mismatch, failed/incomplete validation,
+#           or an inconsistent overall/self_hosted status)
+#   (4, 0)  Stage1/2/3 all ok and validated, Stage2 == Stage3 byte-for-byte,
+#           overall_status == "success", self_hosted == true
 #
 # Lexicographic comparison means a larger reached stage is progress, and within
 # a failing stage a later failure byte is progress.  A host error / missing
-# binary ranks (1, 0) or (2, 0), so it is always a regression.
+# binary ranks (1, 0) or (2, 0), so it is always a regression.  A Stage2 or
+# Stage3 failure, a byte mismatch, or an unvalidated artifact all rank below
+# the success floor.
 #
-# Draft 09 baseline (2026-12-23): Stage1 ok; Stage2's document attempt now
-# gets past `if` (byte 632) and fails at byte 1117 (`for row in 0..op_rows() {`).
-# The historical Draft 08 stop at byte 632 is no longer the expectation: a
-# regression back to it must fail this floor.
-REQUIRED_PROGRESS = (1, 1117)
+# Draft 09 final baseline (2026-12-23, main 800ca95): the fool-compiled
+# compiler is self-hosted.  Stage1 = C0(S) compiles S; Stage2 = Stage1(S) and
+# Stage3 = Stage2(S) both produce the same 29910-byte compiler Wasm
+# (sha256 5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c),
+# overall_status "success", self_hosted true, exit code 0.  The document probe
+# still fails (host document mode compiles each declaration separately) while
+# the single-module artifact succeeds; that is recorded, not counted as a
+# Stage2 failure.  The historical stops at bytes 632 / 592 / 1117 / 1131 are no
+# longer the expectation: any regression below this floor must fail.
+REQUIRED_PROGRESS = (4, 0)
 # Human-readable note recorded next to the floor; update together with it.
-REQUIRED_PROGRESS_NOTE = "Stage1 ok; Stage2 must either succeed or fail genuinely at/after byte 1117"
+REQUIRED_PROGRESS_NOTE = (
+    "Stage1/2/3 ok and validated; Stage2 == Stage3 byte-for-byte; "
+    "overall success and self_hosted true"
+)
 
 
 def _sha256(data: bytes) -> str:
@@ -79,6 +93,19 @@ def _progress(manifest: dict) -> tuple[int, int]:
         failure = s3.get("first_failure") or {}
         position = failure.get("position")
         return (2, position if isinstance(position, int) and not isinstance(position, bool) else 0)
+    comparison = manifest.get("comparison") or {}
+    validations = [
+        (st.get("artifact") or {}).get("wasm_validate", {}).get("status")
+        for st in (s1, s2, s3)
+    ]
+    if (
+        comparison.get("status") == "identical"
+        and manifest.get("overall_status") == "success"
+        and manifest.get("self_hosted") is True
+        and len(validations) == 3
+        and all(status == "ok" for status in validations)
+    ):
+        return (4, 0)
     return (3, 0)
 
 
@@ -310,21 +337,50 @@ class StageRunner(unittest.TestCase):
             self.assertIn("`%s`" % failure["snippet"], report)
 
     def test_real_compiler_meets_or_exceeds_progress_floor(self) -> None:
-        progress = _progress(self.manifest)
+        manifest = self.manifest
+        progress = _progress(manifest)
         self.assertGreaterEqual(
             progress,
             REQUIRED_PROGRESS,
             "real compiler regressed below the recorded floor %r (%s): %s"
-            % (REQUIRED_PROGRESS, REQUIRED_PROGRESS_NOTE, _describe_progress(self.manifest)),
+            % (REQUIRED_PROGRESS, REQUIRED_PROGRESS_NOTE, _describe_progress(manifest)),
         )
-        # Independent of the tuple: a failed Stage2/Stage3 must be a genuine
-        # compile error with a position, not a host crash or missing binary.
+        # The floor is full self-hosted success: a Stage2/Stage3 regression, a
+        # byte mismatch, a failed validation or a false self_hosted claim all
+        # rank below it and fail above.
+        s1, s2, s3 = (manifest["stages"][name] for name in ("stage1", "stage2", "stage3"))
+        self.assertEqual(progress, (4, 0))
+        self.assertEqual(s1["status"], "ok")
+        self.assertEqual(s2["status"], "ok", _describe_progress(manifest))
+        self.assertEqual(s3["status"], "ok", _describe_progress(manifest))
+        self.assertIsNone(manifest["first_failure"])
+        self.assertEqual(manifest["overall_status"], "success")
+        self.assertIs(manifest["self_hosted"], True)
+        self.assertEqual(manifest["comparison"]["status"], "identical")
+        self.assertIsNone(manifest["first_byte_mismatch"])
+        for name in ("stage1", "stage2", "stage3"):
+            st = manifest["stages"][name]
+            self.assertEqual(st["artifact"]["wasm_validate"]["status"], "ok", name)
+            on_disk = (self.out / st["artifact"]["path"]).read_bytes()
+            self.assertEqual(st["artifact"]["sha256"], _sha256(on_disk), name)
+        stage2_bytes = (self.out / "stage2" / "stage2.wasm").read_bytes()
+        stage3_bytes = (self.out / "stage3" / "stage3.wasm").read_bytes()
+        self.assertEqual(stage2_bytes, stage3_bytes, "Stage2 and Stage3 compiler artifacts must be byte-identical")
+        self.assertEqual(manifest["comparison"]["bytes"], len(stage2_bytes))
+        self.assertEqual(manifest["comparison"]["sha256"], _sha256(stage2_bytes))
+        self.assertEqual(s2["artifact"]["sha256"], s3["artifact"]["sha256"])
+        self.assertEqual(s2["artifact"]["bytes"], s3["artifact"]["bytes"])
+        report = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("overall_status: **success**", report)
+        self.assertIn("self_hosted: **true**", report)
+        self.assertIn("status: **identical**", report)
+        # Independent of the tuple: if a later compiler regresses into a failed
+        # Stage2/Stage3, the failure must at least be a genuine compile error
+        # with a position, not a host crash or missing binary.
         for name, rank in (("stage2", 1), ("stage3", 2)):
-            st = self.manifest["stages"][name]
+            st = manifest["stages"][name]
             if st["status"] == "failed" and progress[0] == rank:
                 self._assert_genuine_compile_failure(st["first_failure"], self.source)
-        if progress[0] == 3:
-            self.assertIs(self.manifest["self_hosted"], self.manifest["overall_status"] == "success")
 
     def test_stage_directories_are_separate_and_output_is_outside_repo(self) -> None:
         s2 = self.manifest["stages"]["stage2"]
@@ -332,28 +388,46 @@ class StageRunner(unittest.TestCase):
         for name in ("stage1", "stage2", "stage3"):
             self.assertTrue((self.out / name).is_dir())
         self.assertEqual(sorted(p.name for p in (self.out / "stage1").iterdir()), ["stage1.wasm"])
+        # The directory content follows each attempt, independently of whether
+        # the single-module attempt made the stage ok: when Stage2/3 succeed
+        # while the document probe fails, both `stageN.wasm` and the probe's
+        # `partial_document` evidence are present.
         expected_stage2 = set()
         if s2["status"] == "ok":
             expected_stage2.add("stage2.wasm")
-            if s2["attempts"][0]["status"] == "ok":
-                expected_stage2.add("document_modules")
-        elif s2.get("partial_modules"):
+        doc2 = s2["attempts"][0]
+        if doc2["status"] == "ok":
+            expected_stage2.add("document_modules")
+        elif doc2.get("partial_modules"):
             expected_stage2.add("partial_document")
         self.assertEqual({p.name for p in (self.out / "stage2").iterdir()}, expected_stage2)
         if s3["status"] == "not_run":
             self.assertEqual(list((self.out / "stage3").iterdir()), [])
         else:
-            names = {p.name for p in (self.out / "stage3").iterdir()}
+            expected_stage3 = set()
             if s3["status"] == "ok":
-                self.assertIn("stage3.wasm", names)
-            else:
-                expected_stage3 = set()
-                doc3 = s3["attempts"][0]
-                if doc3["status"] == "ok":
-                    expected_stage3.add("document_modules")
-                elif doc3.get("partial_modules"):
-                    expected_stage3.add("partial_document")
-                self.assertEqual(names, expected_stage3)
+                expected_stage3.add("stage3.wasm")
+            doc3 = s3["attempts"][0]
+            if doc3["status"] == "ok":
+                expected_stage3.add("document_modules")
+            elif doc3.get("partial_modules"):
+                expected_stage3.add("partial_document")
+            self.assertEqual({p.name for p in (self.out / "stage3").iterdir()}, expected_stage3)
+        # Every partial module recorded for a failed document probe is on disk
+        # under the stage that produced it (Stage2 and, when reached, Stage3).
+        for stage_name in ("stage2", "stage3"):
+            st = self.manifest["stages"][stage_name]
+            if st["status"] == "not_run":
+                continue
+            doc_attempt = st["attempts"][0]
+            recorded = st.get("partial_modules") or doc_attempt.get("partial_modules") or []
+            for partial in recorded:
+                path = self.out / partial["path"]
+                self.assertTrue(path.is_file(), partial["path"])
+                self.assertEqual(path.parent.relative_to(self.out), Path(stage_name) / "partial_document")
+                self.assertEqual(_sha256(path.read_bytes()), partial["sha256"])
+                self.assertEqual(len(path.read_bytes()), partial["bytes"])
+                self.assertEqual(partial["wasm_validate"]["status"], "ok")
 
         resolved_out = self.out.resolve()
         resolved_root = ROOT.resolve()
@@ -386,9 +460,15 @@ class StageRunner(unittest.TestCase):
         self.assertTrue((out / "manifest.json").is_file())
         self.assertTrue((out / "report.md").is_file())
         self.assertEqual(json.loads((out / "manifest.json").read_text(encoding="utf-8")), manifest)
+        # The contract stays "0 iff success, 1 for a recorded failure"; the
+        # achieved baseline is full success, so the real CLI must exit 0.
         self.assertEqual(proc.returncode, 0 if manifest["overall_status"] == "success" else 1)
         self.assertEqual(manifest["self_hosted"], manifest["overall_status"] == "success")
         self.assertGreaterEqual(_progress(manifest), REQUIRED_PROGRESS, _describe_progress(manifest))
+        self.assertEqual(manifest["overall_status"], "success")
+        self.assertIs(manifest["self_hosted"], True)
+        self.assertEqual(manifest["comparison"]["status"], "identical")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -521,6 +601,9 @@ class StageRunnerDoubles(unittest.TestCase):
         self.assertIn("status: **not_run**", report)
         self.assertIn("Stage2 failed at byte %d (`return x + 1`)" % FIXED_STAGE2_POS, report)
         self.assertEqual(json.loads((out / "manifest.json").read_text(encoding="utf-8")), manifest)
+        # A Stage2 regression ranks below the self-hosted success floor.
+        self.assertEqual(_progress(manifest), (1, FIXED_STAGE2_POS))
+        self.assertLess(_progress(manifest), REQUIRED_PROGRESS)
 
     def test_double_stage3_failure_reports_failed_at_stage3(self) -> None:
         answers = {
@@ -553,26 +636,57 @@ class StageRunnerDoubles(unittest.TestCase):
         report = (out / "report.md").read_text(encoding="utf-8")
         self.assertIn("overall_status: **failed_at_stage3**", report)
         self.assertIn("self_hosted: **false**", report)
+        # A Stage3 regression ranks below the self-hosted success floor.
+        self.assertEqual(_progress(manifest), (2, FIXED_STAGE3_POS))
+        self.assertLess(_progress(manifest), REQUIRED_PROGRESS)
 
     def test_double_stage2_document_probe_failure_still_allows_single_module_artifact(self) -> None:
+        # Mirrors the real Draft 09 state: the document probe fails (and leaves
+        # partial modules) while the single-module artifact succeeds for both
+        # Stage2 and Stage3.
         answers = {
             (FIXED_STAGE1, "smoke"): {"values": [4]},
-            (FIXED_STAGE1, "document"): {"error": 1, "position": FIXED_STAGE2_POS},
+            (FIXED_STAGE1, "document"): {
+                "error": 1,
+                "position": FIXED_STAGE2_POS,
+                "modules": {"op_rows": FIXED_PARTIAL, "op_at": FIXED_PARTIAL},
+            },
             (FIXED_STAGE1, "single_module"): {"binary": FIXED_COMPILER_A},
-            (FIXED_COMPILER_A, "document"): {"error": 1, "position": FIXED_STAGE2_POS},
+            (FIXED_COMPILER_A, "document"): {
+                "error": 1,
+                "position": FIXED_STAGE2_POS,
+                "modules": {"op_rows": FIXED_PARTIAL, "op_at": FIXED_PARTIAL},
+            },
             (FIXED_COMPILER_A, "single_module"): {"binary": FIXED_COMPILER_A},
             (FIXED_COMPILER_A, "smoke"): {"values": [4]},
         }
         out = self._out("document-probe-fails")
         manifest = _run_stages_with_double(out, answers)
         s2 = manifest["stages"]["stage2"]
+        s3 = manifest["stages"]["stage3"]
         self.assertEqual(s2["status"], "ok")
         self.assertIsNone(s2["first_failure"])
         self.assertIn("document probe failed", s2["note"])
-        self.assertEqual(manifest["stages"]["stage3"]["status"], "ok")
+        self.assertEqual(s2["attempts"][0]["status"], "failed")
+        self.assertEqual(s2["attempts"][1]["status"], "ok")
+        self.assertEqual([p["name"] for p in s2["partial_modules"]], ["op_rows", "op_at"])
+        self.assertEqual(s3["status"], "ok")
+        self.assertIn("document probe failed", s3["note"])
+        self.assertEqual([p["name"] for p in s3["attempts"][0]["partial_modules"]], ["op_rows", "op_at"])
         self.assertEqual(manifest["overall_status"], "success")
         self.assertIs(manifest["self_hosted"], True)
         self.assertEqual(manifest["comparison"]["status"], "identical")
+        # The stage directories hold both the single-module artifact and the
+        # document probe's partial evidence; the old expectation only allowed
+        # partial_document when the stage itself failed.
+        for name in ("stage2", "stage3"):
+            self.assertEqual({p.name for p in (out / name).iterdir()}, {f"{name}.wasm", "partial_document"})
+            self.assertEqual(
+                sorted(p.name for p in (out / name / "partial_document").iterdir()),
+                ["op_at.wasm", "op_rows.wasm"],
+            )
+        self.assertEqual(_progress(manifest), (4, 0))
+        self.assertGreaterEqual(_progress(manifest), REQUIRED_PROGRESS)
 
     def test_double_byte_mismatch_is_not_self_hosted(self) -> None:
         answers = {
@@ -598,6 +712,10 @@ class StageRunnerDoubles(unittest.TestCase):
         })
         self.assertEqual(manifest["first_byte_mismatch"], comparison["first_difference"])
         self.assertIsNone(manifest["first_failure"])
+        # Both stages produced an artifact, but a byte mismatch is not success:
+        # rank (3, 0) is below the (4, 0) self-hosted floor.
+        self.assertEqual(_progress(manifest), (3, 0))
+        self.assertLess(_progress(manifest), REQUIRED_PROGRESS)
 
     def test_double_success_only_when_stage2_and_stage3_are_identical(self) -> None:
         answers = {
@@ -625,6 +743,94 @@ class StageRunnerDoubles(unittest.TestCase):
         report = (out / "report.md").read_text(encoding="utf-8")
         self.assertIn("overall_status: **success**", report)
         self.assertIn("self_hosted: **true**", report)
+        self.assertEqual(_progress(manifest), (4, 0))
+        self.assertGreaterEqual(_progress(manifest), REQUIRED_PROGRESS)
+
+    def test_progress_floor_rejects_stage2_stage3_regressions_and_byte_mismatch(self) -> None:
+        """The floor is the achieved self-hosted success; anything less is below it."""
+
+        def artifact(name: str, validate: str = "ok") -> dict:
+            return {"path": f"{name}/{name}.wasm", "wasm_validate": {"status": validate}}
+
+        def success_manifest() -> dict:
+            return {
+                "overall_status": "success",
+                "self_hosted": True,
+                "stages": {
+                    "stage1": {"status": "ok", "artifact": artifact("stage1"), "first_failure": None},
+                    "stage2": {"status": "ok", "artifact": artifact("stage2"), "first_failure": None},
+                    "stage3": {"status": "ok", "artifact": artifact("stage3"), "first_failure": None},
+                },
+                "comparison": {"status": "identical"},
+            }
+
+        baseline = success_manifest()
+        self.assertEqual(_progress(baseline), (4, 0))
+        self.assertGreaterEqual(_progress(baseline), REQUIRED_PROGRESS)
+        self.assertEqual(REQUIRED_PROGRESS, (4, 0))
+
+        regressions = {}
+        # Stage2 regressed to a compile error (even the old byte 1131 stop).
+        m = success_manifest()
+        m["overall_status"] = "failed_at_stage2"
+        m["self_hosted"] = False
+        m["stages"]["stage2"] = {"status": "failed", "artifact": None, "first_failure": {"position": 1131}}
+        m["stages"]["stage3"] = {"status": "not_run", "artifact": None, "first_failure": None}
+        m["comparison"] = {"status": "not_run"}
+        regressions["stage2_failed_at_1131"] = (m, (1, 1131))
+        # Stage2 not produced because Stage1 regressed.
+        m = success_manifest()
+        m["overall_status"] = "failed_at_stage1"
+        m["self_hosted"] = False
+        m["stages"]["stage1"] = {"status": "failed", "artifact": None, "first_failure": {"kind": "c0_compile_error"}}
+        m["stages"]["stage2"] = {"status": "not_run", "artifact": None, "first_failure": None}
+        m["stages"]["stage3"] = {"status": "not_run", "artifact": None, "first_failure": None}
+        m["comparison"] = {"status": "not_run"}
+        regressions["stage1_failed"] = (m, (0, 0))
+        # Stage3 regressed to a compile error after Stage2 succeeded.
+        m = success_manifest()
+        m["overall_status"] = "failed_at_stage3"
+        m["self_hosted"] = False
+        m["stages"]["stage3"] = {"status": "failed", "artifact": None, "first_failure": {"position": 2000}}
+        m["comparison"] = {"status": "not_run"}
+        regressions["stage3_failed_at_2000"] = (m, (2, 2000))
+        # Both artifacts exist but differ: not self-hosted.
+        m = success_manifest()
+        m["overall_status"] = "stage2_stage3_mismatch"
+        m["self_hosted"] = False
+        m["comparison"] = {"status": "different", "first_difference": {"offset": 0}}
+        regressions["byte_mismatch"] = (m, (3, 0))
+        # Validation failed / incomplete on any artifact.
+        m = success_manifest()
+        m["overall_status"] = "validation_failed"
+        m["self_hosted"] = False
+        m["stages"]["stage3"]["artifact"] = artifact("stage3", "failed")
+        regressions["validation_failed"] = (m, (3, 0))
+        m = success_manifest()
+        m["overall_status"] = "validation_incomplete"
+        m["self_hosted"] = False
+        m["stages"]["stage2"]["artifact"] = artifact("stage2", "not_run")
+        regressions["validation_incomplete"] = (m, (3, 0))
+        # A false self_hosted claim over a non-success overall status.
+        m = success_manifest()
+        m["overall_status"] = "validation_incomplete"
+        regressions["false_self_hosted"] = (m, (3, 0))
+        # Stage3 silently not run although Stage2 succeeded.
+        m = success_manifest()
+        m["overall_status"] = "failed_at_stage3"
+        m["self_hosted"] = False
+        m["stages"]["stage3"] = {"status": "not_run", "artifact": None, "first_failure": None}
+        m["comparison"] = {"status": "not_run"}
+        regressions["stage3_not_run"] = (m, (2, 0))
+
+        for label, (manifest, expected_rank) in regressions.items():
+            with self.subTest(regression=label):
+                self.assertEqual(_progress(manifest), expected_rank)
+                self.assertLess(
+                    _progress(manifest),
+                    REQUIRED_PROGRESS,
+                    "%s must fail the self-hosted success floor" % label,
+                )
 
     def test_double_stage1_smoke_failure_blocks_later_stages(self) -> None:
         answers = {

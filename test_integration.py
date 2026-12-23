@@ -105,23 +105,31 @@ class Bootstrap(unittest.TestCase):
         s = bootstrap.compiler_source()
         first = 'fn a()->u32{return 9}'
         second = 'fn b(a:u32,b:u32)->u32{return b+a*2}'
-        multi, zero, pair, dup, result = bootstrap.run([
+        multi, zero, pair, dup, document_result, single_result = bootstrap.run([
             dict(source='// test\n'+first+'\n'+second, document=True),
             dict(source=first, xs=[[]]), dict(source=second, xs=[[3, 5]]),
-            dict(source=first+'\n'+first, document=True), dict(source=s, document=True)])
+            dict(source=first+'\n'+first, document=True),
+            dict(source=s, document=True), dict(source=s, xs=[])])
         self.assertEqual(multi['modules'], dict(a=zero['binary'], b=pair['binary']))
         self.assertEqual(zero['values'] + pair['values'], [9, 11])
         self.assertEqual(dup['error'], 5)
-        for binary in [*multi['modules'].values(), *result['modules'].values()]:
+        for binary in [*multi['modules'].values(), *document_result['modules'].values()]:
             validate(binary)
-        # Draft 09: op_rows and op_at are compiled; the next gap is the first
-        # `for` loop.  Keep the reached minimum explicit so a regression fails.
-        self.assertEqual(list(result['modules']), ['op_rows', 'op_at'])
-        self.assertEqual(result['error'], 1)
-        self.assertGreater(result['position'], s.index('if col == 0'))
-        self.assertEqual(result['position'], s.index('for row in 0..op_rows()'))
-        print('I04 NOT SELF-HOSTED: op_rows and op_at compiled; first failure byte', result['position'],
-              repr(s[result['position']:].splitlines()[0]), 'Stage 2/3 NOT RUN')
+        # Draft 09: the single-module compiler accepts the whole S.  The
+        # document driver still compiles declarations independently, so its
+        # first failure is now the cross-declaration call to op_rows.
+        self.assertEqual(list(document_result['modules']), ['op_rows', 'op_at'])
+        self.assertEqual(document_result['error'], 3)
+        self.assertGreater(document_result['position'], s.index('if col == 0'))
+        self.assertEqual(document_result['position'], s.index('op_rows()', s.index('for row in')))
+        self.assertNotIn('error', single_result)
+        validate(single_result['binary'])
+        names = [item['name'] for item in single_result['functions']]
+        self.assertEqual(names[:3], ['op_rows', 'op_at', 'meaning_of'])
+        self.assertGreaterEqual(len(names), 39)
+        print('I04 SELF-INPUT: single module compiled', len(single_result['binary']), 'bytes,',
+              len(names), 'functions; document driver stops at independent call byte',
+              document_result['position'])
 
     def test_I08_memory_export(self):
         s = 'fn memory(x:u32)->u32{return x}'
