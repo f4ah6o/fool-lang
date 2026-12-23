@@ -118,13 +118,27 @@ export class BrowserGpuCompiler {
     if (!adapter) {
       throw new Error('利用可能な WebGPU アダプタが見つかりませんでした。');
     }
-    const device = await adapter.requestDevice({ label: 'fool-gpu-compiler' });
+    const REQUIRED_STORAGE_BUFFERS = 15;
+    const supportedStorageBuffers = adapter.limits?.maxStorageBuffersPerShaderStage ?? 8;
+    if (supportedStorageBuffers < REQUIRED_STORAGE_BUFFERS) {
+      throw new Error(
+        `この WebGPU アダプタの maxStorageBuffersPerShaderStage は ${supportedStorageBuffers} です`
+        + `（parse / typecheck シェーダには ${REQUIRED_STORAGE_BUFFERS} 以上が必要です）。`,
+      );
+    }
+    const device = await adapter.requestDevice({
+      label: 'fool-gpu-compiler',
+      requiredLimits: {
+        maxStorageBuffersPerShaderStage: REQUIRED_STORAGE_BUFFERS,
+      },
+    });
     const rawInfo = adapter.info || (adapter.requestAdapterInfo ? await adapter.requestAdapterInfo() : {});
     const adapterInfo = {
       vendor: rawInfo.vendor || 'unknown',
       architecture: rawInfo.architecture || 'unknown',
       device: rawInfo.device || 'unknown',
       description: rawInfo.description || '',
+      maxStorageBuffersPerShaderStage: device.limits?.maxStorageBuffersPerShaderStage ?? REQUIRED_STORAGE_BUFFERS,
     };
     return new BrowserGpuCompiler(device, adapterInfo, shaderBundle);
   }
@@ -248,6 +262,7 @@ export class BrowserGpuCompiler {
 
     try {
       // ---- Phase 1: tokenize, scans, function boundary discovery ----
+      this.device.pushErrorScope('validation');
       let enc = this.device.createCommandEncoder({ label: 'phase1' });
       let cp = enc.beginComputePass();
       this._encode(
@@ -325,6 +340,10 @@ export class BrowserGpuCompiler {
       dispatches += 1;
       cp.end();
       this.device.queue.submit([enc.finish()]);
+      const phase1Err = await this.device.popErrorScope();
+      if (phase1Err) {
+        throw new Error(`WebGPU Phase 1 validation error: ${phase1Err.message}`);
+      }
 
       const metaVals = await this._readU32(metaBuf, 0, 8);
       const T = metaVals[0];
@@ -370,6 +389,7 @@ export class BrowserGpuCompiler {
       );
 
       // ---- Phase 2: parse, emit prefix IR, typecheck ----
+      this.device.pushErrorScope('validation');
       enc = this.device.createCommandEncoder({ label: 'phase2' });
       cp = enc.beginComputePass();
       this._encode(
@@ -399,6 +419,10 @@ export class BrowserGpuCompiler {
       dispatches += 1;
       cp.end();
       this.device.queue.submit([enc.finish()]);
+      const phase2Err = await this.device.popErrorScope();
+      if (phase2Err) {
+        throw new Error(`WebGPU Phase 2 validation error: ${phase2Err.message}`);
+      }
 
       const stateVals = await this._readU32(stateBuf, 0, Feff * C.STATE_FIELDS);
       const fResultVals = await this._readU32(fResultBuf, 0, Feff * C.FRESULT_FIELDS);
@@ -486,6 +510,7 @@ export class BrowserGpuCompiler {
         frameInfoBuf, moduleBuf,
       );
 
+      this.device.pushErrorScope('validation');
       enc = this.device.createCommandEncoder({ label: 'wasm_plan' });
       cp = enc.beginComputePass();
       let wasmDispatches = 0;
@@ -607,6 +632,10 @@ export class BrowserGpuCompiler {
 
       cp.end();
       this.device.queue.submit([enc.finish()]);
+      const phase3Err = await this.device.popErrorScope();
+      if (phase3Err) {
+        throw new Error(`WebGPU Phase 3 validation error: ${phase3Err.message}`);
+      }
 
       const frameInfo = await this._readU32(frameInfoBuf, 0, C.FRAME_INFO_FIELDS);
       const moduleSize = frameInfo[C.FRAME_MODULE_SIZE];
