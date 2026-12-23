@@ -928,7 +928,15 @@ var<private> err_code: u32;
 var<private> err_start: u32;
 var<private> err_end: u32;
 var<private> pos: u32;
+// Draft 12: definite-return analysis over the source structure (matches the
+// CPU driver's blockReturn).  ``ret_seen`` is only the audit bit "some return
+// statement was parsed" reported in cf_result; it is NOT the all-paths test.
 var<private> ret_seen: u32;
+// Whether the statement list currently being parsed has definitely returned
+// (a `return` was parsed in it, or a closed `if/else` whose both arms did).
+// A new block (function body, then arm, else arm, else-if arm, for body)
+// starts with blk_ret = 0.
+var<private> blk_ret: u32;
 
 var<private> locals: array<Local, 128>;
 var<private> nlocals: u32;
@@ -1284,6 +1292,9 @@ fn finish_for() {
   emit(0x0bu, 0u);
   emit(0x0bu, 0u);
   ptop -= 1u;
+  // Draft 12: a `for` never definitely returns (its body may run zero times),
+  // whatever the body did, so the enclosing block keeps falling through.
+  blk_ret = 0u;
 }
 
 fn parse_stmts() -> bool {
@@ -1291,6 +1302,14 @@ fn parse_stmts() -> bool {
     if (pos >= re) { return fail(1u, tstart(pos), tstart(pos)); }
     if (is_rbrace(pos)) { return true; }
     if (kw(pos, 4u)) { return true; }
+    // Draft 12 all-paths return analysis: a statement that starts while the
+    // current block has already definitely returned is unreachable.  The
+    // closing brace / else that ends the block was handled above and is fine.
+    // The diagnostic position is the first byte of the unreachable statement's
+    // first token (matching CPU driver d_compile_body: errPos = statement i).
+    if (blk_ret != 0u) {
+      return fail(6u, tstart(pos), tstart(pos));
+    }
     if (kw(pos, 2u)) {
       // let name: u32 = expr
       let let_tok = pos;
@@ -1315,6 +1334,7 @@ fn parse_stmts() -> bool {
       let idx = add_local(name_tok, name_tok, 1u, 0u);
       emit(0x21u, idx);
       if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+      // let does not return; blk_ret stays 0.
     } else if (kw(pos, 7u)) {
       // return expr
       let rtok = pos;
@@ -1325,6 +1345,8 @@ fn parse_stmts() -> bool {
       emit(0x0fu, 0u);
       ret_seen = 1u;
       if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+      // A return statement makes the rest of its block unreachable.
+      blk_ret = 1u;
     } else if (kw(pos, 3u)) {
       // if cond { ... } [else ...]
       let itok = pos;
@@ -1339,6 +1361,11 @@ fn parse_stmts() -> bool {
       if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
       pf[ptop] = PFrame(2u, 0u, base, 0u, 0u, 0u);
       ptop += 1u;
+      // The then arm is a fresh block: its own blk_ret starts at 0.  When
+      // the if closes, run_blocks computes blk_ret for the enclosing block
+      // from the arm results: `if` without else never definitely returns;
+      // `if/else` definitely returns iff both arms do.
+      blk_ret = 0u;
     } else if (kw(pos, 5u)) {
       // for i in lo..hi { ... }
       let ftok = pos;
@@ -1385,6 +1412,10 @@ fn parse_stmts() -> bool {
       if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
       pf[ptop] = PFrame(3u, 0u, base, 0u, iidx, 0u);
       ptop += 1u;
+      // The loop body is a fresh block.  A `for` never definitely returns
+      // (zero-iteration path): finish_for resets blk_ret to 0 for the
+      // enclosing block regardless of the body's result.
+      blk_ret = 0u;
     } else if (tok_kind[pos] == 1u && !is_reserved(pos)) {
       // assignment name = expr
       let name_tok = pos;
@@ -1405,57 +1436,149 @@ fn parse_stmts() -> bool {
   return true;
 }
 
-// Execute statement blocks until the function body is finished (pos == re).
+// Execute statement blocks until the function body is finished.
 // One flat loop: each pass parses one statement list, then resolves the
 // closing brace / else of the innermost frame.
+//
+// Frame kinds: 1 = function body (root frame, pushed here and never popped
+// before the end), 2 = if/else itself, 3 = for, 4 = the nested if of an
+// `else if`.  `ptop == 1` therefore means "in the function body"; an `if`
+// without else or a `for` closing just pops back to 1 and parsing continues
+// with the next statement of the same block.
+//
+// Draft 12 all-paths return analysis (mirrors the CPU driver's blockReturn):
+// * `blk_ret` is the definite-return result of the statement list that was
+//   just parsed (it ended at `}`, `else` or the function end).
+// * A `return` sets blk_ret = 1; parse_stmts rejects any statement that starts
+//   while blk_ret is already 1 (E0006 at that statement's first byte).
+// * `if c {A}` without else never definitely returns; `if c {A} else {B}`
+//   returns iff both A and B do; `for` never returns; `else if` is the nested
+//   if rule (a chain is pending only while an `else` follows the arm).
+// * The function body (root frame) must have blk_ret == 1 at its closing `}`,
+//   otherwise E0006 at the start byte of that `}`.
+//
+// If-frame fields (PFrame of kind 2, the if/else itself):
+//   phase 0: parsing the then arm.
+//   phase 1: parsing the else arm; else_end = the result of the arm that was
+//            saved when the else opened (the then arm, or the nested if's
+//            then arm when this else belongs to an `else if` chain).  The
+//            if's definite-return result is else_end AND the else arm's.
 fn run_blocks() -> bool {
+  pf[0] = PFrame(1u, 0u, 0u, 0u, 0u, 0u);
+  ptop = 1u;
+  blk_ret = 0u;
   var running = true;
   var okb = true;
   while (running && okb) {
     okb = parse_stmts();
     if (!okb) { running = false; }
-    else if (ptop == 0u) { running = false; }
     else {
       let fr = pf[ptop - 1u];
       let kind = fr.kind;
       if (pos < re && is_rbrace(pos)) {
-        if (kind == 3u) {
+        if (kind == 1u) {
+          // Function body closing brace (the root frame's statement list
+          // only stops at its own `}`).  The body must definitely return.
+          if (ptop != 1u) { okb = fail(1u, tstart(pos), tstart(pos)); }
+          else if (blk_ret == 0u) { okb = fail(6u, tstart(pos), tstart(pos)); }
+          else { pos += 1u; }
+          running = false;
+        } else if (kind == 3u) {
+          // End of a `for` body: finish_for emits the back-edge and clears
+          // blk_ret (a loop may run zero times, so it never definitely returns).
           finish_for();
           pos += 1u;
-        } else if (kind == 2u) {
+        } else if (kind == 2u && fr.phase == 0u) {
+          // End of the then arm.  `blk_ret` is the arm's own result.
+          let arm_ret = blk_ret;
           let after = pos + 1u;
           if (after < re && kw(after, 4u)) {
             emit(0x05u, 0u);
             let nxt = after + 1u;
             if (nxt < re && is_lbrace(nxt)) {
-              pf[ptop - 1u] = PFrame(2u, 1u, nxt, 0u, 0u, 0u);
+              // else { ... }: fresh block; the then arm's result is saved in
+              // the frame (else_end field) and combined at the else's `}`.
+              pf[ptop - 1u].phase = 1u;
+              pf[ptop - 1u].base = nxt;
+              pf[ptop - 1u].else_end = arm_ret;
+              pf[ptop - 1u].saved_count = 0u;
               pos = nxt + 1u;
+              blk_ret = 0u;
             } else {
-              okb = else_if_tail(nxt);
+              okb = else_if_tail(nxt, arm_ret);
             }
           } else {
+            // if without else: the implicit else falls through, so the `if`
+            // statement never definitely returns.
             emit(0x0bu, 0u);
             ptop -= 1u;
             pos += 1u;
+            blk_ret = 0u;
           }
         } else if (kind == 4u) {
-          emit(0x0bu, 0u);
+          // End of an `else if` arm.  This frame is the nested `if` that is
+          // the else of the enclosing `if` (whose frame is just below it).
+          // blk_ret is the nested if's own result (both of its arms returned).
+          // If no `else` follows, the nested if does not definitely return,
+          // so neither does the enclosing else: close the enclosing frame too.
+          let nested_ret = blk_ret;
+          let after = pos + 1u;
+          // Close the `else if` arm's block.  If an `else` follows it belongs
+          // to the nested if (the `else` of the outer if): emit `else` before
+          // closing the nested if with its second `end`.
           emit(0x0bu, 0u);
           ptop -= 1u;
           pos += 1u;
+          if (after < re && kw(after, 4u)) {
+            emit(0x05u, 0u);
+            let nxt = after + 1u;
+            if (nxt < re && is_lbrace(nxt)) {
+              // `else if c {A} else {B}`: the nested if returns iff the
+              // `else if` arm (nested_ret) and this else arm both return.
+              pf[ptop - 1u].phase = 1u;
+              pf[ptop - 1u].base = nxt;
+              pf[ptop - 1u].else_end = nested_ret;
+              pf[ptop - 1u].saved_count = 1u;
+              pos = nxt + 1u;
+              blk_ret = 0u;
+            } else {
+              okb = else_if_tail(nxt, nested_ret);
+            }
+          } else {
+            // Nested if without else: the enclosing else falls through.
+            emit(0x0bu, 0u);
+            emit(0x0bu, 0u);
+            ptop -= 1u;
+            blk_ret = 0u;
+          }
+        } else if (kind == 2u) {
+          // End of an `else { ... }` arm (phase 1).  The if definitely
+          // returns iff the saved arm result and this else arm both do.
+          let else_ret = blk_ret;
+          emit(0x0bu, 0u);
+          ptop -= 1u;
+          pos += 1u;
+          if (fr.else_end != 0u && else_ret != 0u) { blk_ret = 1u; } else { blk_ret = 0u; }
+        } else {
+          okb = fail(1u, tstart(pos), tstart(pos));
         }
       } else if (kw(pos, 4u)) {
         // 'else' reached with the then-branch ending in a statement: the
         // else must belong to this if frame.
-        if (kind == 2u) {
+        if (kind == 2u && fr.phase == 0u) {
+          let arm_ret = blk_ret;
           let after = pos + 1u;
           if (after < re && is_lbrace(after)) {
             emit(0x05u, 0u);
-            pf[ptop - 1u] = PFrame(2u, 1u, after, 0u, 0u, 0u);
+            pf[ptop - 1u].phase = 1u;
+            pf[ptop - 1u].base = after;
+            pf[ptop - 1u].else_end = arm_ret;
+            pf[ptop - 1u].saved_count = 0u;
             pos = after + 1u;
+            blk_ret = 0u;
           } else {
             emit(0x05u, 0u);
-            okb = else_if_tail(after);
+            okb = else_if_tail(after, arm_ret);
           }
         } else {
           okb = fail(1u, tstart(pos), tstart(pos));
@@ -1470,7 +1593,11 @@ fn run_blocks() -> bool {
 
 // Handle 'else if cond { ... }' after an 'else': emits the nested if opcode,
 // parses the condition expression and opens a frame for the nested branch.
-fn else_if_tail(nxt: u32) -> bool {
+// `arm_ret` is the result of the arm that just closed (the outer then arm for
+// the first `else if`, or the previous `else if` arm's result); it is saved
+// in the enclosing if frame's else_end field and combined when the nested if
+// closes.
+fn else_if_tail(nxt: u32, arm_ret: u32) -> bool {
   if (!(nxt < re && kw(nxt, 3u))) { return fail(1u, tstart(nxt), tstart(nxt)); }
   emit(0x04u, 0x40u);
   pos = nxt + 1u;
@@ -1479,9 +1606,11 @@ fn else_if_tail(nxt: u32) -> bool {
   if (ty != 2u) { return fail(2u, tstart(nxt), tend(nxt)); }
   if (pos >= re || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
   if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
-  pf[ptop] = PFrame(4u, 1u, pos, 0u, 0u, 0u);
+  pf[ptop] = PFrame(4u, 1u, pos, arm_ret, 0u, 0u);
   ptop += 1u;
   pos += 1u;
+  // The `else if` arm is a fresh block.
+  blk_ret = 0u;
   return true;
 }
 
@@ -1498,6 +1627,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   L = gmeta[2];
   err_code = 0u; err_start = 0u; err_end = 0u;
   ret_seen = 0u;
+  blk_ret = 0u;
   out_n = 0u; ptop = 0u; nnodes = 0u; vtop = 0u; eftop = 0u;
   locals_reset();
   var name_tok = 0u;
@@ -1574,12 +1704,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (ok) {
     ok = run_blocks();
     if (ok) {
-      if (pos >= re || !is_rbrace(pos)) { ok = fail(1u, tstart(pos), tstart(pos)); }
-      else {
-        pos += 1u;
-        if (pos < re) { ok = fail(1u, tok_start[pos], tok_end[pos]); }
-        else if (ret_seen == 0u) { ok = fail(1u, tstart(pos), tstart(pos)); }
-      }
+      // run_blocks consumed the function body's closing brace (the root
+      // frame's `}`); nothing may follow it in the function region.
+      if (pos < re) { ok = fail(1u, tok_start[pos], tok_end[pos]); }
     }
   }
   if (ok) {
@@ -1606,7 +1733,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     st = 1u;
     if (err_code == 2u) { st = 3u; }
     else if (err_code == 3u || err_code == 4u) { st = 2u; }
-    if (err_code != 4u) { err_code = st; }
+    // err_code keeps the parser error class (1..7) for the diagnostic table
+    // CF_DIAG_CODES (1 E0001 ... 6 E0006 ...); it must NOT be overwritten by
+    // the coarse state `st`.  `st` is only the ok/unsupported/rejected flag.
+    if (err_code == 0u) { err_code = st; }
     cf_diags[(gmeta[5] + f) * 3u] = err_code;
     cf_diags[(gmeta[5] + f) * 3u + 1u] = err_start;
     cf_diags[(gmeta[5] + f) * 3u + 2u] = err_end;
