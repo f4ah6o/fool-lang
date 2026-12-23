@@ -1,0 +1,1094 @@
+{
+  "generated": "2026-12-23T19:16:13+09:00",
+  "task": "Draft 12 task E: next real source (bootstrap/lexer.fool) and parallelism/wall-clock measurements",
+  "environment": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.18",
+    "wgpu": "0.33.0",
+    "numpy": "2.5.5",
+    "node": "v26.15.1",
+    "wasm_validate": "1.0.42"
+  },
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "device": "Apple M4",
+    "description": "",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 0,
+    "device_id": 0,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Metal"
+  },
+  "real_gpu": true,
+  "engine_init_ms": 302.8455,
+  "rules_load_ms": 0.002,
+  "rules": {
+    "ops": [
+      [
+        43,
+        10,
+        0,
+        1
+      ],
+      [
+        42,
+        20,
+        0,
+        2
+      ]
+    ],
+    "types": [
+      [
+        1,
+        1,
+        1,
+        1
+      ],
+      [
+        2,
+        1,
+        1,
+        1
+      ]
+    ]
+  },
+  "measurement_note": "Host wall-clock via time.perf_counter_ns on a real integrated GPU (wgpu Metal). No GPU hardware timestamps. 'upload_init_encode_submit' is the time of queue.submit calls (encode + submission, not GPU completion); 'readback' is the time of engine._read calls (GPU wait + map/transfer, including wait for completion). The frontend was split by wrapping queue.submit / engine._read on the single Engine instance; the encoder uses its own stage_ms (per-stage dispatch encode) plus the same wrappers. Warm = repeats after the first call, pipelines cached. No speedup is claimed.",
+  "program_modules": {
+    "program_ir": false,
+    "program_wasm": false,
+    "program_ir_error": "skipped (--no-program)",
+    "program_wasm_error": "not exercised (--no-program run)",
+    "program_ir_bytes": null,
+    "program_ir_sha256": null,
+    "program_wasm_bytes": 56773,
+    "program_wasm_sha256": "d757184802c2b6e5f6db3982e9bd7920e8d74211b8d03aff5a57ba569c2a6432"
+  },
+  "lexer_inventory": {
+    "file": "bootstrap/lexer.fool",
+    "bytes": 3102,
+    "sha256": "da02e561872139444aa50b92490f254c1e49d65fae7ba0cddb9d1eab3f4a63e0",
+    "lines": 124,
+    "functions": {
+      "digit": {
+        "line": 2,
+        "if": 1,
+        "else": 0,
+        "for": 0,
+        "let": 0,
+        "return": 2,
+        "len": 0,
+        "index": 0,
+        "calls": [
+          "digit"
+        ],
+        "bool_ret": 1,
+        "bool_param": 0,
+        "array_param": 0,
+        "true": 0,
+        "false": 1
+      },
+      "letter": {
+        "line": 7,
+        "if": 4,
+        "else": 0,
+        "for": 0,
+        "let": 0,
+        "return": 5,
+        "len": 0,
+        "index": 0,
+        "calls": [
+          "letter"
+        ],
+        "bool_ret": 1,
+        "bool_param": 0,
+        "array_param": 0,
+        "true": 2,
+        "false": 2
+      },
+      "word": {
+        "line": 15,
+        "if": 1,
+        "else": 0,
+        "for": 0,
+        "let": 0,
+        "return": 2,
+        "len": 0,
+        "index": 0,
+        "calls": [
+          "word",
+          "digit",
+          "letter"
+        ],
+        "bool_ret": 1,
+        "bool_param": 0,
+        "array_param": 0,
+        "true": 1,
+        "false": 0
+      },
+      "resume_at": {
+        "line": 21,
+        "if": 5,
+        "else": 0,
+        "for": 1,
+        "let": 0,
+        "return": 6,
+        "len": 3,
+        "index": 4,
+        "calls": [
+          "resume_at",
+          "if",
+          "len",
+          "in"
+        ],
+        "bool_ret": 0,
+        "bool_param": 0,
+        "array_param": 1,
+        "true": 0,
+        "false": 0
+      },
+      "token_end": {
+        "line": 32,
+        "if": 44,
+        "else": 0,
+        "for": 1,
+        "let": 3,
+        "return": 24,
+        "len": 10,
+        "index": 11,
+        "calls": [
+          "token_end",
+          "word",
+          "len"
+        ],
+        "bool_ret": 0,
+        "bool_param": 0,
+        "array_param": 1,
+        "true": 0,
+        "false": 1
+      },
+      "op_index": {
+        "line": 82,
+        "if": 1,
+        "else": 0,
+        "for": 1,
+        "let": 0,
+        "return": 2,
+        "len": 0,
+        "index": 0,
+        "calls": [
+          "op_index",
+          "op_rows",
+          "op_at"
+        ],
+        "bool_ret": 0,
+        "bool_param": 0,
+        "array_param": 0,
+        "true": 0,
+        "false": 0
+      },
+      "token_kind": {
+        "line": 89,
+        "if": 18,
+        "else": 0,
+        "for": 1,
+        "let": 1,
+        "return": 19,
+        "len": 0,
+        "index": 2,
+        "calls": [
+          "token_kind",
+          "letter",
+          "digit",
+          "if",
+          "op_index"
+        ],
+        "bool_ret": 0,
+        "bool_param": 0,
+        "array_param": 1,
+        "true": 0,
+        "false": 1
+      },
+      "decimal": {
+        "line": 114,
+        "if": 4,
+        "else": 0,
+        "for": 1,
+        "let": 2,
+        "return": 4,
+        "len": 0,
+        "index": 1,
+        "calls": [
+          "decimal"
+        ],
+        "bool_ret": 0,
+        "bool_param": 1,
+        "array_param": 1,
+        "true": 0,
+        "false": 0
+      }
+    },
+    "operator_token_counts": {
+      "-": 8,
+      ">": 11,
+      "<": 11,
+      "<=": 3,
+      "==": 52,
+      "!=": 3,
+      "+": 18,
+      ">=": 1,
+      "<<": 2
+    },
+    "keywords": {
+      "fn": 8,
+      "if": 78,
+      "else": 0,
+      "for": 5,
+      "while": 0,
+      "let": 6,
+      "return": 64,
+      "true": 3,
+      "false": 5,
+      "bool": 4
+    },
+    "len_calls": 13,
+    "index_sites": 18,
+    "array_params": 4,
+    "bool_return_fns": [
+      "digit",
+      "letter",
+      "word"
+    ],
+    "array_fns": [
+      "resume_at",
+      "token_end",
+      "token_kind",
+      "decimal"
+    ],
+    "comment_lines": 2
+  },
+  "dependency_closure": {
+    "lexer_needed_lexer_decls": [
+      "digit",
+      "letter",
+      "word",
+      "resume_at",
+      "token_end",
+      "op_index",
+      "token_kind",
+      "decimal"
+    ],
+    "rules_needed_decls": [
+      "op_rows",
+      "op_at"
+    ]
+  },
+  "sources": {
+    "v1_fool_full": {
+      "file": "language/v1.fool",
+      "kind": "real unmodified",
+      "bytes": 2468,
+      "sha256": "8ca850f002a3f210d825ba1c86a2f58e3d5d81aa1e1e6c7101f3d2bbb7e43730"
+    },
+    "lexer_fool_unmodified": {
+      "file": "bootstrap/lexer.fool",
+      "kind": "real unmodified",
+      "bytes": 3102,
+      "sha256": "da02e561872139444aa50b92490f254c1e49d65fae7ba0cddb9d1eab3f4a63e0"
+    },
+    "lexer_plus_v1_rules_closure": {
+      "file": "language/v1.fool[:op_at] + bootstrap/lexer.fool",
+      "kind": "real unmodified declarations, dependency closure in source order",
+      "bytes": 4085,
+      "sha256": "ef03d83d96f7e536219c55a708670487386b290f6efd6f18f18b0a9a0986b18b"
+    }
+  },
+  "program_path_results": {
+    "v1_fool_full": {
+      "unavailable": "Draft 12 program path not callable during this run (see program_path_attempts); Draft 11 result below"
+    },
+    "lexer_fool_unmodified": {
+      "unavailable": "same"
+    },
+    "lexer_plus_v1_rules_closure": {
+      "unavailable": "same"
+    }
+  },
+  "draft11_control_path_results": {
+    "v1_fool_full": {
+      "frontend_status": "unsupported",
+      "frontend_wall_ms": 21491.4108,
+      "frontend_timings_ms": null,
+      "frontend_dispatches": 58,
+      "diagnostics": [
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 1131,
+          "end": 1138,
+          "args": []
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 1832,
+          "end": 1841,
+          "args": []
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 2439,
+          "end": 2444,
+          "args": []
+        }
+      ],
+      "encoder": null
+    },
+    "lexer_fool_unmodified": {
+      "frontend_status": "unsupported",
+      "frontend_wall_ms": 244.0855,
+      "frontend_timings_ms": null,
+      "frontend_dispatches": 58,
+      "diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 90,
+          "end": 94,
+          "args": []
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 167,
+          "end": 171,
+          "args": []
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 330,
+          "end": 334,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 474,
+          "end": 474,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 726,
+          "end": 726,
+          "args": []
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 2122,
+          "end": 2129,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 2214,
+          "end": 2214,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 2826,
+          "end": 2826,
+          "args": []
+        }
+      ],
+      "encoder": null
+    },
+    "lexer_plus_v1_rules_closure": {
+      "frontend_status": "unsupported",
+      "frontend_wall_ms": 1258.5138,
+      "frontend_timings_ms": null,
+      "frontend_dispatches": 58,
+      "diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1073,
+          "end": 1077,
+          "args": []
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1150,
+          "end": 1154,
+          "args": []
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1313,
+          "end": 1317,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 1457,
+          "end": 1457,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 1709,
+          "end": 1709,
+          "args": []
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 3105,
+          "end": 3112,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 3197,
+          "end": 3197,
+          "args": []
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 3809,
+          "end": 3809,
+          "args": []
+        }
+      ],
+      "encoder": null
+    }
+  },
+  "counterexamples": {
+    "c1_array_param": {
+      "text": "fn f(s: [u32], i: u32) -> u32 { return s[i] }",
+      "draft11_status": "rejected",
+      "draft11_diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 8,
+          "end": 8,
+          "args": [],
+          "text": ""
+        }
+      ]
+    },
+    "c2_len": {
+      "text": "fn f(s: [u32]) -> u32 { return len(s) }",
+      "draft11_status": "rejected",
+      "draft11_diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 8,
+          "end": 8,
+          "args": [],
+          "text": ""
+        }
+      ]
+    },
+    "c3_index_only": {
+      "text": "fn f(s: u32, i: u32) -> u32 { return s[i] }",
+      "draft11_status": "rejected",
+      "draft11_diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 38,
+          "end": 39,
+          "args": [],
+          "text": "["
+        }
+      ]
+    },
+    "c4_bool_param": {
+      "text": "fn f(x: bool) -> u32 { return 1 }",
+      "draft11_status": "unsupported",
+      "draft11_diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 8,
+          "end": 12,
+          "args": [],
+          "text": "bool"
+        }
+      ]
+    },
+    "c5_call_u32": {
+      "text": "fn g(x: u32) -> u32 { return x + 1 } fn f(x: u32) -> u32 { return g(x) }",
+      "draft11_status": "unsupported",
+      "draft11_diagnostics": [
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 66,
+          "end": 67,
+          "args": [],
+          "text": "g"
+        }
+      ]
+    },
+    "c6_for_len": {
+      "text": "fn f(s: [u32]) -> u32 { let n: u32 = 0 for j in 0..len(s) { n = n + 1 } return n }",
+      "draft11_status": "rejected",
+      "draft11_diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 8,
+          "end": 8,
+          "args": [],
+          "text": ""
+        }
+      ]
+    },
+    "c7_bool_return": {
+      "text": "fn f(x: u32) -> bool { return x == 1 }",
+      "draft11_status": "unsupported",
+      "draft11_diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 16,
+          "end": 20,
+          "args": [],
+          "text": "bool"
+        }
+      ]
+    },
+    "c8_lexer_digit_only": {
+      "text": "fn digit(c: u32) -> bool { if c < 48 { return false } return c <= 57 }",
+      "draft11_status": "unsupported",
+      "draft11_diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 20,
+          "end": 24,
+          "args": [],
+          "text": "bool"
+        }
+      ]
+    },
+    "c9_lexer_resume_at": {
+      "text": "fn resume_at(s: [u32], i: u32) -> u32 { if s[i] != 47 { return i } return i }",
+      "draft11_status": "rejected",
+      "draft11_diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 16,
+          "end": 16,
+          "args": [],
+          "text": ""
+        }
+      ]
+    }
+  },
+  "timings_program_path": {},
+  "timings_draft11_control_path": {
+    "many_functions_8_v1_style_synthetic": {
+      "cold": {
+        "frontend_status": "ok",
+        "frontend_wall_ms": 422.2922,
+        "frontend_timings_ms": null,
+        "frontend_dispatches": 46,
+        "diagnostics": [],
+        "encoder": {
+          "status": "ok",
+          "module_size": 240,
+          "module_sha256": "e68d2c0eaf5058c974dd1d1ba7a69fc855ae6bc190e2693978bae273b938d0ec",
+          "dispatches": 20,
+          "stage_ms": {
+            "control_ops": 24.829167,
+            "scan_u32": 0.103083,
+            "control_offsets": 12.635709,
+            "control_totals": 15.023292,
+            "control_bytes": 19.262708,
+            "scan_body_entries": 0.052958,
+            "control_frame_plan": 40.221625,
+            "scan_export_entries": 0.057125,
+            "control_frame_functions": 20.413083,
+            "control_frame_bodies": 15.67625,
+            "submit": 0.160333,
+            "total_encode": 148.464792
+          },
+          "encoder_wall_ms": 304.6647
+        },
+        "total_wall_ms": 726.9784
+      },
+      "warm_total_ms": {
+        "n": 3,
+        "min": 259.5224,
+        "median": 713.3473,
+        "max": 871.0906,
+        "samples": [
+          713.3473,
+          871.0906,
+          259.5224
+        ]
+      },
+      "frontend_status": "ok"
+    },
+    "one_large_function_64_lets": {
+      "cold": {
+        "frontend_status": "ok",
+        "frontend_wall_ms": 208.1277,
+        "frontend_timings_ms": null,
+        "frontend_dispatches": 54,
+        "diagnostics": [],
+        "encoder": {
+          "status": "ok",
+          "module_size": 505,
+          "module_sha256": "ce3c674757436139c6682697e1961584f72180bc1bae348f6da50383534a1e29",
+          "dispatches": 16,
+          "stage_ms": {
+            "control_ops": 0.052208,
+            "scan_u32": 0.113958,
+            "control_offsets": 0.015833,
+            "control_totals": 0.02525,
+            "control_bytes": 0.016583,
+            "scan_body_entries": 0.000708,
+            "control_frame_plan": 0.02325,
+            "scan_export_entries": 0.000209,
+            "control_frame_functions": 0.022833,
+            "control_frame_bodies": 0.025667,
+            "submit": 0.098958,
+            "total_encode": 0.412291
+          },
+          "encoder_wall_ms": 151.4587
+        },
+        "total_wall_ms": 359.5919
+      },
+      "warm_total_ms": {
+        "n": 3,
+        "min": 276.7488,
+        "median": 1095.957,
+        "max": 1148.2733,
+        "samples": [
+          1148.2733,
+          1095.957,
+          276.7488
+        ]
+      },
+      "frontend_status": "ok"
+    },
+    "many_functions_64_independent": {
+      "cold": {
+        "frontend_status": "ok",
+        "frontend_wall_ms": 214.9341,
+        "frontend_timings_ms": null,
+        "frontend_dispatches": 58,
+        "diagnostics": [],
+        "encoder": {
+          "status": "ok",
+          "module_size": 1497,
+          "module_sha256": "ea3cfcd39693ffdb39e971319a94d453b23625ae664ff6ffbe3f3f78623434b0",
+          "dispatches": 29,
+          "stage_ms": {
+            "control_ops": 0.089791,
+            "scan_u32": 0.29575,
+            "control_offsets": 0.032083,
+            "control_totals": 0.053125,
+            "control_bytes": 0.035292,
+            "scan_body_entries": 0.14675,
+            "control_frame_plan": 0.046834,
+            "scan_export_entries": 0.144958,
+            "control_frame_functions": 0.049875,
+            "control_frame_bodies": 0.055083,
+            "submit": 0.168084,
+            "total_encode": 1.145416
+          },
+          "encoder_wall_ms": 203.391
+        },
+        "total_wall_ms": 418.3313
+      },
+      "warm_total_ms": {
+        "n": 3,
+        "min": 250.3694,
+        "median": 252.398,
+        "max": 1165.7706,
+        "samples": [
+          252.398,
+          250.3694,
+          1165.7706
+        ]
+      },
+      "frontend_status": "ok"
+    },
+    "many_functions_128_independent": {
+      "cold": {
+        "frontend_status": "ok",
+        "frontend_wall_ms": 873.0185,
+        "frontend_timings_ms": null,
+        "frontend_dispatches": 62,
+        "diagnostics": [],
+        "encoder": {
+          "status": "ok",
+          "module_size": 3385,
+          "module_sha256": "881a0cbbb2d58e5bdb1619093628f354f7bffdccf727554e9d10fa2223ab1c36",
+          "dispatches": 32,
+          "stage_ms": {
+            "control_ops": 0.089209,
+            "scan_u32": 0.319708,
+            "control_offsets": 0.034417,
+            "control_totals": 0.056584,
+            "control_bytes": 0.037417,
+            "scan_body_entries": 0.178875,
+            "control_frame_plan": 0.050625,
+            "scan_export_entries": 0.173459,
+            "control_frame_functions": 0.052959,
+            "control_frame_bodies": 0.057667,
+            "submit": 0.219958,
+            "total_encode": 1.303875
+          },
+          "encoder_wall_ms": 694.8747
+        },
+        "total_wall_ms": 1567.9024
+      },
+      "warm_total_ms": {
+        "n": 3,
+        "min": 467.8151,
+        "median": 1123.8697,
+        "max": 25818.5206,
+        "samples": [
+          25818.5206,
+          1123.8697,
+          467.8151
+        ]
+      },
+      "frontend_status": "ok"
+    }
+  },
+  "cpu_stage1_baseline": {
+    "stage1_wasm_bytes": 56423,
+    "stage1_sha256": "5b8e231a24e0eb50e243db535b59a898d87a00a983364df4a2660c17aa4d468c",
+    "S_bytes": 324257,
+    "S_sha256": "c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446",
+    "stage1_build_and_load_ms": 3.2625,
+    "cases": {
+      "v1_fool_full": {
+        "abi_version": 2,
+        "input_ptr": 0,
+        "input_bytes": 2468,
+        "capacity": 59328,
+        "workspace_required": 59328,
+        "workspace_ptr": 2472,
+        "scratch_required": 953320,
+        "scratch_ptr": 61800,
+        "scratch_len": 953320,
+        "memory_before": 1048576,
+        "memory_after": 1048576,
+        "status": 0,
+        "ok": true,
+        "error": 0,
+        "error_name": null,
+        "position": 0,
+        "bytes": 1164,
+        "binary_bytes": 1164,
+        "binary_sha256": "3fb55f8cdbc931c04764b00682ddff0ff33bb6d2b7eb5d091ea536417e8b1f68",
+        "wall_ms": 66.2589
+      },
+      "lexer_fool_unmodified": {
+        "abi_version": 2,
+        "input_ptr": 0,
+        "input_bytes": 3102,
+        "capacity": 74544,
+        "workspace_required": 74544,
+        "workspace_ptr": 3104,
+        "scratch_required": 1198044,
+        "scratch_ptr": 77648,
+        "scratch_len": 1198044,
+        "memory_before": 1310720,
+        "memory_after": 1310720,
+        "status": 2,
+        "ok": false,
+        "error": 3,
+        "error_name": "name",
+        "position": 2122,
+        "message": "name error (code 3) at byte 2122",
+        "wall_ms": 54.1888
+      },
+      "lexer_plus_v1_rules_closure": {
+        "abi_version": 2,
+        "input_ptr": 0,
+        "input_bytes": 4085,
+        "capacity": 98136,
+        "workspace_required": 98136,
+        "workspace_ptr": 4088,
+        "scratch_required": 1577482,
+        "scratch_ptr": 102224,
+        "scratch_len": 1577482,
+        "memory_before": 1703936,
+        "memory_after": 1703936,
+        "status": 0,
+        "ok": true,
+        "error": 0,
+        "error_name": null,
+        "position": 0,
+        "bytes": 2716,
+        "binary_bytes": 2716,
+        "binary_sha256": "afe405eb3d5e3d0f20d2d40812b11705898086cc2bff5282e0f59d27d2db7f88",
+        "wall_ms": 70.1033
+      }
+    }
+  },
+  "draft11_vs_cpu_stage1": {
+    "v1_fool_full": {
+      "cpu_status": 0,
+      "cpu_error_name": null,
+      "cpu_position": null,
+      "cpu_position_text": null,
+      "cpu_binary_bytes": 1164,
+      "cpu_position_line": null,
+      "draft11_status": "unsupported",
+      "draft11_dispatches": 58,
+      "draft11_diagnostics": [
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 1131,
+          "end": 1138,
+          "args": [],
+          "text": "op_rows",
+          "line": 40
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 1832,
+          "end": 1841,
+          "args": [],
+          "text": "type_rows",
+          "line": 75
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 2439,
+          "end": 2444,
+          "args": [],
+          "text": "mul32",
+          "line": 104
+        }
+      ]
+    },
+    "lexer_fool_unmodified": {
+      "cpu_status": 2,
+      "cpu_error_name": "name",
+      "cpu_position": 2122,
+      "cpu_position_text": "op_rows() {\n    if op_at",
+      "cpu_binary_bytes": 0,
+      "cpu_position_line": 83,
+      "draft11_status": "unsupported",
+      "draft11_dispatches": 58,
+      "draft11_diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 90,
+          "end": 94,
+          "args": [],
+          "text": "bool",
+          "line": 2
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 167,
+          "end": 171,
+          "args": [],
+          "text": "bool",
+          "line": 7
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 330,
+          "end": 334,
+          "args": [],
+          "text": "bool",
+          "line": 15
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 474,
+          "end": 474,
+          "args": [],
+          "text": "",
+          "line": 21
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 726,
+          "end": 726,
+          "args": [],
+          "text": "",
+          "line": 32
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 2122,
+          "end": 2129,
+          "args": [],
+          "text": "op_rows",
+          "line": 83
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 2214,
+          "end": 2214,
+          "args": [],
+          "text": "",
+          "line": 89
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 2826,
+          "end": 2826,
+          "args": [],
+          "text": "",
+          "line": 114
+        }
+      ]
+    },
+    "lexer_plus_v1_rules_closure": {
+      "cpu_status": 0,
+      "cpu_error_name": null,
+      "cpu_position": null,
+      "cpu_position_text": null,
+      "cpu_binary_bytes": 2716,
+      "cpu_position_line": null,
+      "draft11_status": "unsupported",
+      "draft11_dispatches": 58,
+      "draft11_diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1073,
+          "end": 1077,
+          "args": [],
+          "text": "bool",
+          "line": 38
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1150,
+          "end": 1154,
+          "args": [],
+          "text": "bool",
+          "line": 43
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 1313,
+          "end": 1317,
+          "args": [],
+          "text": "bool",
+          "line": 51
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 1457,
+          "end": 1457,
+          "args": [],
+          "text": "",
+          "line": 57
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 1709,
+          "end": 1709,
+          "args": [],
+          "text": "",
+          "line": 68
+        },
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 3105,
+          "end": 3112,
+          "args": [],
+          "text": "op_rows",
+          "line": 119
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 3197,
+          "end": 3197,
+          "args": [],
+          "text": "",
+          "line": 125
+        },
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 3809,
+          "end": 3809,
+          "args": [],
+          "text": "",
+          "line": 150
+        }
+      ]
+    }
+  },
+  "parallelism_explanation": [
+    "Draft 11/12 GPU frontend: every kernel that parses/lowers functions dispatches one invocation per function; gid.x is the function ID in declaration order (reverse_functions audit maps gid.x -> F-1-gid.x).",
+    "Inside one function all statements, expressions, control flow (if/else/for/return) and local numbering are executed sequentially by that single invocation; there is no parallel statement evaluation and no intra-function parallelism.",
+    "Parallelism is inter-function (independent functions proceed concurrently across invocations/workgroups) and data-parallel over tokens/bytes/instructions in the scan, placement, length, offset, byte and frame kernels (gid.x = token, byte, instruction slot or function slot as labelled per kernel).",
+    "One invocation per function means a single huge function gets exactly one invocation in the frontend: its wall time is dominated by that invocation's sequential work plus O(log N) Hillis-Steele scan dispatches; many functions fan out across invocations (workgroups of 64 invocations) but each still runs sequentially inside.",
+    "Encoder: gid.x addresses instruction slots (P = next power of two of N instructions; padding slots are inert), function slots (F), or one frame-plan invocation; prefix scans over P and F use separate dispatches per step."
+  ],
+  "unexecuted": [
+    "No GPU hardware timestamp queries: per-kernel GPU durations are not separated from queue wait/readback; only host wall clock and submit/read durations are reported.",
+    "No execution of a GPU-compiled lexer.fool module: the program path rejects it (see first_unsupported); the Stage1 CPU compiler also rejects the unmodified file alone because the v1 rules table is not included (see cpu_stage1_baseline).",
+    "No software-adapter comparison; no CPU-vs-GPU speedup claim.",
+    "No test of arrays/len/indexing on GPU: not implemented in the Draft 12 program subset; only the minimal counterexamples are recorded."
+  ],
+  "run_note": "Real-GPU Draft 11 control path + CPU Stage1 baseline + inventory, measured at 2026-12-23T19:16:13+09:00 with gpu/compiler/results/draft12-e-measure.py --no-program --quick (so the Draft 12 program path is NOT exercised in this run). The Draft 12 program_ir/program_wasm path is reported in the section 'program_path_attempts' below from probe runs that hung/failed in naga/Metal pipeline compilation before the program frontend became callable; it will be replaced by a full run of the same script without --no-program once the GPU path is callable.",
+  "program_path_attempts": [
+    {
+      "time": "18:46",
+      "observed": "program_ir any input -> GPUValidationError in shader 'pir_decl': Function [1] 'kw' invalid, 'Call to [0] is invalid: Requires 6 arguments, but 5 are provided' at the tok_is call with 5 arguments (k==17u branch); a source-level bug in the WGSL, not a language-subset rejection."
+    },
+    {
+      "time": "19:05-19:19",
+      "observed": "after b-program-ir fixed the call, a fresh process program_ir('fn f(x:u32)->u32{return x+1}', rules) stalled inside device.create_compute_pipeline for the 'pir_front' kernel for >100 s (faulthandler dump: wgpu_native/_api.py create_compute_pipeline <- engine.py _pipeline <- program_ir.py program_ir_engine); earlier kernels compiled in 0.01-0.38 s (pir_decl 0.38 s, pir_graph 0.07 s). No result returned."
+    },
+    {
+      "time": "19:31",
+      "observed": "lead requested no further program_ir/GPU probes while the frontend shader is being split; program path status is therefore 'not measured yet' in this report."
+    }
+  ]
+}
