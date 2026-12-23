@@ -4096,19 +4096,54 @@ fn link_byte(names: [u32], bodies: [u32], meta: [u32], count: u32, offset: u32) 
   return code_byte(bodies, meta, count, offset + mul32(kcs, 4294967295))
 }
 
-// Draft 10 fool-side compiler driver (see docs/DRAFT10-ABI.md).
+// Draft 11 fool-side compiler driver (see docs/DRAFT11-ABI.md).
 //
 // The whole compiler lives in fool.  The input is a UTF-8 byte string read
-// with mload8; every intermediate structure lives in the caller's workspace
-// and is addressed with mload32/mstore32.  The driver is compiled by Seed C0,
-// so it uses no recursion, no while, no local arrays and no expression
-// statements: parsing, expression compilation and statement blocks are all
-// explicit state machines over linear memory.
+// with mload8; every intermediate structure lives in linear memory and is
+// addressed with mload32/mstore32.  The driver is compiled by Seed C0, so it
+// uses no recursion, no while, no local arrays and no expression statements:
+// parsing, expression compilation and statement blocks are all explicit state
+// machines over linear memory.
 //
 // The caller's workspace is used only for the 32-byte ABI header and the
 // final output at workspace + 32.  All scratch (context words at w + 32,
 // token arrays, nodes, frames, code and the linked module at outPtr) lives in
-// memory the driver grows for itself with memgrow; w is that region's base.
+// the scratch region starting at w.  compile_v2 receives that region from the
+// caller (scratch_ptr, scratch_len) and never calls memgrow; compile (v1) is
+// the legacy entry point that still grows memory with memgrow per call.
+//
+// ABI v2 (all lengths in bytes, all arithmetic u32):
+//   MAX_SOURCE_BYTES = 4194304
+//   workspace_required(L) = 0xffffffff if L > MAX, else 96 + 24*L
+//   scratch_required(L)   = 0xffffffff if L > MAX, else 672 + 386*L
+//   compile_v2(input_ptr, input_len, workspace_ptr, capacity,
+//              scratch_ptr, scratch_len) -> 0 success / 1 capacity /
+//              2 source rejected / 3 invalid request or insufficient scratch.
+// Before touching any memory compile_v2 rejects input_len > MAX, a wrapping
+// input_ptr + input_len, workspace_ptr + capacity or scratch_ptr +
+// scratch_len, and scratch_len < scratch_required(input_len).  With a valid
+// request no write ever leaves [workspace_ptr, workspace_ptr + capacity) or
+// [scratch_ptr, scratch_ptr + scratch_len); d_prepare re-checks the layout
+// against scratch_len before any scratch byte is used.
+
+// Largest accepted source length in bytes (4 MiB).  Together with the
+// scratch/workspace bounds this keeps every size computation below far from
+// u32 wrap-around; docs/DRAFT11-ABI.md has the derivation.
+// (The fool subset has no named constants; the literals 4194304 and
+// 0xffffffff are used inline and documented here.)
+
+// Scratch layout, relative to w = scratch_ptr (docs/DRAFT11-ABI.md):
+//   [0, 160)        context words (40 x u32).
+//   [544, 544+12L)  token arrays (symbols, starts, ends) filled before the
+//                   layout is checked.  They are bounded by 12*L, which is
+//                   far below scratch_required(L) = 672 + 386*L for every
+//                   accepted L, so they always fit an accepted scratch.
+//   [544, p)        context words, declaration table, call table, bindings,
+//                   nodes, frames, code, bodies, names, metadata, visited and
+//                   stack arrays; p = 544 + 10L + 301T + 40N with T <= L and
+//                   N <= T, so p <= 544 + 351L.
+//   [p, p + outMax) the linked module; outMax = 128 + L + 48T <= 128 + 49L.
+// Hence needEnd <= 672 + 400L <= 672 + 386*L + 14L <= scratch_required(L).
 
 // ---- context access ---------------------------------------------------------
 
@@ -6115,8 +6150,13 @@ fn d_builtin_id(w: u32, tok: u32) -> u32 {
 }
 
 // ---- preparation: tokens, layout, headers, names, call graph --------------
-
-fn d_prepare(w: u32, capacity: u32) -> u32 {
+// `scratch_len` is the size of the caller-provided scratch region that starts
+// at w.  The legacy entry point passes 0: in that mode the layout may grow
+// linear memory with memgrow, as v1 always did.  When scratch_len != 0 the
+// region is caller-owned: memgrow is never called, and a computed needEnd
+// beyond scratch_len fails with 4294967295 (0xffffffff) before any write
+// past the token arrays, so no out-of-bounds write can happen.
+fn d_prepare(w: u32, scratch_len: u32) -> u32 {
   let L: u32 = cget(w, 1)
   let z: u32 = 0
   let base: u32 = w + 544
@@ -6179,20 +6219,44 @@ fn d_prepare(w: u32, capacity: u32) -> u32 {
   z = cset(w, 27, p)
   p = p + (tc << 2)
   z = cset(w, 28, p)
-  // Grow enough memory for the whole layout plus the largest possible output
-  // before writing anything past the token arrays.
+  // Make sure the whole layout plus the largest possible output is inside the
+  // region before writing anything past the token arrays.  needEnd is a
+  // distance from w, computed without wrap: with L <= 4194304 and
+  // tc <= L it is at most 672 + 400*L <= 1,677,722,272 < 2^31.
   let outMax: u32 = (128 + L) + mul32(tc, 48)
   let needEnd: u32 = p + outMax
-  let curPages: u32 = memgrow(0)
-  let limit: u32 = mul32(curPages, 65536)
-  if needEnd > limit {
-    let more: u32 = ((needEnd + mul32(limit, 4294967295)) >> 16) + 2
-    let pr: u32 = memgrow(more)
-    if pr == 4294967295 { return 4294967295 }
+  if scratch_len != 0 {
+    // Caller-provided scratch: never grow, and never write outside it.
+    // needEnd is an absolute address; scratch_len is a length, so compare
+    // the distance from w (no wrap for accepted inputs).
+    if (needEnd + mul32(w, 4294967295)) > scratch_len { return 4294967295 }
+  } else {
+    // Legacy v1: grow the compiler's own memory for the layout and output.
+    let curPages: u32 = memgrow(0)
+    let limit: u32 = mul32(curPages, 65536)
+    if needEnd > limit {
+      let more: u32 = ((needEnd + mul32(limit, 4294967295)) >> 16) + 2
+      let pr: u32 = memgrow(more)
+      if pr == 4294967295 { return 4294967295 }
+    }
   }
   for k in 0..n {
     z = mstore32(cget(w, 26) + (k << 2), 0)
   }
+  // Reset the per-call context state.  compile_v2 receives caller-provided
+  // scratch that may hold arbitrary previous bytes (0xa5/0xff poison or an
+  // earlier compile), so every word that is read before being written must be
+  // initialised here, not assumed to be zero.  Layout pointers (4..28) were
+  // just assigned above and are not touched.
+  for k in 0..12 {
+    z = cset(w, 29 + k, 0)
+  }
+  z = cset(w, 11, 0)
+  z = cset(w, 13, 0)
+  z = cset(w, 15, 0)
+  z = cset(w, 20, 0)
+  z = cset(w, 22, 0)
+  z = cset(w, 24, 0)
   z = cset(w, 37, 0)
 
   // 1. Headers and syntax.
@@ -6617,15 +6681,103 @@ fn result_len(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr) }
 fn result_error(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr + 4) }
 fn result_position(workspace_ptr: u32) -> u32 { return mload32(workspace_ptr + 8) }
 
+// Workspace capacity that is guaranteed to be enough for a source of
+// input_len bytes: the 32-byte header plus the emitted Wasm (<= 64 + 24*L
+// bytes, see docs/DRAFT11-ABI.md).  Lengths above 4194304 are
+// rejected with the sentinel instead of wrapping around u32.
 fn workspace_required(input_len: u32) -> u32 {
-  // Capacity only counts the 32-byte header and the output bytes.  The
-  // driver's own scratch lives in memory it grows itself with memgrow.
+  if input_len > 4194304 { return 4294967295 }
   return 96 + mul32(input_len, 24)
 }
 
+// Caller-provided scratch (bytes) that is guaranteed to be enough for
+// compile_v2 on a source of input_len bytes.  The bound 672 + 386*L is proved
+// from the layout in d_prepare; see the comment at the top of this file and
+// docs/DRAFT11-ABI.md.  Lengths above 4194304 return the sentinel.
+fn scratch_required(input_len: u32) -> u32 {
+  if input_len > 4194304 { return 4294967295 }
+  return 672 + mul32(input_len, 386)
+}
+
+// True when ptr + len wraps around the 32-bit address space (or the range
+// reaches the 2^32 boundary, where the last byte would not be addressable).
+fn d_range_wraps(ptr: u32, n: u32) -> bool {
+  return (ptr + n) < ptr
+}
+
+// compile_v2: the caller owns the scratch region [scratch_ptr,
+// scratch_ptr + scratch_len).  Validation happens before any memory is
+// touched; this function never calls memgrow.
+//
+// Invalid request (status 3, no header write, caller must not rely on the
+// header): input_len > 4194304, a wrapping input_ptr + input_len,
+// workspace_ptr + capacity or scratch_ptr + scratch_len, or
+// scratch_len < scratch_required(input_len).  Valid requests then follow the
+// same status/header contract as v1: capacity < 32 returns 1 without header
+// writes; a smaller capacity that still holds the 32-byte header is reported
+// as 1 with result_len = required output length; source rejection is 2 with
+// result_error/result_position; success is 0 with the output at ws + 32.
+fn compile_v2(input_ptr: u32, input_len: u32, workspace_ptr: u32, capacity: u32, scratch_ptr: u32, scratch_len: u32) -> u32 {
+  if input_len > 4194304 { return 3 }
+  if d_range_wraps(input_ptr, input_len) { return 3 }
+  if d_range_wraps(workspace_ptr, capacity) { return 3 }
+  if d_range_wraps(scratch_ptr, scratch_len) { return 3 }
+  if scratch_len < scratch_required(input_len) { return 3 }
+  let ws: u32 = workspace_ptr
+  let z: u32 = 0
+  if capacity >= 32 {
+    z = mstore32(ws, 0)
+    z = mstore32(ws + 4, 0)
+    z = mstore32(ws + 8, 0)
+    z = mstore32(ws + 12, 0)
+    z = mstore32(ws + 16, 0)
+    z = mstore32(ws + 20, 0)
+    z = mstore32(ws + 24, 0)
+    z = mstore32(ws + 28, 0)
+  }
+  if input_len == 0 {
+    if capacity < 32 { return 1 }
+    z = mstore32(ws + 4, 1)
+    z = mstore32(ws + 12, 2)
+    return 2
+  }
+  if capacity < 32 { return 1 }
+  // The scratch is the caller's region; no memgrow is issued here.  w is its
+  // first byte and scratch_len is its size in bytes.
+  let w: u32 = scratch_ptr
+  z = cset(w, 0, input_ptr)
+  z = cset(w, 1, input_len)
+  let e: u32 = d_prepare(w, scratch_len)
+  if e == 4294967295 { return 3 }
+  if e != 0 { return d_fail(ws, w, e) }
+  let n: u32 = cget(w, 3)
+  for d in 0..n {
+    let ok: u32 = d_compile_decl(w, d)
+    if ok == 0 { return d_fail(ws, w, cget(w, 33)) }
+  }
+  let size: u32 = d_link_size(w)
+  if capacity < (32 + size) { return d_capfail(ws, size) }
+  let out: u32 = cget(w, 28)
+  for i in 0..size {
+    z = mstore8(out + i, d_link_byte(w, i) & 255)
+  }
+  for i in 0..size {
+    z = mstore8((ws + 32) + i, mload8(out + i))
+  }
+  z = mstore32(ws, size)
+  z = mstore32(ws + 12, 0)
+  return 0
+}
+
+// Legacy ABI v1 entry point (kept for compatibility with existing hosts).
+// It accepts lengths up to 4194304; larger lengths are invalid
+// requests (3) because workspace_required reports them with the sentinel.
+// Internal scratch is grown with memgrow on every call and is not reclaimed;
+// new callers should use compile_v2 with caller-provided scratch.
 fn compile(input_ptr: u32, input_len: u32, workspace_ptr: u32, capacity: u32) -> u32 {
   let end: u32 = input_ptr + input_len
   if end < input_ptr { return 3 }
+  if input_len > 4194304 { return 3 }
   if capacity < 32 { return 1 }
   let ws: u32 = workspace_ptr
   let z: u32 = mstore32(ws, 0)
@@ -6651,19 +6803,10 @@ fn compile(input_ptr: u32, input_len: u32, workspace_ptr: u32, capacity: u32) ->
   let w: u32 = mul32(prev, 65536)
   z = cset(w, 0, input_ptr)
   z = cset(w, 1, input_len)
+  // scratch_len = 0 selects the legacy grow-on-demand mode inside d_prepare.
   let e: u32 = d_prepare(w, 0)
   if e == 4294967295 { return 3 }
   if e != 0 { return d_fail(ws, w, e) }
-  let T: u32 = cget(w, 2)
-  let outMax: u32 = (128 + input_len) + mul32(T, 48)
-  let needEnd: u32 = cget(w, 28) + outMax
-  let curPages: u32 = memgrow(0)
-  let limit: u32 = mul32(curPages, 65536)
-  if needEnd > limit {
-    let more: u32 = ((needEnd + mul32(limit, 4294967295)) >> 16) + 2
-    let prev2: u32 = memgrow(more)
-    if prev2 == 4294967295 { return 3 }
-  }
   let n: u32 = cget(w, 3)
   for d in 0..n {
     let ok: u32 = d_compile_decl(w, d)
