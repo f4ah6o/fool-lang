@@ -49,6 +49,10 @@ function run({source, xs, document = false}) {
     return {modules};
   }
   const decls = v.decl_count(t[0], t[1]) >>> 0;
+  // Draft 09 (D): let/for/len/index/[u32] need scope-aware lowering.  Such
+  // sources use one unified path for both single and multi-declaration input;
+  // the historical paths below stay byte-compatible for the rest.
+  if (v.is_extended(t[0], t[1]) !== 0) return runD(decls);
   // Historical single-function expression path (A's code, byte-compatible).
   if (decls <= 1 && !v.has_call(t[0], t[1])) return runSingle();
   return runMulti(decls);
@@ -531,6 +535,453 @@ function run({source, xs, document = false}) {
       return mod.exports[compiled[0].name](...argv) >>> 0;
     });
     return {tokens, functions, exports, binary: binary.toString('base64'), values};
+  }
+
+  // ---- Draft 09 (D): scopes, locals, bounded for, buffers, calls -----------
+  function runD(decls) {
+    const tG = t[0], tGLen = t[1];
+    const gargs = [...src, ...aG, ...bG, ...t];
+    const fail = (err, globalTok) => ({tokens, error: err >>> 0, position: starts[globalTok] ?? bytes.length});
+    const text = i => bytes.subarray(starts[i], ends[i]).toString('utf8');
+
+    // 1. Headers and syntax.  ext_validate is iterative (no recursion in v0).
+    const declInfo = [];
+    for (let d = 0; d < decls; d++) {
+      const ds = v.decl_start(tG, tGLen, d) >>> 0;
+      const de = v.decl_end(tG, tGLen, d) >>> 0;
+      const ts = symbols.slice(ds, de), as = starts.slice(ds, de), bs = ends.slice(ds, de);
+      const tp = put(ts), ap = put(as), bp = put(bs);
+      const dargs = [...src, ...ap, ...bp, ...tp];
+      const e = v.ext_validate(...dargs, 0) >>> 0;
+      if (e) {
+        const i = v.ext_validate(...dargs, 1) >>> 0;
+        return fail(e, i < ts.length ? ds + i : de);
+      }
+      let p = ds + 3;
+      const params = [];
+      let slots = 0;
+      if (symbols[p] !== 41) {
+        for (;;) {
+          const nameTok = p;
+          const name = text(nameTok);
+          let type, slot, lenSlot = -1;
+          if (symbols[p + 2] === 91) {
+            type = 3; slot = slots; lenSlot = slots + 1; slots += 2; p += 5;
+          } else {
+            type = symbols[p + 2] === 4 ? 1 : 2; slot = slots; slots += 1; p += 3;
+          }
+          params.push({name, type, slot, lenSlot, nameTok});
+          if (symbols[p] === 41) break;
+          p += 1;
+        }
+      }
+      const close = p;
+      const retType = symbols[close + 2] === 4 ? 1 : 2;
+      declInfo.push({d, ds, de, params, slots, retType, start: close + 4, bodyEnd: de - 1});
+    }
+
+    // 2. Function names (duplicates and the reserved linear-memory name).
+    const nameToIndex = new Map();
+    for (const c of declInfo) {
+      c.name = text(c.ds + 1);
+      if (c.name === 'memory' || nameToIndex.has(c.name)) return fail(5, c.ds + 1);
+      nameToIndex.set(c.name, c.d);
+    }
+
+    // 3. Call graph: undefined callee (3), arity (2), direct/indirect recursion (6).
+    const isCallTok = g => symbols[g] === 2 && symbols[g + 1] === 40;
+    for (const c of declInfo) {
+      c.calls = [];
+      for (let g = c.start; g < c.bodyEnd; g++) if (isCallTok(g)) c.calls.push(g);
+    }
+    const edges = declInfo.map(c => c.calls.map(g => nameToIndex.get(text(g))));
+    const reach = declInfo.map(() => new Set());
+    for (let d = 0; d < decls; d++) {
+      const stack = edges[d].filter(x => x !== undefined);
+      while (stack.length) {
+        const x = stack.pop();
+        if (reach[d].has(x)) continue;
+        reach[d].add(x);
+        for (const y of edges[x]) if (y !== undefined) stack.push(y);
+      }
+    }
+    for (const c of declInfo) {
+      for (let k = 0; k < c.calls.length; k++) {
+        const g = c.calls[k];
+        const target = edges[c.d][k];
+        if (target === undefined) return fail(3, g);
+        if ((v.call_arity(tG, tGLen, g) >>> 0) !== declInfo[target].params.length) return fail(2, g);
+        if (target === c.d || reach[target].has(c.d)) return fail(6, g);
+      }
+    }
+
+    // 4. Per-declaration flow, types and emission.
+    const compiled = [];
+    for (const c of declInfo) {
+      const code = [];
+      let nextSlot = c.slots;
+      const scopes = [new Map()];
+      for (const prm of c.params) scopes[0].set(prm.name, {type: prm.type, slot: prm.slot, lenSlot: prm.lenSlot, ro: true});
+      const lookup = name => {
+        for (let k = scopes.length - 1; k >= 0; k--) { const x = scopes[k].get(name); if (x) return x; }
+        return null;
+      };
+      const currentHas = name => scopes[scopes.length - 1].has(name);
+      const uleb = n => {
+        const out = [];
+        do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n);
+        return out;
+      };
+      const emitGet = slot => { code.push(0x20, ...uleb(slot)); };
+      const emitSet = slot => { code.push(0x21, ...uleb(slot)); };
+      let pos = 0;
+
+      function parseAtom(lo, hi) {
+        if (pos >= hi) throw {syntax: pos};
+        const k = symbols[pos];
+        if (k === 40) {
+          pos++;
+          const n = parseBin(lo, hi, 0);
+          if (symbols[pos] !== 41) throw {syntax: pos};
+          pos++;
+          return n;
+        }
+        if (k === 1 || k === 6 || k === 13) {
+          const at = pos;
+          pos++;
+          const value = k === 1 ? (v.immediate(...gargs, at, 0) >>> 0) : (k === 6 ? 1 : 0);
+          return {kind: 'lit', type: k === 1 ? 1 : 2, value, at};
+        }
+        if (k === 2) {
+          const at = pos;
+          const name = text(at);
+          if (symbols[pos + 1] === 91) {
+            pos += 2;
+            const inner = parseBin(lo, hi, 0);
+            if (symbols[pos] !== 93) throw {syntax: pos};
+            pos++;
+            return {kind: 'index', name, at, inner};
+          }
+          if (symbols[pos + 1] === 40) {
+            const g = pos;
+            const target = nameToIndex.get(name);
+            const arity = v.call_arity(tG, tGLen, g) >>> 0;
+            const argNodes = [];
+            for (let a = 0; a < arity; a++) {
+              const alo = v.call_arg_start(tG, tGLen, g, a) >>> 0;
+              const ahi = v.call_arg_end(tG, tGLen, g, a) >>> 0;
+              pos = alo;
+              const node = parseBin(alo, ahi, 0);
+              if (pos !== ahi) throw {syntax: pos};
+              argNodes.push(node);
+            }
+            pos = v.skip_call(tG, tGLen, g, tGLen) >>> 0;
+            return {kind: 'call', name, target, args: argNodes, at};
+          }
+          pos++;
+          return {kind: 'var', name, at};
+        }
+        if (k === 21) {
+          const at = pos;
+          pos += 2;
+          if (symbols[pos] !== 2) throw {syntax: pos};
+          const nameTok = pos;
+          const name = text(nameTok);
+          pos++;
+          if (symbols[pos] !== 41) throw {syntax: pos};
+          pos++;
+          return {kind: 'len', name, at, nameTok};
+        }
+        throw {syntax: pos};
+      }
+      function parseBin(lo, hi, minPrec) {
+        let left = parseAtom(lo, hi);
+        for (;;) {
+          if (pos >= hi) break;
+          const prec = v.prec_of(symbols[pos]) >>> 0;
+          if (prec === 0 || prec < minPrec) break;
+          const opPos = pos;
+          const dir = v.dir_of(symbols[pos]) >>> 0;
+          pos++;
+          const right = parseBin(lo, hi, dir === 0 ? prec + 1 : prec);
+          const tag = v.node_tag_r(tG, tGLen, lo, hi, opPos) >>> 0;
+          const meaning = v.meaning(tag) >>> 0;
+          left = {kind: 'bin', meaning, opPos, left, right, at: left.at};
+        }
+        return left;
+      }
+      function compileNode(n) {
+        if (n.kind === 'lit') {
+          for (let i = 0; i < 6; i++) code.push(v.ins_byte(0, n.value, i) & 255);
+          return {type: n.type, at: n.at};
+        }
+        if (n.kind === 'var') {
+          const x = lookup(n.name);
+          if (!x) return {error: 3, position: n.at};
+          if (x.type === 3) return {error: 2, position: n.at};
+          emitGet(x.slot);
+          return {type: x.type, at: n.at};
+        }
+        if (n.kind === 'len') {
+          const x = lookup(n.name);
+          if (!x) return {error: 3, position: n.nameTok};
+          if (x.type !== 3) return {error: 2, position: n.nameTok};
+          emitGet(x.lenSlot);
+          return {type: 1, at: n.at};
+        }
+        if (n.kind === 'index') {
+          const x = lookup(n.name);
+          if (!x) return {error: 3, position: n.at};
+          if (x.type !== 3) return {error: 2, position: n.at};
+          const inner = compileNode(n.inner);
+          if (inner.error) return inner;
+          if (inner.type !== 1) return {error: 2, position: n.inner.at};
+          const tmp = nextSlot++;
+          emitSet(tmp);
+          emitGet(tmp);
+          emitGet(x.lenSlot);
+          code.push(0x4f, 0x04, 0x40, 0x00, 0x0b);
+          emitGet(x.slot);
+          emitGet(tmp);
+          code.push(0x41, 0x02, 0x74, 0x6a, 0x28, 0x02, 0x00);
+          return {type: 1, at: n.at};
+        }
+        if (n.kind === 'call') {
+          const target = declInfo[n.target];
+          for (let a = 0; a < n.args.length; a++) {
+            const want = target.params[a].type;
+            const arg = n.args[a];
+            if (want === 3) {
+              if (arg.kind !== 'var') return {error: 2, position: arg.at};
+              const x = lookup(arg.name);
+              if (!x) return {error: 3, position: arg.at};
+              if (x.type !== 3) return {error: 2, position: arg.at};
+              emitGet(x.slot);
+              emitGet(x.lenSlot);
+            } else {
+              const r = compileNode(arg);
+              if (r.error) return r;
+              if (r.type !== want) return {error: 2, position: arg.at};
+            }
+          }
+          const size = v.call_size(n.target) >>> 0;
+          for (let k = 0; k < size; k++) code.push(v.call_byte(n.target, k) & 255);
+          return {type: target.retType, at: n.at};
+        }
+        if (n.kind === 'bin') {
+          const l = compileNode(n.left);
+          if (l.error) return l;
+          const r = compileNode(n.right);
+          if (r.error) return r;
+          const m = n.meaning;
+          const side = v.op_side(m, l.type, r.type) >>> 0;
+          if (side !== 0) {
+            const token = side === 1 ? l.at : side === 2 ? r.at : n.opPos;
+            return {error: 2, position: token};
+          }
+          const ty = v.op_type(m, l.type, r.type) >>> 0;
+          if (!ty) return {error: 2, position: n.opPos};
+          const size = v.ins_size(m) >>> 0;
+          for (let k = 0; k < size; k++) code.push(v.ins_byte(m, 0, k) & 255);
+          return {type: ty, at: l.at};
+        }
+        return {error: 1, position: n.at};
+      }
+      function parseAndCompile(lo, hi) {
+        if (lo >= hi) return {error: 1, position: lo};
+        pos = lo;
+        let node;
+        try {
+          node = parseBin(lo, hi, 0);
+        } catch (e) {
+          return {error: 1, position: (e && typeof e.syntax === 'number') ? e.syntax : pos};
+        }
+        if (pos !== hi) return {error: 1, position: pos};
+        return compileNode(node);
+      }
+      function compileStmt(i, e) {
+        const k = symbols[i];
+        if (k === 5) { // return
+          const ce = v.expr_end(tG, tGLen, i + 1, e) >>> 0;
+          const r = parseAndCompile(i + 1, ce);
+          if (r.error) return r;
+          if (r.type !== c.retType) return {error: 2, position: i + 1};
+          code.push(0x0f);
+          return {next: ce, returns: true};
+        }
+        if (k === 18) { // let name : type = expr
+          const name = text(i + 1);
+          const ty = symbols[i + 3] === 4 ? 1 : 2;
+          if (currentHas(name)) return {error: 5, position: i + 1};
+          const ce = v.expr_end(tG, tGLen, i + 5, e) >>> 0;
+          const r = parseAndCompile(i + 5, ce);
+          if (r.error) return r;
+          if (r.type !== ty) return {error: 2, position: i + 5};
+          const slot = nextSlot++;
+          scopes[scopes.length - 1].set(name, {type: ty, slot, lenSlot: -1, ro: false});
+          emitSet(slot);
+          return {next: ce, returns: false};
+        }
+        if (k === 2 && symbols[i + 1] === 61) { // assignment
+          const name = text(i);
+          const x = lookup(name);
+          if (!x) return {error: 3, position: i};
+          if (x.ro) return {error: 7, position: i};
+          if (x.type === 3) return {error: 2, position: i};
+          const ce = v.expr_end(tG, tGLen, i + 2, e) >>> 0;
+          const r = parseAndCompile(i + 2, ce);
+          if (r.error) return r;
+          if (r.type !== x.type) return {error: 2, position: i + 2};
+          emitSet(x.slot);
+          return {next: ce, returns: false};
+        }
+        if (k === 14) { // if
+          const ce = v.expr_end(tG, tGLen, i + 1, e) >>> 0;
+          const r = parseAndCompile(i + 1, ce);
+          if (r.error) return r;
+          if (r.type !== 2) return {error: 2, position: i + 1};
+          const thenClose = v.match_brace(tG, tGLen, ce, e) >>> 0;
+          code.push(0x04, 0x40);
+          scopes.push(new Map());
+          const thenRes = compileBlock(ce + 1, thenClose);
+          scopes.pop();
+          if (thenRes.error) return thenRes;
+          let hasElse = false, elseReturns = false, next = thenClose + 1;
+          if (symbols[thenClose + 1] === 15) {
+            hasElse = true;
+            const n = symbols[thenClose + 2];
+            if (n === 123) {
+              const elseClose = v.match_brace(tG, tGLen, thenClose + 2, e) >>> 0;
+              code.push(0x05);
+              scopes.push(new Map());
+              const elseRes = compileBlock(thenClose + 3, elseClose);
+              scopes.pop();
+              if (elseRes.error) return elseRes;
+              elseReturns = elseRes.returns;
+              next = elseClose + 1;
+            } else if (n === 14) {
+              code.push(0x05);
+              const nested = compileStmt(thenClose + 2, e);
+              if (nested.error) return nested;
+              elseReturns = nested.returns;
+              next = nested.next;
+            } else return {error: 1, position: thenClose + 2};
+          }
+          code.push(0x0b);
+          return {next, returns: hasElse && thenRes.returns && elseReturns};
+        }
+        if (k === 16) { // for name in start..stop { body }
+          const name = text(i + 1);
+          const se = v.expr_end(tG, tGLen, i + 3, e) >>> 0;
+          const ee = v.expr_end(tG, tGLen, se + 1, e) >>> 0;
+          const r1 = parseAndCompile(i + 3, se);
+          if (r1.error) return r1;
+          if (r1.type !== 1) return {error: 2, position: i + 3};
+          const r2 = parseAndCompile(se + 1, ee);
+          if (r2.error) return r2;
+          if (r2.type !== 1) return {error: 2, position: se + 1};
+          const iv = nextSlot++;
+          const endSlot = nextSlot++;
+          emitSet(endSlot);
+          emitSet(iv);
+          code.push(0x02, 0x40, 0x03, 0x40);
+          emitGet(iv);
+          emitGet(endSlot);
+          code.push(0x4f, 0x0d, 0x01);
+          const bodyClose = v.match_brace(tG, tGLen, ee, e) >>> 0;
+          scopes.push(new Map());
+          scopes[scopes.length - 1].set(name, {type: 1, slot: iv, lenSlot: -1, ro: true});
+          const br = compileBlock(ee + 1, bodyClose);
+          scopes.pop();
+          if (br.error) return br;
+          emitGet(iv);
+          code.push(0x41, 0x01, 0x6a);
+          emitSet(iv);
+          code.push(0x0c, 0x00, 0x0b, 0x0b);
+          return {next: bodyClose + 1, returns: false};
+        }
+        return {error: 1, position: i};
+      }
+      function compileBlock(s, e) {
+        let i = s, returned = false;
+        while (i < e) {
+          if (returned) return {error: 6, position: i};
+          const res = compileStmt(i, e);
+          if (res.error) return res;
+          if (res.returns) returned = true;
+          i = res.next;
+        }
+        return {returns: returned};
+      }
+
+      scopes.push(new Map());
+      const res = compileBlock(c.start, c.bodyEnd);
+      scopes.pop();
+      if (res.error) return fail(res.error, res.position);
+      if (!res.returns) return fail(6, c.bodyEnd);
+      code.push(0x00);
+      const extra = nextSlot - c.slots;
+      const prefix = extra === 0 ? [0x00] : [0x01, ...uleb(extra), 0x7f];
+      const body = [...prefix, ...code, 0x0b];
+      const nameBytes = Buffer.from(bytes.subarray(starts[c.ds + 1], ends[c.ds + 1]));
+      compiled.push({name: c.name, nameBytes, params: c.params.map(p => p.name),
+        paramTypes: c.params.map(p => p.type), arity: c.params.length, slots: c.slots, body});
+    }
+
+    // 5. Link type/function/memory/export/code into one module (C's linker).
+    const namesBytes = [], bodyBytes = [], meta = [];
+    for (const f of compiled) {
+      const no = namesBytes.length;
+      for (const b of f.nameBytes) namesBytes.push(b);
+      const bo = bodyBytes.length;
+      for (const b of f.body) bodyBytes.push(b);
+      meta.push(no, f.nameBytes.length, f.arity, f.slots, bo, f.body.length);
+    }
+    const np = put(namesBytes), bp2 = put(bodyBytes), mp2 = put(meta);
+    const size = v.link_size(np[0], np[1], bp2[0], bp2[1], mp2[0], mp2[1], decls) >>> 0;
+    const binary = Buffer.alloc(size);
+    for (let i = 0; i < size; i++) {
+      binary[i] = v.link_byte(np[0], np[1], bp2[0], bp2[1], mp2[0], mp2[1], decls, i) & 255;
+    }
+    const mod = new WebAssembly.Instance(new WebAssembly.Module(binary));
+    const gm = mod.exports.memory;
+    let gfree = 0;
+    function gput(data) {
+      const ptr = gfree;
+      gfree += 4 * data.length;
+      const grow = gfree - gm.buffer.byteLength;
+      if (grow > 0) gm.grow(Math.ceil(grow / 65536));
+      new Uint32Array(gm.buffer, ptr, data.length).set(data);
+      return [ptr, data.length];
+    }
+    function wasmArgs(f, argv) {
+      if (argv.length !== f.arity) throw Error('wrong arity');
+      const out = [];
+      for (let k = 0; k < f.arity; k++) {
+        if (f.paramTypes[k] === 3) {
+          const data = argv[k];
+          if (!Array.isArray(data)) throw Error('buffer argument must be an array of u32');
+          for (const value of data) {
+            if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) throw Error('buffer element out of u32 range');
+          }
+          const b = gput(data.map(value => value >>> 0));
+          out.push(b[0], b[1]);
+        } else out.push(argv[k]);
+      }
+      return out;
+    }
+    const values = xs.map(x => {
+      let f = compiled[0], argv;
+      if (x && typeof x === 'object' && !Array.isArray(x) && typeof x.fn === 'string') {
+        f = compiled.find(g => g.name === x.fn);
+        if (!f) throw Error('unknown function ' + x.fn);
+        argv = x.args || [];
+      } else argv = Array.isArray(x) ? x : [x];
+      return mod.exports[f.name](...wasmArgs(f, argv)) >>> 0;
+    });
+    const functions = compiled.map(f => ({name: f.name, params: f.params, post: []}));
+    return {tokens, name: compiled[0].name, functions,
+      exports: [...compiled.map(f => f.name), 'memory'], binary: binary.toString('base64'), values};
   }
 }
 process.stdout.write(JSON.stringify(cases.map(run)));

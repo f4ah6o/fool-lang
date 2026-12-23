@@ -302,16 +302,18 @@ class Rejections(unittest.TestCase):
                 position = len(source) if marker is None else source.rindex(marker) if marker == "}" else source.index(marker)
                 self.assertEqual(error_of(source), (1, position))
 
-    def test_let_and_for_are_still_the_next_boundary(self) -> None:
-        # Minimal inputs for features owned by other tasks: the scanner reports
-        # them as syntax errors at their keyword; neither is silently accepted.
-        for source, keyword in [
-            ("fn f(x: u32) -> u32 { for i in 0..x { return i } return 0 }", "for"),
-            ("fn f(x: u32) -> u32 { let y: u32 = x return y }", "let"),
-        ]:
-            error, position = error_of(source)
-            self.assertEqual(error, 1)
-            self.assertEqual(position, source.index(keyword))
+    def test_let_and_for_are_accepted_and_while_is_still_the_next_boundary(self) -> None:
+        # Draft 09 (D): let/for are now compiled; features outside the current
+        # subset are still reported as syntax errors at their keyword.
+        self.assertEqual(
+            one("fn f(x: u32) -> u32 { for i in 0..x { return i } return 0 }", [[0], [1], [3]])["values"],
+            [0, 0, 0],
+        )
+        self.assertEqual(one("fn f(x: u32) -> u32 { let y: u32 = x return y }", [[7]])["values"], [7])
+        source = "fn f(x: u32) -> u32 { while x > 0 { return 1 } return 0 }"
+        error, position = error_of(source)
+        self.assertEqual(error, 1)
+        self.assertEqual(position, source.index("while"))
 
 
 class SelfInput(unittest.TestCase):
