@@ -104,3 +104,7 @@ export PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH"
 .venv/bin/python gpu/compiler/results/draft12-e-measure.py --no-program --quick   # Draft 11 + CPU baseline only (used for this revision)
 ```
 Outputs: [draft12-e-next-source.json](../gpu/compiler/results/draft12-e-next-source.json) (all numbers, sources, diagnostics, commands) and the script-generated markdown companion `gpu/compiler/results/draft12-e-next-source.md` (written by the full run).
+
+## 追記（2026-12-23 23:34 JST）
+
+M3 は到達した。未加工 `language/v1.fool` 全文が実 GPU の `program_ir`→`program_wasm` で 8 関数・681 bytes の単一 Wasm になり、`wasm-validate`、CPU Stage2/Stage3、独立期待値と全公開関数で一致した（[docs/STATUS.md](STATUS.md)）。上記の「Draft 12 プログラム経路は未測定」は 20:25 時点の記録である。次目標は `bootstrap/lexer.fool`（M4）で、最初の未対応操作は配列 `[u32]` 仮引数・`len`・境界検査付き添字・`bool` 戻り値の順に確認する。実装は未着手。

@@ -1,6 +1,6 @@
 # fool-lang ｜ 草案12 実装
 
-前版の規則から次版の解析・実行・編集支援・GPU 解析・Lean 検証までを、u32 の加算と乗算を題材に縦断して確かめる言語処理系の試作である。Draft 11 は ABI v2・高水位再利用・Node 単独配布物・実 GPU の `mul32` 制御フローを実装した。Draft 12 は、GPU 制御フローの全経路 return 判定を修正し（A）、複数宣言・名前解決・関数呼び出し・複数シグネチャの GPU エンコーダを追加し（B/C）、通常の `bootstrap.run` を ABI v2 に統一し（D）、全経路 return 判定の Lean 健全性証明を加えた（G）。`v1.fool` 全体の GPU 生成・実行の最終到達範囲は [docs/STATUS.md](docs/STATUS.md) を正とする。線形メモリプリミティブの能力分離は実験モードとして実装し、採用は Astra の判断待ちで、既定の意味は変えていない。
+前版の規則から次版の解析・実行・編集支援・GPU 解析・Lean 検証までを、u32 の加算と乗算を題材に縦断して確かめる言語処理系の試作である。Draft 11 は ABI v2・高水位再利用・Node 単独配布物・実 GPU の `mul32` 制御フローを実装した。Draft 12 は、GPU 制御フローの全経路 return 判定を修正し（A）、GPU プログラムフロントと複数シグネチャの GPU エンコーダを完成させ（B/C）、通常の `bootstrap.run` を ABI v2 に統一し（D）、全経路 return 判定の Lean 健全性証明を加えた（G）。**実 GPU で未加工の `language/v1.fool` 全文（8 関数）を単一の 681-byte Wasm に変換し、検証・実行・独立期待値照合まで到達した（M3 PASS）**。詳細と残課題は [docs/STATUS.md](docs/STATUS.md) を正とする。線形メモリプリミティブの能力分離は実験モードとして実装し、採用は Astra の判断待ちで、既定の意味は変えていない。
 現在の実装と照合した仕様は [spec/fool-spec.md](spec/fool-spec.md)、共有 API と診断は [spec/CONTRACT.md](spec/CONTRACT.md)、設計判断は [spec/ADR.md](spec/ADR.md)、試験と実装の対応は [spec/TRACE.md](spec/TRACE.md)、最新の実測と未達は [docs/STATUS.md](docs/STATUS.md) にある。
 草案06の原本と過去の実験記録は [original/](original/) と [logs/](logs/) に保持し、再実行で上書きしない。
 
@@ -184,4 +184,4 @@ E04 の [CSV](research/e04/results/e04_bench.csv) と [全サンプル](research
 - `mload*` / `mstore*` / `memgrow` の能力分離は未実装の提案であり、通常ソースの副作用・組込みシャドウを禁止した仕様ではない。Astra の判断待ち。
 - 配布物は Node で利用でき、再構築は同じ S の固定点と未見プログラムの実行で確かめる。Stage サイズ・ハッシュは実行ごとの manifest の記録であり、全入力の正しさの機械証明ではない。CI の最新状態は [docs/STATUS.md](docs/STATUS.md) を参照。
 - `CapacityBounds.lean` は容量クエリの Lean モデルを証明し、Wasm の割当・ポインタ重なり・コンパイル結果の正しさは対象外。`ReturnPaths.lean` は全経路 return 判定の手書きモデルについての健全性証明で、CPU/GPU 実装との対応は独立試験で検査する。
-- Draft 12 の GPU プログラム経路の到達範囲（`v1.fool` 全体の成否、`else`/`else if` の扱い、実 GPU フロントの Metal コンパイラ制約）、CPU frontend/LSP/Formatter/Linter の未対応範囲は [docs/STATUS.md](docs/STATUS.md) を正とする。未達を PASS に読み替えない。S 全体の GPU セルフホストは対象外である。
+- Draft 12 の GPU プログラム経路は `v1.fool` 全文（M3）まで到達した。`else if` チェーンは未対応（E0001）、次目標の `bootstrap/lexer.fool`（M4）と CPU frontend/LSP/Formatter/Linter の v1 対応は未着手である。到達範囲と未達は [docs/STATUS.md](docs/STATUS.md) を正とする。S 全体の GPU セルフホストは対象外である。

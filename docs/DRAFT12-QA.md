@@ -79,21 +79,12 @@ FOOL_D12_TIMEOUT=300 .venv/bin/python qa/draft12_independent.py --group M2
 | `D.stage_fixed_point` | PASS | 12.4 | Stage1 56,423 bytes、Stage2 = Stage3 = 85,233 bytes、SHA-256 `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72`、`overall_status=success` |
 | `D.node_only_distribution` | PASS | 21.1 | 配布 `compiler.wasm` 85,233 bytes（同 SHA-256）、Node のみの再構築が生バイト一致、未見プログラム SHA-256 `5ccc0a5b…c14ba` の値 `[11, 14, 32, 311, 2147483659, 8]`、欠落 Wasm exit 2、空 PATH exit 0 |
 
-**未実行（成功の分母に数えない）**: `M2.forward_reference`、`M2.negative_and_variant`、`M3.unmodified_v1_gpu`、
-`R.precedence_flip_restore`、`R.variant_renamed_reordered_commented`、`R.v1_renamed_identifiers`、`R.v1_rule_table_input`
-の 7 チェックは、B の `gpu/compiler/program_ir.py` が未達（split カーネルは約 6.4 秒でコンパイルされるが、最小の
-`fn f()->u32 { return 1 }` でも `E0001` 23..24 を返す。Metal の誤コンパイルと疑われる）ため実行していない。
-lead が未達テストを `gpu/compiler/tests/pending/` に移し、`ci.yml` の gpu-optional も A 群だけに絞っている。
-再開コマンド（修正後）:
-
-```sh
-FOOL_D12_BASELINE=/tmp/fool-stage-baseline .venv/bin/python qa/draft12_independent.py --group M2 --group M3 --group R --json logs/draft12-qa-report.json
-```
+**以前の未実行（履歴）**: M2/M3/R の 7 チェックは、`program_ir` が未達だった 20:25 時点では未実行だった。23:34 の最終実行では全 7 チェックが PASS し、成功の分母に含めている（下の「最終状態」）。
 
 ### 2026-12-23 19:14 JST の実行（A / A2 / D、ローカル実 GPU、参考）
 
 - `A.counterexamples` **PASS**（5/5）: ce1/ce2/ce3 は `status=rejected`、`E0006` の start が 42/46/28、CPU Stage2 の `error=6, position=42/46/28` と一致。ce4/ce5 は `status=ok`、モジュール 63/62 bytes、`wasm-validate` 成功、Node 実行値 {0: 8, 1: 7}。拒否例のモジュール bytes は None。
-- `A.extra_all_paths` **PASS**（13 例中 12 例を厳密に照合、1 例は既知の未対応として記録）: 受理 7 例（nested_if_both_branches、for_with_return_then_trailing_return、nested_for_zero_outer、return_inside_for_if、single_return、empty_if_body_then_return、deep_nested_return_in_both_branches）はモジュール生成・`wasm-validate`・Node 実行が独立計算と一致。拒否 5 例は CPU と同じ `E0006` 位置（順に 60/72/60/28/60/46）。既知の未対応: `else if` チェーン（CPU は受理）を旧 Draft 11 `control_ir` は `E0001` で拒否する。Draft 12 の `program_ir` は `else if` を入れ子 if に変換する契約なので M3 の v1.fool で別に検証する。この 1 例は成功の分母に数えない。
+- `A.extra_all_paths` **PASS**（13 例中 12 例を厳密に照合、1 例は既知の未対応として記録）: 受理 7 例（nested_if_both_branches、for_with_return_then_trailing_return、nested_for_zero_outer、return_inside_for_if、single_return、empty_if_body_then_return、deep_nested_return_in_both_branches）はモジュール生成・`wasm-validate`・Node 実行が独立計算と一致。拒否 5 例は CPU と同じ `E0006` 位置（順に 60/72/60/28/60/46）。既知の未対応: `else if` チェーン（CPU は受理）を旧 Draft 11 `control_ir` は `E0001` で拒否する。Draft 12 の `program_ir` も `else if` チェーンは現状 E0001 で拒否する（`else { if ... }` は動作）。この 1 例は成功の分母に数えない。
 - `A.mutation_control_ir` **PASS**: 反転変異 5/5 が検査に FAIL。
 - `A2.cpu_baseline_matches_return_model` **PASS**（16 例、CPU のみ）: 独立モデルの受理/拒否と E0006 位置が Stage2 と全件一致。
 - `A2.revert_rule_mutation_fails_checks` **PASS**（CPU のみ）: 変異 S 56,380 bytes（SHA-256 `b4100f85…85ba7`、コンパイル 0.29 秒）で ce1/ce2/ce3 が 3/3 受理され、戻した規則が検査で落ちることを確認。
@@ -101,14 +92,13 @@ FOOL_D12_BASELINE=/tmp/fool-stage-baseline .venv/bin/python qa/draft12_independe
 - `D.node_only_distribution` **PASS**: 配布物 `README.md, SHA256SUMS, compiler.fool, compiler.wasm, launcher.mjs, manifest.json`。`compiler.wasm` 85,233 bytes、SHA-256 `50af6458…dc72`、ソース S の SHA-256 `c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446`。Node のみの再構築 4.7 秒で配布 `compiler.wasm` と生バイト一致。未見プログラム 139 bytes（SHA-256 `5ccc0a5b…c14ba`）の値 `[11, 14, 32, 311, 2147483659, 8]`（x=0,1,7,100,2^31,2^32-1）。欠落 Wasm exit 2、空 PATH exit 0。配布ビルド 17.6 秒。
 - この時点の生データは一時ファイル `/tmp/fool-d12-a.json`・`/tmp/fool-d12-a2.json`・`/tmp/fool-d12-d.json` に記録した。リポジトリの [`logs/draft12-qa-report.json`](../logs/draft12-qa-report.json) は上記の最終実行（7 チェック）で置き換えた。
 
-### 最終状態（2026-12-23 20:25 JST）— M2/M3/R は未達
+### 最終状態（2026-12-23 23:34 JST）— 全 14 チェック PASS
 
-- `M2.forward_reference`、`M2.negative_and_variant`、`M3.unmodified_v1_gpu`、`R.*` は **未達（FAIL / 成功の分母に数えない）**。
-  `gpu/compiler/program_ir.py` は split カーネル（init / stmt_step / parse_expr を gmeta で切り替え、状態を storage buffer に置く）に書き換わり、Metal の `create_compute_pipeline` は約 6.4 秒で完了するようになった。
-  しかし式カーネル内の制御フローが Metal に誤コンパイルされると見られ、最小の `fn f()->u32 { return 1 }` すら `program_ir` が `status="rejected"`, `E0001 (23..24)` を返す。したがって M2/M3/R は実行しても成功せず、**PASS として扱わない**。
-  未達の 35 methods は `gpu/compiler/tests/pending/test_program_ir.py`、M3 のエンドツーエンド試験は `gpu/compiler/tests/pending/test_v1_end_to_end.py` に保存し、自動検出から外している（PASS ではない）。
-  再開コマンドは `gpu/compiler/tests/pending/README.md` を参照。最小再現は `/tmp/min_repro.py`（一時ファイル、リポジトリ外）。
-- 独立 QA の A/A2/D は 7 チェック PASS（最終実行 20:33:57 JST、終了値 0）。M2/M3/R の 7 チェックは未実行であり、成功の分母にも失敗の分母にも入れていない。実装が未達のため実行していない（実行すれば FAIL になる見込み）。
+- 実行: `FOOL_D12_BASELINE=/tmp/fool-d12-baseline python qa/draft12_independent.py --group A --group A2 --group D --group M2 --group M3 --group R --json logs/draft12-qa-report.json`
+- 結果: **PASS 14 / FAIL 0 / UNAVAILABLE 0**、終了値 0。生データは [logs/draft12-qa-report.json](../logs/draft12-qa-report.json)。
+- 内訳: A 3（A.counterexamples 5/5、A.extra_all_paths、A.mutation_control_ir 5/5 kill）、A2 2、M2 2（forward_reference、negative_and_variant）、M3 1（未加工 v1.fool 全公開関数、`mul32` 1,250 組を含む）、R 4、D 2。
+- M3 の GPU 生成物: 681 bytes、SHA-256 `d7526463232f1769594fe21df5fb5b5dc5bb1ef3df62f17763d1503c76075a6a`。独立 CPU 参照とバイト一致、`wasm-validate` 成功、CPU Stage2/Stage3（各 1,164 bytes）と独立期待値に全公開関数で一致。
+- 前回まで FAIL/UNAVAILABLE だった M2/M3/R は、`program_ir` の状態機械・関数別命令領域・GPU 重複宣言・closure メタ・引数型検査の修正と、QA 側の R 群 rules/改名/コメント/モデル引数の修正により PASS した。未実行・timeout・skipped はない。
 
 ## CI
 
@@ -119,21 +109,17 @@ FOOL_D12_BASELINE=/tmp/fool-stage-baseline .venv/bin/python qa/draft12_independe
   `python -m bootstrap.stage --json` と `python -m bootstrap.dist` を呼ぶだけで、wgpu/NumPy を import しない（D 群は `gpu.compiler` を import しない）。
   exit 77 は失敗になる。既存の Draft 11 ステップ・配布物ステップは変更していない。
 - **gpu-optional**（任意、`[self-hosted, gpu]`、workflow_dispatch の `gpu` 入力か PR の `gpu` ラベル）:
-  `Draft 12 independent QA on real GPU (group A only; M2/M3/R pending)` ステップを追加し、現時点では PASS している **A 群だけ**を
-  `python qa/draft12_independent.py --group A --json "$RUNNER_TEMP/draft12-gpu.json"` で実行する（A 群は CPU 基準 Stage2 を
-  `bootstrap.abi` 経由で使う。既定の `/tmp/fool-stage-baseline` が無い場合は `FOOL_D12_BASELINE` を設定する必要がある）。
-  M2/M3/R は `program_ir` 未達のため意図的にこのステップから外している（未達を必須成功として扱わない）。
-  修正後の再開コマンドは
-  `FOOL_D12_BASELINE="$RUNNER_TEMP/fool-d12-baseline" python qa/draft12_independent.py --group M2 --group M3 --group R`。
+  `Draft 12 independent QA on real GPU (groups A, M2, M3, R)` ステップで、そのジョブ内で新しい Stage 基準を作り
+  `FOOL_D12_BASELINE="$baseline" python qa/draft12_independent.py --group A --group M2 --group M3 --group R --json "$RUNNER_TEMP/draft12-gpu.json"` を実行する。
   CPU 必須ジョブは実 GPU を必要とする A/M2/M3/R を実行しない。任意 GPU ジョブの skipped は必須成功として扱わない。
-  ローカルで実 GPU 群を再実行するときは、`FOOL_D12_BASELINE=/tmp/fool-stage-baseline` を指定する。
+  ローカルで実 GPU 群を再実行するときは、`FOOL_D12_BASELINE=/tmp/fool-d12-baseline` を指定する。
 - cpu-required の Lean proofs ステップには `lean proofs/ReturnPaths.lean` を追加し、`check.py` の Lean ループも同じく 5 証明を実行する。
   2026-12-23 20:33 JST に `lean proofs/ReturnPaths.lean` は終了値 0 で成功することを確認した。
 
 ## 限界・未確認
 
-- A/A2/D の PASS は実 GPU（wgpu Metal）と Node、WABT を実際に実行した結果である。M2/M3/R は未達であり、PASS に数えない。
-- `A.extra_all_paths` の `else if` 1 例は Draft 11 `control_ir` の既知の未対応（`E0001`）であり、成功の分母から外している。Draft 12 の `program_ir` でも `else if` の最終検証は未実施（実装が未達のため）。
+- A/A2/D/M2/M3/R の PASS は実 GPU（wgpu Metal）と Node、WABT を実際に実行した結果である。
+- `A.extra_all_paths` の `else if` 1 例は Draft 11 `control_ir` の既知の未対応（`E0001`）であり、成功の分母から外している。Draft 12 の `program_ir` も `else if` チェーンは E0001 で拒否する（`else { if ... }` は動作）。
 - `A2.revert_rule_mutation_fails_checks` は S を一時コピーで変異させて変異 CPU コンパイラを作る（ツリー不変）。変異体が負例 3 件を受理することを確認するもので、正例の値までは検査しない。
 - `R.v1_renamed_identifiers` は識別子の一括改名（`mul32`→`product32` ほか）のみ。行コメントは触れていない。
 - 配布物検査は別ディレクトリ＋Node のみ＋空 PATH で行うが、OS コンテナによる完全隔離やネットワーク遮断は証明しない。

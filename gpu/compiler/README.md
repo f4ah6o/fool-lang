@@ -258,7 +258,7 @@ CPU は字句解析、優先順位判断、構文木構築、親探索、型判�
 
 ## Draft 12: GPU プログラム IR v12（複数宣言・呼び出し・複数シグネチャ）
 
-Draft 12 は既存の式関数 API と Draft 11 の制御 API を維持したまま、追加モジュールで複数宣言のプログラムを扱う設計である。**現状（2026-12-23）**: A（`control_ir` の全経路 return 修正）と C（GPU エンコーダの注入計画試験）は実 GPU で PASS。B の `program_ir.py` は split カーネルとして実装・Metal でコンパイル可能だが、式カーネルで Metal の誤コンパイルと見られる挙動により `fn f()->u32 { return 1 }` すら `E0001 (23..24)` で拒否される。M2/M3 は**未達**で、未達試験は [tests/pending/](tests/pending/) に保存している。
+Draft 12 は既存の式関数 API と Draft 11 の制御 API を維持したまま、追加モジュールで複数宣言のプログラムを扱う。**現状（2026-12-23）**: A/B/C と M2/M3/R は実 GPU で PASS。`program_ir` は未加工 `language/v1.fool` 全文を 8 関数の計画にし、`program_wasm` は独立 CPU 参照とバイト一致する 681-byte の単一 Wasm を生成、`wasm-validate` と全公開関数の実行比較（CPU Stage2/Stage3・独立期待値）を通過した。`else if` チェーンは未対応（E0001）。試験は [tests/test_program_ir.py](tests/test_program_ir.py) と [tests/test_v1_end_to_end.py](tests/test_v1_end_to_end.py) に戻し、通常の検出対象に含めている。
 
 - [program_ir.py](program_ir.py): `program_ir(source, rules)`。生ソースを GPU の字句解析（既存 phase 1）に渡し、GPU の宣言カーネル（ヘッダ・仮引数名・個数・予約名/重複）、呼び出しグラフカーネル（前方参照を含む名前解決、未定義・引数個数、直接/相互/間接再帰のビットセット推移閉包）、関数ごとの文・式カーネル（呼び出しを primary 式として左から右へ引数を評価し `call 0x10` を生成、型検査、局所番号、スコープ、全経路 return 判定、命令出力）を実行する。関数 ID は宣言順。GPU の完了順には依存しない。CPU は UTF-8 符号化、バッファ確保・転送、dispatch、読み戻し、JSON 整形だけを行う。
 - [program_wasm.py](program_wasm.py): `encode_program_gpu(plan, engine)`、`program_reference_module(plan)`（テスト専用の独立 CPU 参照）、`program_compile(source, rules)`、`program_wasm(source, rules)`。GPU カーネルだけで type/function/memory/export/code を書き、型セクションは関数ごとに一つの `(i32 x P)->i32` エントリ、function section は型 index = 関数 index、export は全関数と `memory`、code は locals 宣言と GPU が書いた命令バイト列を持つ。`call 0x10` の即値は ULEB の関数 ID。i32.const は SLEB。すべて正準の最小 LEB。CPU の `program_reference_module` は GPU 経路から呼ばない。

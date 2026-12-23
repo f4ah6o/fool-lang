@@ -650,3 +650,23 @@ Draft 11 の実測では、`mload8`・`mstore8`・`mload32`・`mstore32`・`memg
 [proofs/CapacityBounds.lean](../proofs/CapacityBounds.lean) は `workspace_required` / `scratch_required` の Lean `Nat` モデルについて、上限内で u32 に収まることと、上限超過の sentinel を証明する。Lean 4.24.0 の実カーネルで検査し、`sorry` なし。依存公理と限界は [proofs/README.md](../proofs/README.md) §6 を参照。これは Wasm の割当・呼び出しの正しさや、実装との対応を機械証明するものではない。実 export との対応は独立 QA の算術比較で検査する。
 
 Draft 11 の実測、Stage manifest、テスト件数、CI 状態と未達は [docs/STATUS.md](../docs/STATUS.md) に置く。文書モードの独立モジュール契約、旧ホストの比較用経路、Lean の各モデルの適用範囲は第 21 節から変わらない。
+
+## 23. 草案 12 の実装照合（2026-12-23）
+
+### 23.1 GPU 制御フローの全経路 return 判定
+
+Draft 11 の GPU 制御フロントは `ret_seen` だけで return の有無を見ており、`else` のない `if`、ゼロ回反復があり得る `for`、`return` の後の到達不能文を誤って受理していた。Draft 12 はソース構造に対する確実 return 解析を GPU シェーダに導入し、CPU ドライバ `d_compile_body` と同じ規則にした。`return` の後の文は E0006（その文の開始バイト）、`else` のない `if` と `for` は確実に return しないと扱い、関数末尾までに return しなければ E0006（本体末尾 `}` の開始バイト）。末尾の Wasm `unreachable,end` は型整合のためだけに残す。指示書の 5 反例は、変更前に 3 件が誤受理、変更後に先頭 3 件が E0006（42/46/28 バイト）で拒否、後 2 件が受理・実行された。
+
+### 23.2 GPU プログラム IR v12 と v1.fool 全文
+
+追加 API `gpu.compiler.program_ir(source, rules)` は、GPU の字句解析・宣言表・名前解決・呼び出しグラフ・再帰閉包・文/式解析・型検査・局所割当・命令生成を実行し、宣言順の関数 ID を持つ計画を返す。`gpu.compiler.program_wasm` の `encode_program_gpu` は関数ごとの型エントリ、function/memory/export/code セクション、call（0x10）、locals 宣言、正準最小 ULEB/SLEB をすべて GPU で書き、全関数と `memory` を export する。`calls` は呼び出し出現順の 1 件ごとである。
+
+実 GPU（Apple M4 / Metal / IntegratedGPU）で、未加工の `language/v1.fool` 全文を **681 bytes** の単一 Wasm に変換した（SHA-256 `d7526463232f1769594fe21df5fb5b5dc5bb1ef3df62f17763d1503c76075a6a`）。独立 CPU 参照エンコーダとバイト一致、`wasm-validate` 成功。公開 8 関数（`op_rows, op_at, meaning_of, type_rows, type_at, type_of, mul32, eval_ref`）を Node/V8 で実行し、独立期待値・CPU Stage2・CPU Stage3 と全件一致した。独立 QA は `mul32` 1,250 組を含む 14 チェックすべて PASS。CPU Stage2/3 の生成物は 1,164 bytes で、5 バイト固定 LEB を使うため GPU の正準 LEB 出力とは生バイトが異なる。実行値と export/セクション検証で照合する。
+
+`else if` チェーンは現状 E0001 で拒否する（`else { if ... }` は動作し、`v1.fool` は `else if` を使わない）。前方参照する二関数（M2）は PASS。次目標の `bootstrap/lexer.fool`（M4）は未着手で、配列 `[u32]` 仮引数・`len`・境界検査付き添字・`bool` 戻り値などが未対応である。
+
+### 23.3 通常 API と Lean
+
+`bootstrap.run` の通常単一モジュール経路は `host10.mjs` と ABI v2 に統一した。旧 `host.mjs` を使う経路は `run_legacy`、`document=True` の独立宣言契約は `run_document` に明示分離し、`host.mjs` を物理的に外した隔離コピーで通常経路が動くことを回帰にした。ADR §13 の能力分離は既定 ABI を変えない実験モード `compile_pure` / `check_purity` として実装し、採用は Astra の判断待ちとする。
+
+[proofs/ReturnPaths.lean](../proofs/ReturnPaths.lean) は小さな文言語モデル上で全経路 return 判定の健全性 `alwaysReturns_sound` を Lean 4.24.0 の実カーネルで証明した（`sorry`/`admit` なし、依存公理は `[propext]` のみ）。実装との対応や完全性は証明範囲外である。CPU frontend/LSP/Linter/Formatter の v1.fool 対応は未実施である。詳細と実測は [docs/STATUS.md](../docs/STATUS.md)、[docs/DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR.md)、[docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)、[docs/DRAFT12-QA.md](../docs/DRAFT12-QA.md) を正とする。

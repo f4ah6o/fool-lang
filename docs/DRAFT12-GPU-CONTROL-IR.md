@@ -1,20 +1,22 @@
 # Draft 12 GPU program IR v12 (shared contract, working draft)
 
-Status: **Draft 12 candidate contract; implementation partially met (2026-12-23).**
+Status: **Draft 12 implementation reached M3 on the real GPU (2026-12-23).**
 This is an additive API. The Draft 11 expression API (`analyze`, `wasm_plan`,
 `wasm_module`) and the Draft 11 control API (`gpu.compiler.control_ir`,
 `gpu.compiler.control_wasm.*`) keep their names and result shapes. `control_ir`
-gains the all-paths return analysis fix (Draft 12 task A, **PASS**).
+gains the all-paths return analysis fix (Draft 12 task A).
 
-**Implementation status:** the GPU encoder (`gpu/compiler/program_wasm.py`) is
-implemented and its injected-plan tests pass on the real Metal GPU (task C).
-The GPU program frontend (`gpu/compiler/program_ir.py`, task B) exists in split
-form and compiles/runs on Metal, but currently rejects every input due to a
-suspected Metal shader miscompile in its expression kernel: the minimal
-`fn f()->u32 { return 1 }` is rejected with `E0001` at bytes 23..24. Therefore
-M2 (two forward-referencing functions) and M3 (unmodified `v1.fool`) are
-**未達 / not passing** in this revision. The contract below remains the target
-for resuming task B; pending tests are under `gpu/compiler/tests/pending/`.
+**Implementation status:** `program_ir` (task B) accepts unmodified
+`language/v1.fool` on the real Metal GPU as 8 functions in declaration order;
+`program_wasm` (task C) emits one 681-byte Wasm module that is byte-identical
+to the independent canonical reference, passes `wasm-validate`, and executes
+all 8 public exports matching CPU Stage2/Stage3 and independent expectations
+(including 1,250 `mul32` pairs). M2 forward-reference two-function compilation
+passes. `else if` chains are **not supported yet** (rejected with E0001);
+`else { if ... }` nesting works and `v1.fool` does not use `else if`.
+`calls` is one callee ID per call occurrence in source/emission order.
+Tests live in `gpu/compiler/tests/test_program_ir.py` and
+`test_v1_end_to_end.py` (discovered by the normal GPU suite).
 
 ## Public API
 
@@ -53,7 +55,7 @@ readback and JSON shaping.
       "local_count": int,          # params + lets + for vars + hidden bound temps
       "instructions": [{"op": int, "imm": int}, ...],
       "instruction_count": int,
-      "calls": [int, ...],         # direct callee function IDs, declaration order
+      "calls": [int, ...],         # direct callee IDs, one per call occurrence in source order
       "name_range": [start, end],  # UTF-8 bytes, half-open
       "param_ranges": [[start, end], ...],
     }, ...
