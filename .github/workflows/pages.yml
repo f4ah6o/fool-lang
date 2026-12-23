@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build-assets:
-    name: Build Draft 11 stage2.wasm & WGSL bundle from main
+    name: Build Draft 12 stage2.wasm & WGSL bundle from main
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -63,7 +63,7 @@ jobs:
           export PATH="$HOME/.moon/bin:$PATH"
           moon version --all
 
-      - name: Build Draft 11 Stage2 Wasm, source S, launcher.mjs, and WGSL bundle into assets/
+      - name: Build Draft 12 Stage2 Wasm, source S, v1.fool, launcher.mjs, and WGSL bundle into assets/
         run: |
           set -euo pipefail
           MAIN_SHA="$(git -C _main_src rev-parse --short=12 HEAD)"
@@ -82,5 +82,5 @@ jobs:
             echo "No asset changes to commit."
             exit 0
           fi
-          git commit -m "chore(pages): build Draft 11 stage2.wasm and WGSL assets from main@${MAIN_SHA}"
+          git commit -m "chore(pages): build Draft 12 stage2.wasm and WGSL assets from main@${MAIN_SHA}"
           git push origin gh-pages

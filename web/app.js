@@ -1,4 +1,4 @@
-// fool-lang Draft 11 Interactive Showcase Controller
+// fool-lang Draft 12 Interactive Showcase Controller
 import { FoolGpuCompiler, runRandomMul32Burst } from './fool-gpu.js';
 import { FoolWasmCompiler, sha256Hex } from './fool-wasm.js';
 import { inspectWasm, formatHexDump } from './wasm-disasm.js';
@@ -36,7 +36,7 @@ function shortHash(h) {
 }
 
 // =========================================================================
-// Boot: load manifest, Stage2 Wasm (ABI v2), and WebGPU Control-Flow bundle
+// Boot: load manifest, Stage2 Wasm (ABI v2), and WebGPU Draft 12 bundle
 // =========================================================================
 async function boot() {
   setupGpuUi();
@@ -75,15 +75,30 @@ async function boot() {
     if (compiler) {
       state.gpu = compiler;
       const badge = $('badge-gpu');
-      badge.textContent = `WebGPU: Ready (${compiler.adapterInfo.hasControlFlow ? 'Draft 11 CF' : 'Expr'})`;
+      const modeTag = compiler.adapterInfo.hasProgramIr
+        ? 'Draft 12 Multi-Fn'
+        : compiler.adapterInfo.hasControlFlow
+          ? 'Draft 11 CF Fallback'
+          : 'Expr';
+      badge.textContent = `WebGPU: Ready (${modeTag})`;
       badge.className = 'status-chip status-ok';
       $('gpu-adapter-box').textContent =
         `Adapter: ${compiler.adapterInfo.label} · storageBuffers=${compiler.adapterInfo.maxStorageBuffers}`;
-      // Auto-compile unmodified mul32 on page load for instant impact!
-      if (compiler.adapterInfo.hasControlFlow) {
+
+      if (compiler.adapterInfo.hasProgramIr) {
+        // Auto-compile full unmodified language/v1.fool (8 fns -> 681 B Wasm)!
+        await runGpuCompile();
+      } else if (compiler.adapterInfo.hasControlFlow) {
+        // Switch default to single-fn mul32 on GPUs with < 21 storage buffers
+        const mulPreset = GPU_PRESETS.find((p) => p.id === 'mul32');
+        if (mulPreset) selectGpuPreset(mulPreset, false);
+        showGpuBanner(
+          `お使いの GPU の maxStorageBuffersPerShaderStage (${compiler.adapterInfo.maxStorageBuffers}) は 21 未満のため、` +
+          `単一関数 Control-Flow モード (mul32) で動作しています。`
+        );
         await runGpuCompile();
       } else {
-        showGpuBanner('Draft 11 Control-Flow WGSL シェーダのビルド完了待ちです（CI 完了後にリロードしてください）。');
+        showGpuBanner('Draft 12 WGSL シェーダのビルド完了待ちです（CI 完了後にリロードしてください）。');
       }
     } else {
       const badge = $('badge-gpu');
@@ -91,7 +106,7 @@ async function boot() {
       badge.className = 'status-chip status-warn';
       $('gpu-adapter-box').textContent = reason;
       showGpuBanner(
-        `${reason} 下の Act 02（Stage2 Wasm ABI v2）なら WebGPU 非対応環境でも同じ mul32 をコンパイル・実行できます。`
+        `${reason} 下の Act 02（Stage2 Wasm ABI v2）なら WebGPU 非対応環境でも同じソースをコンパイル・実行できます。`
       );
       $('btn-gpu-compile').disabled = true;
     }
@@ -120,7 +135,7 @@ function renderManifest(m) {
   }
   const commit = m.git_commit ? `main@${m.git_commit}` : '';
   const built = m.built_at_utc ? `built ${m.built_at_utc}` : '';
-  $('footer-build-info').textContent = [m.draft ?? 'Draft 11', commit, built].filter(Boolean).join(' · ');
+  $('footer-build-info').textContent = [m.draft ?? 'Draft 12', commit, built].filter(Boolean).join(' · ');
 }
 
 function showGpuBanner(msg) {
@@ -130,8 +145,22 @@ function showGpuBanner(msg) {
 }
 
 // =========================================================================
-// ACT 01: GPU Control-Flow Compiler
+// ACT 01: Draft 12 GPU Multi-Function Program Compiler
 // =========================================================================
+function selectGpuPreset(preset, autoCompile = true) {
+  state.gpuPreset = preset;
+  const container = $('gpu-presets');
+  for (const b of container.querySelectorAll('.chip-btn')) {
+    b.classList.toggle('active', b.dataset.presetId === preset.id);
+  }
+  $('gpu-source').value = preset.source;
+  $('gpu-preset-desc').textContent = preset.description;
+  $('gpu-flip-rules').checked = preset.id === 'rule_flip';
+  if (autoCompile && state.gpu && (state.gpu.adapterInfo.hasProgramIr || state.gpu.adapterInfo.hasControlFlow)) {
+    runGpuCompile();
+  }
+}
+
 function setupGpuUi() {
   const container = $('gpu-presets');
   for (const preset of GPU_PRESETS) {
@@ -139,22 +168,7 @@ function setupGpuUi() {
     btn.className = `chip-btn${preset.id === state.gpuPreset.id ? ' active' : ''}`;
     btn.textContent = preset.label;
     btn.dataset.presetId = preset.id;
-    btn.addEventListener('click', () => {
-      state.gpuPreset = preset;
-      for (const b of container.querySelectorAll('.chip-btn')) {
-        b.classList.toggle('active', b.dataset.presetId === preset.id);
-      }
-      $('gpu-source').value = preset.source;
-      $('gpu-preset-desc').textContent = preset.description;
-      if (preset.id === 'rule_flip') {
-        $('gpu-flip-rules').checked = true;
-      } else {
-        $('gpu-flip-rules').checked = false;
-      }
-      if (state.gpu?.adapterInfo?.hasControlFlow) {
-        runGpuCompile();
-      }
-    });
+    btn.addEventListener('click', () => selectGpuPreset(preset, true));
     container.appendChild(btn);
   }
 
@@ -163,14 +177,14 @@ function setupGpuUi() {
 
   $('btn-gpu-compile').addEventListener('click', runGpuCompile);
   $('gpu-flip-rules').addEventListener('change', () => {
-    if (state.gpu?.adapterInfo?.hasControlFlow) runGpuCompile();
+    if (state.gpu) runGpuCompile();
   });
 
   $('btn-gpu-burst').addEventListener('click', () => {
     if (!state.gpuLastResult?.ok) return;
     const mulFn = state.gpuLastResult.instance.exports.mul32;
     if (typeof mulFn !== 'function') return;
-    const burst = runRandomMul32Burst(mulFn, 1200);
+    const burst = runRandomMul32Burst(mulFn, 1250);
     const box = $('gpu-burst-result');
     box.classList.remove('hidden');
     const samplesHtml = burst.samples
@@ -183,7 +197,7 @@ function setupGpuUi() {
       <div class="burst-title">
         ${burst.failed === 0 ? '✅' : '❌'} ${fmtNum(burst.passed)} / ${fmtNum(burst.total)} RANDOM 32-BIT PAIRS PASS (${burst.elapsedMs.toFixed(2)} ms)
       </div>
-      <div>GPU が生成した 116-byte Wasm モジュールと JS <code>Math.imul(a, b) &gt;&gt;&gt; 0</code> を全件比較</div>
+      <div>GPU 生成 ${state.gpuLastResult.moduleSize}-byte Wasm の <code>mul32</code> と JS <code>Math.imul(a, b) &gt;&gt;&gt; 0</code> を全件比較</div>
       <div class="burst-samples">${samplesHtml}</div>
     `;
   });
@@ -203,37 +217,46 @@ async function runGpuCompile() {
   if (!state.gpu) return;
   const errBox = $('gpu-error');
   const burstBox = $('gpu-burst-result');
+  const cgStrip = $('gpu-callgraph-strip');
   errBox.classList.add('hidden');
   burstBox.classList.add('hidden');
+  cgStrip.classList.add('hidden');
   $('btn-gpu-burst').classList.add('hidden');
 
   const source = $('gpu-source').value;
   const flipPrecedence = $('gpu-flip-rules').checked;
 
   try {
-    const res = await state.gpu.compileControlFlow(source, { flipPrecedence });
+    const res = await state.gpu.compile(source, { flipPrecedence });
     state.gpuLastResult = res;
 
     if (!res.ok) {
       errBox.textContent = res.error;
       errBox.classList.remove('hidden');
       $('gpu-metrics-badge').textContent = `rejected (${res.dispatches ?? 0} dispatches)`;
+      $('gpu-compile-summary').textContent = `${res.dispatches ?? 0} dispatches · rejected`;
+      $('gpu-exec-deck').innerHTML =
+        '<div class="exec-empty">コンパイルが拒否されました（期待通りの負例検証の場合は上の診断メッセージを確認してください）。</div>';
+      renderGpuInspector();
       return;
     }
 
-    $('gpu-compile-summary').textContent =
-      `${res.dispatches} GPU dispatches · ${res.elapsedMs.toFixed(2)} ms · ${res.moduleSize} bytes`;
-    $('gpu-metrics-badge').textContent =
-      `${res.totalInstructions} instrs · ${res.moduleSize} B · ${res.elapsedMs.toFixed(2)} ms`;
+    const hash = await sha256Hex(res.wasmBytes);
+    res.sha256 = hash;
 
-    // Update Hero stat if mul32
-    if (res.instance.exports.mul32) {
+    $('gpu-compile-summary').textContent =
+      `${res.dispatches} GPU dispatches · ${res.elapsedMs.toFixed(1)} ms · ${res.moduleSize} B · sha256=${hash.slice(0, 12)}…`;
+    $('gpu-metrics-badge').textContent =
+      `${res.functions.length} fns · ${res.totalInstructions} ops · ${res.moduleSize} B · ${res.elapsedMs.toFixed(1)} ms`;
+
+    if (res.functions.length === 8 && res.instance.exports.eval_ref) {
       $('hero-gpu-val').textContent = `${res.moduleSize} B Wasm`;
-      $('hero-gpu-sub').textContent = `${res.totalInstructions} ops · ${res.dispatches} GPU dispatches (${res.elapsedMs.toFixed(1)} ms)`;
+      $('hero-gpu-sub').textContent = `8 fns · ${res.totalInstructions} ops · ${res.dispatches} dispatches (${res.elapsedMs.toFixed(0)} ms)`;
+    }
+    if (typeof res.instance.exports.mul32 === 'function') {
       $('btn-gpu-burst').classList.remove('hidden');
     }
 
-    // Update pipeline nodes
     const strip = $('gpu-pipeline-strip');
     strip.innerHTML = res.phases
       .map(
@@ -246,6 +269,19 @@ async function runGpuCompile() {
       )
       .join('');
 
+    // Render GPU-resolved call graph edges if any
+    const edges = [];
+    for (const fn of res.functions) {
+      if (fn.calls && fn.calls.length > 0) {
+        const uniqueTargets = [...new Set(fn.calls)].map((id) => res.functions[id]?.name ?? `#${id}`);
+        edges.push(`<span class="cg-edge"><strong>${fn.name}</strong> → ${uniqueTargets.join(', ')}</span>`);
+      }
+    }
+    if (edges.length > 0) {
+      cgStrip.innerHTML = `<span class="cg-label">GPU Call Graph (acyclic):</span>${edges.join('')}`;
+      cgStrip.classList.remove('hidden');
+    }
+
     renderGpuExecDeck(res);
     renderGpuInspector();
   } catch (err) {
@@ -257,6 +293,8 @@ async function runGpuCompile() {
 function renderGpuExecDeck(res) {
   const deck = $('gpu-exec-deck');
   deck.innerHTML = '';
+
+  const defaultsByFn = state.gpuPreset?.defaultArgsByFn ?? {};
 
   for (const fn of res.functions) {
     const expFn = res.instance.exports[fn.name];
@@ -271,13 +309,13 @@ function renderGpuExecDeck(res) {
     row.appendChild(nameSpan);
 
     const inputs = [];
-    const defaults = state.gpuPreset?.defaultArgs ?? [];
+    const defaults = defaultsByFn[fn.name] ?? [];
     for (let i = 0; i < fn.paramCount; i += 1) {
       const inp = document.createElement('input');
       inp.type = 'text';
       inp.className = 'arg-input';
       inp.value = String(defaults[i] ?? (i === 0 ? 12 : 34));
-      inp.setAttribute('aria-label', `arg ${i}`);
+      inp.setAttribute('aria-label', `${fn.name} arg ${i}`);
       inputs.push(inp);
       row.appendChild(inp);
     }
@@ -307,7 +345,7 @@ function renderGpuExecDeck(res) {
         const expected = Math.imul(args[0], args[1]) >>> 0;
         refSpan.textContent = out === expected ? '✓ == Math.imul' : `✗ expected ${expected}`;
       } else {
-        refSpan.textContent = `locals: ${fn.localCount} (${fn.ntemps} temp)`;
+        refSpan.textContent = `${fn.instrCount} ops · locals=${fn.localCount}`;
       }
     };
 
@@ -328,11 +366,12 @@ function renderGpuInspector() {
       return;
     }
     const keys = Object.keys(s);
+    const sampleKey = s.pir_front ? 'pir_front' : 'control_flow';
     pre.textContent =
       `// Loaded ${keys.length} real WGSL compute shaders from gpu/compiler/\n` +
       `// Shaders: ${keys.join(', ')}\n\n` +
-      `// --- control_flow_shader (Draft 11) ---\n` +
-      (s.control_flow ?? s.parse ?? '').slice(0, 6000) +
+      `// --- ${sampleKey} (Draft 12) ---\n` +
+      (s[sampleKey] ?? '').slice(0, 6000) +
       '\n// ... (truncated for display)';
     return;
   }
@@ -348,13 +387,17 @@ function renderGpuInspector() {
   } else if (state.gpuTab === 'hex') {
     pre.textContent = formatHexDump(res.wasmBytes, 1024);
   } else if (state.gpuTab === 'ir') {
-    const lines = [];
+    const lines = [
+      `// Mode: ${res.mode} · ${res.moduleSize} B · sha256: ${res.sha256 ?? ''}`,
+    ];
     for (const fn of res.functions) {
+      const callsText = fn.calls?.length ? `, calls=[${fn.calls.join(',')}]` : '';
       lines.push(
-        `fn ${fn.name} (params=${fn.paramCount}, locals=${fn.localCount}, hidden_temps=${fn.ntemps}, instrs=${fn.instrCount}):`
+        `\nfn ${fn.name} (params=${fn.paramCount}, locals=${fn.localCount}, instrs=${fn.instrCount}${callsText}):`
       );
       fn.instructions.forEach((ins, idx) => {
-        const imm = ins.imm !== 0 || ins.op === 0x41 || ins.op === 0x20 || ins.op === 0x21 ? ` ${ins.imm}` : '';
+        const showImm = ins.imm !== 0 || ins.op === 0x41 || ins.op === 0x20 || ins.op === 0x21 || ins.op === 0x10;
+        const imm = showImm ? ` ${ins.imm}` : '';
         lines.push(`  [${String(idx).padStart(2, '0')}] 0x${ins.op.toString(16).padStart(2, '0')}  ${ins.mnemonic}${imm}`);
       });
     }
@@ -363,7 +406,7 @@ function renderGpuInspector() {
 }
 
 // =========================================================================
-// ACT 02: ABI v2 Zero-Growth & Dirty-Scratch Purity Lab
+// ACT 02: ABI v2 Zero-Growth, Dirty-Scratch & Capability Purity Inspector
 // =========================================================================
 function setupAbiUi() {
   const container = $('abi-presets');
@@ -379,6 +422,7 @@ function setupAbiUi() {
       }
       $('abi-source').value = preset.source;
       updateAbiMemoryMap();
+      if (state.wasm) runAbiCompile();
     });
     container.appendChild(btn);
   }
@@ -420,7 +464,6 @@ function updateAbiMemoryMap() {
   $('abi-memmap-formula').textContent =
     `L = ${fmtNum(L)} B · total = ${fmtBytes(total)} (${Math.ceil(total / 65536)} pages)`;
 
-  // Keep input visually legible (min 6%) while workspace & scratch stay proportional
   const pIn = Math.max(6, Math.round((L / Math.max(1, total)) * 100));
   const pWs = Math.max(14, Math.round((ws / Math.max(1, total)) * 100));
   const pSc = Math.max(10, 100 - pIn - pWs);
@@ -434,6 +477,26 @@ function updateAbiMemoryMap() {
     <span><strong style="color:var(--cyan)">Workspace</strong> [${fmtNum(wsPtr)} .. ${fmtNum(wsPtr + ws)}) · ${fmtBytes(ws)} (96 + 24·L)</span>
     <span><strong style="color:var(--amber)">Scratch</strong> [${fmtNum(scPtr)} .. ${fmtNum(total)}) · ${fmtBytes(sc)} (672 + 386·L)</span>
   `;
+}
+
+function renderPurityBox(purity) {
+  const box = $('abi-purity-box');
+  if (!purity) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  box.className = `purity-card ${purity.pure ? 'purity-pass' : 'purity-fail'}`;
+  const header = purity.pure
+    ? '✅ Capability Purity (profile="program"): PASS — メモリ命令 (0x28..0x40) なし'
+    : `🚫 Capability Purity (profile="program"): REJECTED (error=8 purity) — profile="compiler" のみ許可`;
+  const rows = purity.functions
+    .map(
+      (f) =>
+        `<div class="purity-row"><code>${f.name}</code>: <span class="${f.tainted ? 'purity-tag-bad' : 'purity-tag-ok'}">${f.reason}</span></div>`
+    )
+    .join('');
+  box.innerHTML = `<div class="purity-title">${header}</div><div class="purity-list">${rows}</div>`;
 }
 
 async function runAbiCompile() {
@@ -450,6 +513,7 @@ async function runAbiCompile() {
   if (!res.ok) {
     errBox.textContent = res.error;
     errBox.classList.remove('hidden');
+    $('abi-purity-box').classList.add('hidden');
     $('abi-metrics-badge').textContent = `error (${res.statusName ?? res.status})`;
     return;
   }
@@ -457,6 +521,7 @@ async function runAbiCompile() {
   $('abi-metrics-badge').textContent =
     `${res.wasmBytes.length} B · ${res.elapsedMs.toFixed(2)} ms · compiler memgrow=${res.compilerGrewPages ?? 0} · scratch=${res.scratchMode}`;
 
+  renderPurityBox(res.purity);
   await renderAbiExecDeck(res.wasmBytes);
   renderAbiInspector();
 }
@@ -499,6 +564,7 @@ async function runAbiStress() {
     state.abiLastResult = stress.runs[0];
     $('abi-metrics-badge').textContent =
       `4x Purity PASS · ${stress.runs[0].wasmBytes.length} B · sha256=${stress.runs[0].sha256.slice(0, 12)}…`;
+    renderPurityBox(stress.runs[0].purity);
     await renderAbiExecDeck(stress.runs[0].wasmBytes);
     renderAbiInspector();
   }
@@ -527,7 +593,7 @@ async function renderAbiExecDeck(wasmBytes) {
       const inp = document.createElement('input');
       inp.type = 'text';
       inp.className = 'arg-input';
-      inp.value = fn.name === 'collatz_steps' ? '27' : fn.name === 'fact' ? '10' : String(i === 0 ? 10 : 7);
+      inp.value = fn.name === 'collatz_steps' ? '27' : fn.name === 'peek' ? '0' : String(i === 0 ? 10 : 7);
       inputs.push(inp);
       row.appendChild(inp);
     }
