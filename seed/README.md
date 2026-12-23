@@ -77,6 +77,7 @@ binop   := "+" | "<<" | ">>" | "&" | "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
 - 字句: 空白は space/tab/CR/LF。`//` から LF までコメント（UTF-8 可）。コメント外の非 ASCII は先頭バイト位置で拒否。識別子は ASCII `[A-Za-z_][A-Za-z0-9_]*`。予約語 `fn let if else for in return true false u32 bool len`。数値は十進のみで 0..4294967295。
+  Draft 10 では汎用線形メモリプリミティブ `mload8(addr)`、`mstore8(addr, value)`、`mload32(addr)`、`mstore32(addr, value)`、`memgrow(pages)` を組み込み呼び出しとして追加した。いずれも u32 引数と u32 戻り値を持ち、言語固有の構文・型規則・共有状態は増やさない。詳細は [Draft 10 ABI](../docs/DRAFT10-ABI.md) と [ADR 第11節](../spec/ADR.md) を参照。
 - 文: `let` は初期化必須。代入できるのは `let` 局所のみ（引数・for 変数は読取専用）。式文・空文・セミコロン・`/* */`・単独ブロック文は無い。`else if` は `else { if ... }` と同義に脱糖。全経路 `return` を要求（`if` の両分岐が return する場合を除き末尾 return が必要）。
 - 式: 二項演算は `atom binop atom` の1段だけ。入れ子は括弧必須（`a+b+c` は不可、`(a+b)+c` は可）。`*` は括弧の有無によらず演算子位置で拒否。`/ % - | ^ ~ ! && ||` と単項演算は未対応。十進リテラル・識別子・呼び出し・添字・`len` は atom。
 - 型: `u32`・`bool`・引数専用の読取専用 `[u32]`。戻り値型は `u32` か `bool` のみ。ローカル `[u32]` は拒否。暗黙変換なし。

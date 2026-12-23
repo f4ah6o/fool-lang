@@ -357,6 +357,35 @@ class TestDiagnostics(SeedTest):
 
 
 class TestV0Execution(SeedTest):
+    def test_generic_linear_memory_primitives(self):
+        # Draft 10: four byte-addressed primitives let a fool program build
+        # data in linear memory without adding language-specific host logic.
+        src = """fn f() -> u32 {
+  let a: u32 = mstore32(64, 305419896)
+  let b: u32 = mstore8(68, 171)
+  let c: u32 = mstore8(69, 205)
+  let w: u32 = mload32(64)
+  let h: u32 = mload8(68)
+  let l: u32 = mload8(69)
+  return w + ((h << 8) + l)
+}"""
+        # h is the byte at 68 (0xab), l the byte at 69 (0xcd): (h << 8) + l = 0xabcd.
+        self.assertEqual(self.call(src), (0x12345678 + 0xABCD) & 0xFFFFFFFF)
+        # Stores return 0 and the low byte is stored.
+        src2 = """fn f() -> u32 {
+  let z: u32 = mstore8(0, 511)
+  let x: u32 = mload8(0)
+  return x + z
+}"""
+        self.assertEqual(self.call(src2), 255)
+        # memgrow returns the previous page count and exposes the new page.
+        src3 = """fn f() -> u32 {
+  let old: u32 = memgrow(1)
+  let z: u32 = mstore32(70000, 12345)
+  return old + mload32(70000)
+}"""
+        self.assertEqual(self.call(src3), 12346)
+
     def test_arithmetic_and_bitwise_u32(self):
         self.assertEqual(self.call("fn f(x:u32)->u32{return x+1}", args=[0xFFFFFFFF]), 0)
         self.assertEqual(self.call("fn f(a:u32,b:u32)->u32{return a+b}", args=[0x80000000, 0x80000000]), 0)

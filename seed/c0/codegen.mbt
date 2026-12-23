@@ -326,6 +326,51 @@ fn compile_expr(ctx : FnCtx, e : Expr) -> Ty {
       }
     }
     ECall(name, args, pos) => {
+      // Draft 10 generic linear-memory primitives.  They are deliberately
+      // tiny: address/value are u32, all offsets are byte addresses.  mstore*
+      // returns 0; mload* returns the loaded little-endian value.
+      if name == "mload8" || name == "mstore8" || name == "mload32" || name == "mstore32" || name == "memgrow" {
+        let want_n = if name == "mload8" || name == "mload32" || name == "memgrow" { 1 } else { 2 }
+        if args.length() != want_n {
+          cerr(ctx, pos, "'" + name + "' expects " + want_n.to_string() + " argument(s), got " + args.length().to_string())
+          return TyU32
+        }
+        for i = 0; i < args.length(); i = i + 1 {
+          if ctx_err(ctx) {
+            return TyU32
+          }
+          let at = compile_expr(ctx, args[i])
+          if !ctx_err(ctx) && at != TyU32 {
+            cerr(ctx, expr_pos(args[i]), "'" + name + "' expects u32, found " + ty_name(at))
+          }
+        }
+        if ctx_err(ctx) {
+          return TyU32
+        }
+        if name == "memgrow" {
+          put(ctx.code, 0x40) // memory.grow
+          put(ctx.code, 0x00) // memory index 0; returns previous page count or -1
+        } else if name == "mload8" {
+          put(ctx.code, 0x2d) // i32.load8_u
+          put(ctx.code, 0x00) // align 1
+          put(ctx.code, 0x00) // offset 0
+        } else if name == "mload32" {
+          put(ctx.code, 0x28) // i32.load
+          put(ctx.code, 0x02) // align 4
+          put(ctx.code, 0x00) // offset 0
+        } else if name == "mstore8" {
+          put(ctx.code, 0x3a) // i32.store8
+          put(ctx.code, 0x00)
+          put(ctx.code, 0x00)
+          emit_i32_const(ctx, 0U)
+        } else {
+          put(ctx.code, 0x36) // i32.store
+          put(ctx.code, 0x02)
+          put(ctx.code, 0x00)
+          emit_i32_const(ctx, 0U)
+        }
+        return TyU32
+      }
       let j = find_fn(ctx.fns, name)
       if j < 0 {
         cerr(ctx, pos, "undefined function '" + name + "'")
