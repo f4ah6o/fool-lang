@@ -137,3 +137,12 @@ Draft 12 の正本は [DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR
 | M2/M3 v1+lexer 16 関数 | [qa/draft13_independent.py](../qa/draft13_independent.py)、[qa/draft13_runner.mjs](../qa/draft13_runner.mjs)、[logs/draft13-qa-report.json](../logs/draft13-qa-report.json) | 2,345 bytes、16 export 宣言順、wasm-validate/Node validate OK。全 16 関数 5,696 ケース、トークン列 17 入力・6,348 トークン/実装、変異 7/7 kill。lexer は Node/V8 の CPU Wasm ランタイムで実行 |
 | M4 parser 67 関数 | [docs/DRAFT13-M4-PARSER.md](../docs/DRAFT13-M4-PARSER.md)、[gpu/compiler/results/draft13-m4-smoke.json](../gpu/compiler/results/draft13-m4-smoke.json) | 未加工 v1+lexer+parser を GPU で 12,660 bytes にコンパイル、wasm-validate OK。スカラー 16 export 969 ケース 0 mismatch。配列を受ける parser export の実トークン列実行は未実施 |
 | Draft 12 回帰 | [qa/draft12_independent.py](../qa/draft12_independent.py)、[logs/draft12-qa-report.json](../logs/draft12-qa-report.json) | 新 Stage 基準で 14/14 PASS |
+
+## Draft 14 追記（2026-12-24）
+
+| 項目 | 実装・試験 | 結果 |
+|---|---|---|
+| M0 基準・2 回再生成・ABI 検査 | [draft14_independent.py](../qa/draft14_independent.py)、[DRAFT14-GPU-PARSER-EXEC.md](../docs/DRAFT14-GPU-PARSER-EXEC.md) | 67 関数 Wasm（12,660 B, SHA-256 `86f75029...`）を WebGPU (`llvmpipe` Vulkan) で 2 回再生成し完全一致。import 0、67 export 順・物理署名一致、`wasm-validate` OK。fresh Stage2===Stage3 (85,233 B) |
+| M1 字句→パーサー入力 (`s,a,b,t`) | [draft14_runner.mjs](../qa/draft14_runner.mjs)、[draft14_independent.py](../qa/draft14_independent.py) | `token_end==0` のみスキップ（`kind==4` 一括削除禁止）、手書き逐バイト golden 8 件・`decimal(check=0/1)` 6 件・非ゼロ base/逆順/`memory.grow`/前後カナリア/連続実行すべて PASS |
+| M2・M3 同一インスタンス実ソース解析 | [draft14_runner.mjs](../qa/draft14_runner.mjs)、[test_draft14_qa.py](../bootstrap/tests/test_draft14_qa.py)、[ci.yml](../.github/workflows/ci.yml) | 全 65 ケース（`v1.fool` 8 宣言、`lexer.fool` 8 宣言、`parser.fool` 51 宣言、3 ファイル連結 67 宣言・未消費 0、構文/エラー行列、seed `20261224` 24 件）で GPU = CPU Stage2 = CPU Stage3 = golden 一致。35 種類の Wasm export を計 187,741 回実行。変異 6/6 KILLED。保存 Wasm 再生 (`replay`) と実 WebGPU 生成 (`gpu`) を分離 |
+| M4 次段コンパイラ (`compiler_source()`) | [DRAFT14-GPU-PARSER-EXEC.md](../docs/DRAFT14-GPU-PARSER-EXEC.md) | `v1+lexer+parser+wasm`（72 関数, 36,040 B）が 13,518 B 単一 Wasm へコンパイル成功。`+module.fool`（116 関数）および全文（203 関数）は byte 46,879 (`module.fool:421` `let f51: u32 = 0`) で `_MAX_LOCALS = 128` 超過 (`E0001`)、`driver.fool` は線形メモリプリミティブ未対応 |

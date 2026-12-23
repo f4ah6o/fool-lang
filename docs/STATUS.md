@@ -1,3 +1,13 @@
+# 統合記録 ｜ 草案14（2026-12-24、M0〜M3 到達・M4 72 関数到達／上限境界特定）
+
+Draft 14 は、Draft 13 で単一 Wasm（12,660 bytes、67 関数）へコンパイルした未改変 `language/v1.fool + LF + bootstrap/lexer.fool + LF + bootstrap/parser.fool` を、Node/V8 の同一 Wasm インスタンス上で字句解析器から構文解析器へ直結して実行し、実ソース全文（`v1.fool` 8 宣言、`lexer.fool` 8 宣言、`parser.fool` 51 宣言、連結 67 宣言・未消費トークン 0）の構文木・後順走査・診断を fresh CPU Stage2/Stage3 および手書き golden と完全一致させた（M0〜M3 PASS）。GPU がコンパイルし CPU（Node/V8）が実行する構成であり、GPU セルフホスト完了とは呼ばない。詳細は [docs/DRAFT14-GPU-PARSER-EXEC.md](DRAFT14-GPU-PARSER-EXEC.md)。
+
+- **M0（基準・再生成・契約）**: fresh Stage2 === Stage3（85,233 B, SHA-256 `50af6458...`）。WebGPU（Linux `wgpu` 0.33.0 / `llvmpipe` Vulkan ソフトウェアアダプタ）で 67 関数 Wasm を 2 回再生成し、両回とも 12,660 B / SHA-256 `86f750295cdf620943b026debc0909102e694e200dbdb4e536270d9dd7f0a2a0`（Draft 13 の M4 Metal 出力と生バイト一致）、`wasm-validate` OK、import 0、67 export 順・物理署名一致。
+- **M1〜M3（独立 QA・変異・CI）**: [`qa/draft14_runner.mjs`](../qa/draft14_runner.mjs) と [`qa/draft14_independent.py`](../qa/draft14_independent.py)（`model` / `struct` / `replay` / `gpu` 群）、[`bootstrap/tests/test_draft14_qa.py`](../bootstrap/tests/test_draft14_qa.py) を追加。35 種類の Wasm export を計 187,741 回呼び出し、全 65 ケース（実ソース 4 件・手書き M1/M2 golden・機能/診断行列・メモリ配置/カナリア/`memory.grow`・固定シード乱数 24 件）で GPU = CPU Stage2 = CPU Stage3 一致、変異 6/6 KILLED。保存 Wasm 再生（`replay`）と実 WebGPU 生成（`gpu`）を分離し、アダプタ不在時の `--group gpu` は exit 77（`UNAVAILABLE`）。
+- **M4（次段 `bootstrap.compiler_source()`、必須項目と分離）**: `v1+lexer+parser+wasm`（72 関数, 36,040 B）が 13,518 B 単一 Wasm へコンパイル成功。`+module.fool`（116 関数）および全文（203 関数, 324,257 B）は byte 46,879（`bootstrap/module.fool` 421 行 `let f51: u32 = 0`）で `program_ir.py` の `_MAX_LOCALS = 128` を超過して `E0001`、`driver.fool` は線形メモリプリミティブ未対応。
+
+---
+
 # 統合記録 ｜ 草案13（2026-12-24、M0〜M3 到達・M4 コンパイル到達）
 
 Draft 13 は、Draft 12 の GPU プログラム経路を拡張し、スコープとローカル割り当てを修正し（A）、bool と `[u32]` 配列の型・関数 ABI を追加し（B）、`len`・境界検査付き添字・`i32.load` を GPU エンコーダまで通し（C）、未加工の `language/v1.fool + "\n" + bootstrap/lexer.fool`（16 関数）を実 GPU で単一 Wasm にコンパイルし、Node の Wasm ランタイムで実ソースを字句解析して CPU Stage2/3・独立期待値と照合した（M2/M3）。さらに未加工の `bootstrap/parser.fool` を加えた **67 関数**も実 GPU で単一 Wasm にコンパイルできた（M4 コンパイル到達）。GPU 上での lexer 実行、GPU セルフホスト、parser の実トークン列での完全実行は未達である。
