@@ -37,7 +37,7 @@ load_rules() == {
 | `seed/c0/ast.mbt` | v0 の AST と型・演算子。 |
 | `seed/c0/check.mbt` | 関数名重複、引数重複、直接・間接再帰の検査。 |
 | `seed/c0/codegen.mbt` | 型検査と Wasm バイナリ生成、`compile` と `to_hex`。 |
-| `seed/c0/cmd/main/main.mbt` | MoonBit ネイティブ実行ファイル。argv[1] のソースをコンパイルし、Wasm を hex で標準出力。失敗は `ERR:byte N: ...`。 |
+| `seed/c0/cmd/main/main.mbt` | MoonBit ネイティブ実行ファイル。argv[1] のソース、または `--join` 以降のチャンクを連結したソースをコンパイルし、Wasm を hex で標準出力。失敗は `ERR:byte N: ...`。 |
 | `seed/api.py` | 契約 API。C0 実行、規則表の抽出、重複記号検査、IR 検査。 |
 | `seed/wasm.py` | Node の WebAssembly を呼ぶ実実行ラッパ。`run_calls`/`run_eval`/`run_function`。 |
 | `seed/runtime.mjs` | Node 側ランナー。Wasm をインスタンス化し、メモリ初期化、export 呼び出し、IR の反復走査（`eval_ref` 呼び出し）を行う。 |
@@ -179,7 +179,7 @@ Node 不在・`wasm-validate` 不在・C0 実行ファイルも moon も無い�
 - バッファは仮引数専用の読取専用 `[u32]`。ホストは `(ptr,len)` が指す範囲を確保する責任を負う。添字の範囲外（`i>=len`）は trap する。ptr の i32 折返しで偶然メモリ内へ落ちるような不正 ptr は ABI 上サポートしない（有効な確保範囲の ptr を渡すこと）。bool 引数は 0/1 を渡すこと。
 - `evaluate` は規則の型表に意味IDがあることと IR の形を検査するが、式全体の型整合や型推論は行わない（型判定は `types`/`type_of` と D の型検査の担当）。評価値は u32 のみで bool を返す IR は対象外。
 - `evaluate` の `eval_ref` は未知の意味IDに対し 0 を返すが、ホストが型表にない意味IDを事前に `ValueError` で拒否する。
-- C0 の `compile_v0` はソースを argv[1] で MoonBit 実行ファイルへ渡す。NUL は Python 側で拒否。極端に長いソース（OS の引数長上限超え）は対象外。
+- C0 の `compile_v0` はソースを最大 16,000 文字（UTF-8 で最大 64,000 bytes）のチャンクに分け、`--join` の後ろに渡して MoonBit 実行ファイル内で連結する。Linux の1引数 128 KiB 上限を超える自己入力 S を Stage1 でコンパイルするためである。NUL は Python 側で拒否する。総引数長の OS 上限（Linux は約 2 MiB）を超えるソースは対象外。
 - C0 は最初のエラーだけを返す（複数診断の同時収集はしない）。
 - v0 の C0 自身（MoonBit 実装）は対象外で、v0 で書いていない。v1 の解析器・整形・LSP 等は D/lead の担当。本担当は規則と参照評価の Wasm まで。
 - `build_tree` は優先順位反転の証拠用テスト実装であり、本番のパーサではない（lead の v0 パーサが実結合を担う）。

@@ -147,8 +147,9 @@ class StageRunner(unittest.TestCase):
         s1 = self.manifest["stages"]["stage1"]
         self.assertEqual(s1["status"], "ok", s1.get("first_failure"))
         self.assertEqual(s1["formula"], "C0(S)")
-        self.assertEqual(s1["command"]["argv_template"][1], "<S>")
-        self.assertEqual(s1["command"]["placeholder"]["<S>"]["sha256"], _sha256(self.source_bytes))
+        self.assertEqual(s1["command"]["argv_template"][1], "--join")
+        self.assertIn("128 KiB", s1["command"]["transport"])
+        self.assertEqual(s1["command"]["placeholder"]["<S chunk 1..N>"]["sha256"], _sha256(self.source_bytes))
         self.assertEqual(s1["input"]["sha256"], _sha256(self.source_bytes))
         self.assertIsNone(s1["first_failure"])
         self.assertEqual(s1["artifact"]["path"], "stage1/stage1.wasm")

@@ -93,9 +93,15 @@ def _compile_cached(source: str) -> bytes:
     if "\x00" in source:
         byte_pos = len(source[: source.index("\x00")].encode("utf-8"))
         raise ValueError("byte %d: NUL byte is not allowed in v0 source" % byte_pos)
+    # Linux caps a single argv string at 128 KiB.  Pass the source in
+    # UTF-8-safe chunks (at most 16,000 characters, hence at most 64,000
+    # bytes) after --join; C0 concatenates them before compiling.  The total
+    # source is still bounded by the OS argv limit, which is far above S.
+    chunks = [source[i:i + 16000] for i in range(0, len(source), 16000)]
+    argv = [str(exe), "--join", *chunks] if chunks else [str(exe), "--join", ""]
     try:
         proc = subprocess.run(
-            [str(exe), source], capture_output=True, check=False
+            argv, capture_output=True, check=False
         )
     except OSError as exc:
         raise ValueError("byte 0: v0 source could not be passed to C0: %s" % exc) from exc

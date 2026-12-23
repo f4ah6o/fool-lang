@@ -1245,7 +1245,7 @@ def _render_report(manifest: dict[str, Any]) -> str:
     add("")
     s1 = manifest["stages"]["stage1"]
     add(f"- status: **{s1['status']}**")
-    add(f"- command: `{s1['command']['argv_template']}` (C0 receives S as argv[1])")
+    add(f"- command: `{s1['command']['argv_template']}` (C0 receives S as --join chunks)")
     art = s1.get("artifact")
     if art:
         add(f"- artifact: `{art['path']}`, {art['bytes']} bytes, sha256 `{art['sha256']}`")
@@ -1396,10 +1396,10 @@ def run_stages(out: str | os.PathLike[str] | None = None, rules: Any = None) -> 
     # Stage1 = C0(S).  load_rules is the same precondition bootstrap.compiler
     # applies before compiling S: it rejects ambiguous operator definitions.
     s1_command = {
-        "argv_template": [str(C0_EXECUTABLE), "<S>"],
+        "argv_template": [str(C0_EXECUTABLE), "--join", "<S chunk 1>", "...", "<S chunk N>"],
         "cwd": ".",
-        "transport": "C0 executable receives the UTF-8 S text as argv[1] (via seed.api.compile_v0)",
-        "placeholder": {"<S>": {"sha256": source_sha, "bytes": source_meta["S"]["bytes"]}},
+        "transport": "seed.api.compile_v0 splits the UTF-8 S into <=16,000-character chunks after --join so no single argv string exceeds Linux's 128 KiB limit; C0 concatenates the chunks before compiling.",
+        "placeholder": {"<S chunk 1..N>": {"sha256": source_sha, "bytes": source_meta["S"]["bytes"]}},
         "precondition": "seed.api.load_rules(rules) compiles the rules source with the same C0 and rejects duplicate operator symbols.",
     }
     s1: dict[str, Any] = {
