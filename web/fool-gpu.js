@@ -99,14 +99,47 @@ function packRuleTables(rules, flipPrecedence = false) {
 }
 
 function adaptControlFlowShaderForBrowser(wgslCode) {
-  // Replace the 128 KiB `var<private> out: array<Out, 16384>` thread-local array
-  // with direct writes to the `plan` storage buffer so browser Metal/Tint
-  // compute pipelines never exceed per-thread private memory limits.
+  // Browser WebGPU (Dawn/Tint) enforces an 8,192-byte cap on combined
+  // `var<private>` variables per shader module.
+  // 1) Write `emit()` directly to the `plan` storage buffer (removes 128 KiB `out`).
+  // 2) Shrink per-thread parser stacks so total `var<private>` is 5,316 bytes (< 8,192 B):
+  //    locals(32)=512B + temps(32)=128B + pf(32)=768B + ef(64)=1280B
+  //    + nodes(128)=2048B + val(128)=512B + scalars=68B = 5,316 bytes.
   let adapted = wgslCode;
   adapted = adapted.replace(
     'var<private> out: array<Out, 16384>;',
     '// out writes directly into `plan` storage buffer for browser WebGPU compatibility'
   );
+  adapted = adapted.replace(
+    'var<private> locals: array<Local, 128>;',
+    'var<private> locals: array<Local, 32>;'
+  );
+  adapted = adapted.replace(
+    'var<private> temps: array<u32, 128>;',
+    'var<private> temps: array<u32, 32>;'
+  );
+  adapted = adapted.replace(
+    'var<private> pf: array<PFrame, 128>;',
+    'var<private> pf: array<PFrame, 32>;'
+  );
+  adapted = adapted.replace(
+    'var<private> ef: array<EF, 256>;',
+    'var<private> ef: array<EF, 64>;'
+  );
+  adapted = adapted.replace(
+    'var<private> nodes: array<Node, 512>;',
+    'var<private> nodes: array<Node, 128>;'
+  );
+  adapted = adapted.replace(
+    'var<private> val: array<u32, 512>;',
+    'var<private> val: array<u32, 128>;'
+  );
+  adapted = adapted.replaceAll('nlocals >= 128u', 'nlocals >= 32u');
+  adapted = adapted.replaceAll('nlocals + 1u >= 128u', 'nlocals + 1u >= 32u');
+  adapted = adapted.replaceAll('ntemps >= 128u', 'ntemps >= 32u');
+  adapted = adapted.replaceAll('ptop >= 128u', 'ptop >= 32u');
+  adapted = adapted.replaceAll('eftop >= 256u', 'eftop >= 64u');
+  adapted = adapted.replaceAll('nnodes >= 512u || vtop >= 512u', 'nnodes >= 128u || vtop >= 128u');
   adapted = adapted.replace(
     'fn emit(op: u32, imm: u32) {\n  if (out_n < 16384u) { out[out_n] = Out(op, imm); out_n += 1u; }\n}',
     'fn emit(op: u32, imm: u32) {\n  if (out_n < 16384u) {\n    let idx = gmeta[4] + out_n;\n    plan[idx * 2u] = op;\n    plan[idx * 2u + 1u] = imm;\n    out_n += 1u;\n  }\n}'
