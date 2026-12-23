@@ -120,7 +120,7 @@ jobs:
           lean proofs/RedAt.lean
           lean proofs/GeneratedExamples.lean
 
-      - name: Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)
+      - name: "Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)"
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
