@@ -556,6 +556,131 @@ class LspStdioTests(unittest.TestCase):
         stderr = b"".join(client.stderr_chunks).decode("utf-8", "replace")
         self.assertIn("invalid contentChanges", stderr)
 
+    def test_missing_text_and_reversed_range_leave_document_buffer_version_unchanged(self):
+        """A bad content change must not be silently turned into an edit.
+
+        The initial document carries a diagnostic so that any publish would be
+        observable.  Missing ``text`` used to be read as an empty string (a
+        full-document wipe), and a reversed range used to be swapped into a
+        deletion.  Neither may change the document, the synchronised buffer,
+        the accepted version, the diagnostics, hover or formatting.
+        """
+        client = self.client
+        client.initialize()
+        uri = "file:///tmp/fool_invalid_content_change.fool"
+        bad = "fn f(x:u32)->u32{return x*true}"
+        bad_formatted = "fn f(x: u32) -> u32 {\n  return x * true\n}\n"
+        publish = self._open(uri, bad, version=1)
+        self.assertEqual(
+            [(d["code"], d["range"]) for d in publish["params"]["diagnostics"]],
+            [("E0002", {"start": {"line": 0, "character": 26}, "end": {"line": 0, "character": 30}})],
+        )
+
+        invalid_notifications = [
+            # [{}]: text is missing, so this is not an empty full-document replacement.
+            ("missing_text_full", [{}]),
+            # Missing text with a valid range: not a deletion.
+            ("missing_text_range", [{"range": {"start": {"line": 0, "character": 24}, "end": {"line": 0, "character": 25}}}]),
+            # start character 2 is after end character 1: must not be swapped.
+            ("reversed_range", [{"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 1}}, "text": "X"}]),
+            # Reversed across lines.
+            ("reversed_multiline_range", [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "X"}]),
+            # First change is valid (shifts every character), second is invalid:
+            # the whole notification is rejected, not just the second change.
+            ("atomic_multi_missing_text", [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "text": "//x\n"},
+                {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}},
+            ]),
+            ("atomic_multi_reversed", [
+                {"text": BASE},
+                {"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 1}}, "text": "X"},
+            ]),
+        ]
+        for index, (label, changes) in enumerate(invalid_notifications):
+            version = 2 + index
+            with self.subTest(case=label):
+                client.notifications.clear()
+                client.notify(
+                    "textDocument/didChange",
+                    {"textDocument": {"uri": uri, "version": version}, "contentChanges": changes},
+                )
+                # The hover request is a barrier: any publish from didChange
+                # would arrive before its response.
+                hover = client.request("textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 24}})
+                client.assert_no_error(hover)
+                self.assertEqual(hover["result"]["contents"], {"kind": "markdown", "value": "u32"})
+                self.assertEqual(hover["result"]["range"], {"start": {"line": 0, "character": 24}, "end": {"line": 0, "character": 25}})
+                literal = client.request("textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 27}})
+                client.assert_no_error(literal)
+                self.assertEqual(literal["result"]["contents"], {"kind": "markdown", "value": "bool"})
+                self.assertEqual(literal["result"]["range"], {"start": {"line": 0, "character": 26}, "end": {"line": 0, "character": 30}})
+                publishes = [n for n in client.notifications if n.get("method") == "textDocument/publishDiagnostics"]
+                self.assertEqual(publishes, [], "invalid edit must not publish diagnostics")
+                formatting = client.request(
+                    "textDocument/formatting",
+                    {"textDocument": {"uri": uri}, "options": {"tabSize": 2, "insertSpaces": True}},
+                )
+                client.assert_no_error(formatting)
+                # Formatting is computed from the unchanged document text.
+                self.assertEqual(formatting["result"][0]["newText"], bad_formatted)
+
+        # None of the rejected notifications advanced the accepted version or
+        # the buffer: version 2 is still next, and this incremental edit (true
+        # -> x at 26..30) applies to the original bad text, clearing E0002.
+        client.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": uri, "version": 2},
+                "contentChanges": [{"range": {"start": {"line": 0, "character": 26}, "end": {"line": 0, "character": 30}}, "text": "x"}],
+            },
+        )
+        publish = client.expect_publish(uri)
+        self.assertEqual(publish["params"]["version"], 2)
+        self.assertEqual(publish["params"]["diagnostics"], [])
+        hover = client.request("textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 24}})
+        client.assert_no_error(hover)
+        self.assertEqual(hover["result"]["contents"], {"kind": "markdown", "value": "u32"})
+        formatting = client.request(
+            "textDocument/formatting",
+            {"textDocument": {"uri": uri}, "options": {"tabSize": 2, "insertSpaces": True}},
+        )
+        client.assert_no_error(formatting)
+        self.assertEqual(formatting["result"][0]["newText"], "fn f(x: u32) -> u32 {\n  return x * x\n}\n")
+
+        # A legitimate deletion with an explicit empty string still applies
+        # (remove '*' at 25..26 -> undefined name `xx`), then reinserting it recovers.
+        client.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": uri, "version": 3},
+                "contentChanges": [{"range": {"start": {"line": 0, "character": 25}, "end": {"line": 0, "character": 26}}, "text": ""}],
+            },
+        )
+        publish = client.expect_publish(uri)
+        self.assertEqual(publish["params"]["version"], 3)
+        self.assertEqual(
+            [(d["code"], d["range"]) for d in publish["params"]["diagnostics"]],
+            [("E0003", {"start": {"line": 0, "character": 24}, "end": {"line": 0, "character": 26}})],
+        )
+        client.notify(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": uri, "version": 4},
+                "contentChanges": [{"range": {"start": {"line": 0, "character": 25}, "end": {"line": 0, "character": 25}}, "text": "*"}],
+            },
+        )
+        publish = client.expect_publish(uri)
+        self.assertEqual(publish["params"]["version"], 4)
+        self.assertEqual(publish["params"]["diagnostics"], [])
+
+        self.assertEqual(client.shutdown_and_exit(), 0)
+        stderr = b"".join(client.stderr_chunks).decode("utf-8", "replace")
+        # Rejection is reported as invalid contentChanges, not as an analysis
+        # exception: the document state was never advanced or withdrawn.
+        self.assertIn("invalid contentChanges", stderr)
+        self.assertNotIn("analysis failed", stderr)
+        self.assertNotIn("Traceback", stderr)
+
     def test_old_same_and_invalid_versions_are_ignored_then_next_edit_recovers(self):
         client = self.client
         client.initialize()

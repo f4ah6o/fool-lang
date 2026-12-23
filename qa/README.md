@@ -24,6 +24,15 @@
 
 # 隔離コピーでの変異試験（作業ツリーは変更しない）
 .venv/bin/python qa/mutation_check.py --json qa/reports/mutation_report.json
+
+# P1 の GPU 不要群だけ（deep-cpu・literal・lsp。wgpu を import しない）
+.venv/bin/python qa/check_p1.py --group deep-cpu --group literal --group lsp
+
+# 実 GPU の deep 群だけ（WGSL を実機で実行）
+.venv/bin/python qa/check_p1.py --group deep-gpu
+
+# E ターゲットの GPU 不要 CPU 群だけ（実 GPU を探索しない）
+.venv/bin/python -m targets.test_targets --cpu
 ```
 
 依存: Python 3.13 の `.venv`、Node.js（Seed の独立 Wasm 実行と `targets.run_wasm`）、
@@ -45,19 +54,27 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
 
 - **cpu-required**（push / pull_request / workflow_dispatch、ubuntu-latest）:
   Python 3.13、Node.js 26、MoonBit（公式インストーラ）、WABT、Lean 4.24.0（elan）を導入し、
-  リンク検査、FREEZE、原本ハッシュ、`probe`、`seed`、`frontend`、`tooling`、Lean 証明3件、
-  `integration`（Bootstrap と Editor）、CPU 適合スイート6群（freeze placement seed frontend cli lsp）、
-  `e04` を実行する。必須ツールが欠けた場合は事前検査が終了コード 77 で失敗し、各試験の終了コード 77・
+  リンク検査、FREEZE、原本ハッシュ、`probe`、`seed`、`stage`、`frontend`、`tooling`、Lean 証明3件
+  （Mul32 / RedAt / GeneratedExamples）、`IrSemantics`（`GeneratedExamples.olean` を一時ディレクトリへ
+  生成してから `LEAN_PATH` 付きで検査する2段手順）、`targets --cpu`、`integration`（Bootstrap と Editor）、
+  CPU 適合スイート6群（freeze placement seed frontend cli lsp）、`e04`、
+  `qa/check_p1.py --group deep-cpu --group literal --group lsp` を実行する。
+  必須ツールが欠けた場合は事前検査が終了コード 77 で失敗し、各試験の終了コード 77・
   SKIP・未実行も非ゼロ終了として扱う。`continue-on-error` は使わない。
+  `targets --cpu` は GPU を必要としない試験だけを実際に収集し（2026-12-23 時点で 41 件:
+  ir 24、wasm 7、wgsl は文字列生成のみ 1、lean 9）、収集件数が宣言した下限
+  （合計と群別）未満・0 件・必須依存（Node.js / wasm-validate / Lean）欠落では緑にならない。
+  `deep-cpu` は deep 式の frontend/IR・Wasm 実行・WGSL 文字列生成・Lean `#eval` を GPU なしで
+  検査し、`deep-gpu`（wgsl 実行）は別群として扱う。
 - **gpu-optional**（workflow_dispatch の `gpu` 入力は既定で有効、または pull_request の `gpu` ラベル）:
   `[self-hosted, gpu]` ランナーで、依存ツールと wgpu/NumPy が導入済みであることを前提とする。
   前検査が `adapter_type` を確認し、`IntegratedGPU` または `DiscreteGPU` の実機以外
   （CPU・ソフトウェアアダプタ・アダプタなし）は失敗させる。そのうえで `python check.py` の全群を実行し、
   終了コード 0 のときだけ成功とする。
-- CPU 必須ジョブは wgpu/NumPy を導入しない。`gpu.compiler`、`targets`、`test_integration.Hardware`、
-  全スイートの `conformance`、`mutations` は GPU 任意ジョブ側でのみ全体を実行する。
-  `targets` の Wasm/Lean 部分は CPU でも動くが、入口の必須群が WGSL 実行を含むため CPU 必須群からは
-  外している（部分分離は残課題）。
+- CPU 必須ジョブは wgpu/NumPy を導入しない。`gpu.compiler`、`test_integration.Hardware`、
+  全スイートの `conformance`、`mutations`、`targets` の実 GPU 試験、`check_p1.py --group deep-gpu` は
+  GPU 任意ジョブ側でのみ実行する。`targets` は `--cpu` で GPU 不要群だけを独立に実行し、
+  実 GPU 群（wgsl 実行と integration）は従来どおり全件実行時だけ選択される。
 
 ## ファイル
 
@@ -67,7 +84,7 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
 | `mutation_check.py` | 実装を一時ディレクトリへ複製し、13種の変異を1つずつ入れてランナーを実行。期待領域の試験が実際に FAIL するか確認 |
 | `wasm_probe.mjs` | Node の組込み `WebAssembly` だけで v0 Seed 生成 Wasm を実行する独立ドライバ |
 | `check_links.py` | 追跡 Markdown の相対リンク・見出しアンカー・HTML アンカーの検査（`logs/`・`original/` は既定で除外） |
-| `check_p1.py` | P1 の独立期待値 [p1_expected.json](../conformance/p1_expected.json) を照合する横断回帰（deep 35、literal 33、lsp 29。`--group` で選択可、依存欠落は 77、失敗は 1） |
+| `check_p1.py` | P1 の独立期待値 [p1_expected.json](../conformance/p1_expected.json) を照合する横断回帰（deep-cpu 27・deep-gpu 8・literal 33・lsp 35。`--group deep-cpu` / `--group deep-gpu` / `--group literal` / `--group lsp`、`--group deep` は CPU+GPU 両方。依存欠落は 77、失敗は 1） |
 | `reports/conformance_report.json` | 最新の全適合試験結果（テストID・状態・詳細・集計） |
 | `reports/mutation_report.json` | 最新の変異試験結果（変異内容・終了コード・FAILしたテストID） |
 
@@ -141,6 +158,11 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
   実行結果を確認するに留める。
 - LSP は §11 と契約の範囲（ASCII 例、UTF-8 バイト→LSP 位置変換、hover/formatting/診断更新）を
   実通信で確認する。全 LSP 機能の網羅ではない。
+- LSP の `contentChanges` は厳格に検証する: `text` 欠落・非文字列、逆転した range、不正な position は
+  `apply_content_changes` が `ValueError` を送出し、通知全体を原子的に拒否する（文書・同期バッファ・
+  版・診断・hover・整形は不変、次の正常な版で復帰）。明示的な空文字 `""` による削除は正当な編集として
+  維持する。解析例外時の既存動作（版を進めて空診断を publish し、後の正常編集で復帰）とは区別される。
+  `p1.lsp.invalid_edit.*` と `tooling/tests/test_lsp.py` の stdio 回帰で両方を確認する。
 - 再帰拒否には契約1.0に専用診断コードが無いため、v0 `compile_v0` の `ValueError` が再帰・重複を
   理由に含むこと（キーワードと位置）だけを固定した。v1 の未対応形式も専用コード・範囲は
   契約未規定のため「error 診断1件以上・IR空」だけを固定した。

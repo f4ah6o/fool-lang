@@ -262,7 +262,72 @@
           }
         ]
       },
-      {"id": "content_changes_null", "contentChanges": null}
+      {"id": "content_changes_null", "contentChanges": null},
+      {
+        "id": "missing_text_full_replacement",
+        "contentChanges": [{}]
+      },
+      {
+        "id": "missing_text_range",
+        "contentChanges": [
+          {"range": {"start": {"line": 0, "character": 24}, "end": {"line": 0, "character": 25}}}
+        ]
+      },
+      {
+        "id": "reversed_range_character",
+        "contentChanges": [
+          {
+            "range": {
+              "start": {"line": 0, "character": 2},
+              "end": {"line": 0, "character": 1}
+            },
+            "text": "X"
+          }
+        ]
+      },
+      {
+        "id": "reversed_range_multiline",
+        "contentChanges": [
+          {
+            "range": {
+              "start": {"line": 1, "character": 0},
+              "end": {"line": 0, "character": 1}
+            },
+            "text": "X"
+          }
+        ]
+      },
+      {
+        "id": "atomic_multi_edit_second_missing_text",
+        "contentChanges": [
+          {
+            "range": {
+              "start": {"line": 0, "character": 0},
+              "end": {"line": 0, "character": 0}
+            },
+            "text": "//x\n"
+          },
+          {
+            "range": {
+              "start": {"line": 1, "character": 0},
+              "end": {"line": 1, "character": 1}
+            }
+          }
+        ]
+      },
+      {
+        "id": "atomic_multi_edit_second_reversed",
+        "contentChanges": [
+          {"text": "fn f(x:u32)->u32{return 1+x*2}"},
+          {
+            "range": {
+              "start": {"line": 0, "character": 2},
+              "end": {"line": 0, "character": 1}
+            },
+            "text": "X"
+          }
+        ]
+      }
     ],
     "injection": {
       "uri": "file:///qa/fool-p1-inject.fool",

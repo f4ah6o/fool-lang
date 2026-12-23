@@ -138,6 +138,111 @@ class RangeEditTests(unittest.TestCase):
         )
         self.assertEqual(edited, "liXe2\r\nline3")
 
+    # -- strict, atomic validation of content changes ------------------
+
+    def test_missing_text_is_rejected_not_treated_as_empty_string(self):
+        # [{}] on "abc" used to be a silent no-op deletion; it is invalid.
+        for change in (
+            {},
+            {"range": None},
+            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}},
+            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}},
+        ):
+            with self.subTest(change=change):
+                with self.assertRaises(ValueError):
+                    apply_content_changes("abc", [change])
+        with self.assertRaises(ValueError):
+            apply_content_changes("abc", [{"text": None}])
+        with self.assertRaises(ValueError):
+            apply_content_changes("abc", [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "text": None}])
+
+    def test_reversed_range_is_rejected_not_swapped(self):
+        # start 2, end 1 on "abc" used to be swapped into a deletion of "b".
+        reversed_change = {
+            "range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 1}},
+            "text": "X",
+        }
+        with self.assertRaises(ValueError):
+            apply_content_changes("abc", [reversed_change])
+        # Also reversed when the two ends are on different lines.
+        multiline = {
+            "range": {"start": {"line": 1, "character": 2}, "end": {"line": 0, "character": 1}},
+            "text": "X",
+        }
+        with self.assertRaises(ValueError):
+            apply_content_changes("abc\ndef", [multiline])
+        # A position past the end of the line is clamped; a raw reversal must
+        # still be rejected even when both clamped indices coincide.
+        clamped = {
+            "range": {"start": {"line": 0, "character": 10}, "end": {"line": 0, "character": 5}},
+            "text": "X",
+        }
+        with self.assertRaises(ValueError):
+            apply_content_changes("abc", [clamped])
+
+    def test_malformed_change_entries_raise_value_error(self):
+        bad_changes = [
+            "not-a-list",
+            {"text": "x"},
+            42,
+            [42],
+            [{"text": "x"}, 42],
+            [{"range": "nope", "text": "x"}],
+            [{"range": {"start": {"line": 0}, "end": {"line": 0, "character": 0}}, "text": "x"}],
+            [{"range": {"start": {"line": "0", "character": 0}, "end": {"line": 0, "character": 1}}, "text": "x"}],
+            [{"range": {"start": {"line": True, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "x"}],
+            [{"range": {"start": {"line": -1, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "x"}],
+            [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "text": 5}],
+        ]
+        for changes in bad_changes:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    apply_content_changes("abc", changes)  # type: ignore[arg-type]
+
+    def test_invalid_later_change_rejects_whole_notification(self):
+        text = "abc"
+        notifications = [
+            # Valid first edit, then a change without text.
+            [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "Z"},
+                {"range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}}},
+            ],
+            # Valid first edit, then a reversed range.
+            [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "Z"},
+                {"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 1}}, "text": "X"},
+            ],
+            # Valid full replacement, then a reversed range against the new text.
+            [
+                {"text": "wxyz"},
+                {"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 1}}, "text": "X"},
+            ],
+        ]
+        for changes in notifications:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    apply_content_changes(text, changes)
+                # The caller's original text is untouched; nothing partial escaped.
+                self.assertEqual(text, "abc")
+
+    def test_legitimate_empty_text_deletion_is_still_allowed(self):
+        # Deleting "b" from "abc" with an explicit empty replacement string.
+        edited = apply_content_changes(
+            "abc",
+            [{"range": {"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}}, "text": ""}],
+        )
+        self.assertEqual(edited, "ac")
+        # Zero-width insertion with empty text is a valid no-op.
+        self.assertEqual(
+            apply_content_changes(
+                "abc",
+                [{"range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 2}}, "text": ""}],
+            ),
+            "abc",
+        )
+        # Full-document replacement with an explicitly empty string clears it.
+        self.assertEqual(apply_content_changes("abc", [{"text": ""}]), "")
+
 
 if __name__ == "__main__":
     unittest.main()

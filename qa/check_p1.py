@@ -410,16 +410,28 @@ def deep_rejected(case: dict, deep: dict) -> str:
     return "E0006 at 24..2073; format unchanged"
 
 
-def suite_deep(rep: Report, root: Path, exp: dict) -> None:
+def suite_deep_cpu(rep: Report, root: Path, exp: dict) -> None:
+    """Deep expressions on CPU only: frontend, IR, Wasm execution, WGSL text, Lean.
+
+    No GPU adapter or wgpu module is needed: ``deep_accept`` only asks
+    ``emit_wgsl`` for shader *text* and never dispatches it.
+    """
     deep = exp["deep"]
     for case in deep["accepted"]:
         cid = case["id"]
-        rep.check("p1.deep.accept.%s" % cid, lambda case=case: deep_accept(case, deep), "deep")
-        rep.check("p1.deep.wasm.%s" % cid, lambda case=case: deep_wasm(case, deep), "deep")
-        rep.check("p1.deep.wgsl.%s" % cid, lambda case=case: deep_wgsl(case, deep), "deep")
-        rep.check("p1.deep.lean.%s" % cid, lambda case=case: deep_lean(case, deep, root), "deep")
+        rep.check("p1.deep.accept.%s" % cid, lambda case=case: deep_accept(case, deep), "deep-cpu")
+        rep.check("p1.deep.wasm.%s" % cid, lambda case=case: deep_wasm(case, deep), "deep-cpu")
+        rep.check("p1.deep.lean.%s" % cid, lambda case=case: deep_lean(case, deep, root), "deep-cpu")
     for case in deep["rejected"]:
-        rep.check("p1.deep.reject.%s" % case["id"], lambda case=case: deep_rejected(case, deep), "deep")
+        rep.check("p1.deep.reject.%s" % case["id"], lambda case=case: deep_rejected(case, deep), "deep-cpu")
+
+
+def suite_deep_gpu(rep: Report, root: Path, exp: dict) -> None:
+    """Deep expressions dispatched on a real GPU through wgpu (independent group)."""
+    deep = exp["deep"]
+    for case in deep["accepted"]:
+        cid = case["id"]
+        rep.check("p1.deep.wgsl.%s" % cid, lambda case=case: deep_wgsl(case, deep), "deep-gpu")
 
 
 # ---------------------------------------------------------------------------
@@ -1021,7 +1033,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(REPO_ROOT), help="repository root containing the implementation packages")
     parser.add_argument("--json", dest="json_path", help="optional path for a machine-readable report")
-    parser.add_argument("--group", action="append", choices=["deep", "literal", "lsp"], help="run only this group (repeatable)")
+    parser.add_argument(
+        "--group",
+        action="append",
+        choices=["deep", "deep-cpu", "deep-gpu", "literal", "lsp"],
+        help=(
+            "run only this group (repeatable). deep-cpu needs no GPU (frontend/IR, "
+            "Wasm execution, WGSL text generation, Lean); deep-gpu dispatches WGSL "
+            "on a real GPU; deep selects both"
+        ),
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.root).resolve()
@@ -1037,11 +1058,19 @@ def main(argv=None) -> int:
         print("P1 expectations invalid: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
         return 1
 
-    groups = args.group or ["deep", "literal", "lsp"]
+    selected = args.group or ["deep", "literal", "lsp"]
+    groups: list[str] = []
+    for group in selected:
+        expanded = ["deep-cpu", "deep-gpu"] if group == "deep" else [group]
+        for name in expanded:
+            if name not in groups:
+                groups.append(name)
     rep = Report()
     started = time.time()
-    if "deep" in groups:
-        suite_deep(rep, root, exp)
+    if "deep-cpu" in groups:
+        suite_deep_cpu(rep, root, exp)
+    if "deep-gpu" in groups:
+        suite_deep_gpu(rep, root, exp)
     if "literal" in groups:
         suite_literal(rep, root, exp)
     if "lsp" in groups:
@@ -1063,7 +1092,7 @@ def main(argv=None) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         report = {
             "root": str(root), "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "selected_groups": groups, "expectations": str(EXPECTATIONS_PATH),
+            "selected_groups": selected, "executed_groups": groups, "expectations": str(EXPECTATIONS_PATH),
             "summary": counts, "exit_code": exit_code, "results": rep.results,
         }
         path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

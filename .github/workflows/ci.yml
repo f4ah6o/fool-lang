@@ -112,6 +112,17 @@ jobs:
           lean proofs/RedAt.lean
           lean proofs/GeneratedExamples.lean
 
+      - name: Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean
+          LEAN_PATH="$tmp" lean proofs/IrSemantics.lean
+
+      - name: E targets on CPU (deep expressions, Wasm execution, WGSL text, Lean)
+        run: python -m targets.test_targets --cpu
+
       - name: Integration Bootstrap and Editor
         run: python -m unittest -v test_integration.Bootstrap test_integration.Editor
 
@@ -126,7 +137,9 @@ jobs:
         run: python -m unittest -v research.e04.tests.test_e04
 
       - name: Independent P1 checks that need no GPU
-        run: python qa/check_p1.py --group literal --group lsp
+        # deep-cpu covers GPU-free deep expressions: frontend/IR, Wasm execution,
+        # WGSL string generation and Lean #eval.  Real GPU dispatch is deep-gpu.
+        run: python qa/check_p1.py --group deep-cpu --group literal --group lsp
 
   gpu-optional:
     name: Optional real GPU hardware

@@ -1,14 +1,23 @@
 """E の個別試験入口。
 
-    .venv/bin/python -m targets.test_targets
+    .venv/bin/python -m targets.test_targets            # 全試験（実 GPU を含む）
+    python -m targets.test_targets --cpu                # GPU 不要の CPU 必須群だけ
 
 Wasm は Node.js の V8 WebAssembly（独立した検証器・実行器）、WGSL は wgpu の
 実 GPU アダプタ（この環境では Apple M4 / Metal）、Lean は Lean 4.24.0 で検査する。
 終了コード: 0 全必須試験 PASS / 1 FAIL あり / 77 必須依存が欠けて未実行あり。
+
+``--cpu`` は実 GPU を必要としない試験（IR 検証、Wasm 生成・実行、WGSL/Lean の
+文字列生成、Lean 証明検査）だけを実際に収集して実行する。GPU アダプタは探索すら
+しない。収集結果が空、宣言した最小件数を下回る、または必須依存（Node.js、
+wasm-validate、Lean）が欠けている場合は緑にならず非ゼロ終了する。
 """
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import os
 import random
 import re
@@ -53,6 +62,19 @@ from targets.tests.test_deep_expr import (  # noqa: E402
     test_deep_wgsl_emission_switches_to_flat_temporaries,
     test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu,
 )
+from targets.tests.test_flat_ir import (  # noqa: E402
+    test_flat_deep_chains_are_non_recursive,
+    test_flat_malformed_tables_are_rejected,
+    test_flat_module_boundaries_stable_ids_and_positions,
+    test_flat_old_generators_are_byte_identical_for_raised_ir,
+    test_flat_operand_order_is_preserved_for_commuting_operators,
+    test_flat_random_roundtrip_and_eval_agreement,
+    test_flat_raised_ir_executes_identically_on_node_wasm,
+    test_flat_schema_constants_and_hand_example,
+    test_flat_shared_dag_is_preserved_and_evaluated_once,
+    test_flat_single_leaves_and_u32_boundaries,
+    test_flat_versioned_json_roundtrip_and_version_rejection,
+)
 
 MASK = 2**32 - 1
 EDGE_INPUTS = [0, 1, 2, 3, 7, 65535, 65536, 2**31 - 1, 2**31, 2**31 + 1, 2**32 - 2, MASK]
@@ -65,12 +87,43 @@ EDGE_LITS = [0, 1, 2, 3, 4, 7, 31, 32, 255, 256, 65535, 65536, 2**31 - 1, 2**31,
 RESULTS: list[tuple[str, str, str]] = []
 
 
-def test(group: str):
+def test(group: str, gpu: bool = False, needs: tuple = ()):
+    """Register a test with its dependency group.
+
+    ``gpu=True`` marks a test that needs a real wgpu adapter.  Everything else
+    is part of the CPU required set and must run without any GPU.  ``needs``
+    lists extra dependency keys (see ``dependencies()``) for a CPU test whose
+    group alone does not imply them.
+    """
+
     def deco(fn):
         fn._group = group
+        fn._gpu = gpu
+        fn._needs = tuple(needs)
         return fn
 
     return deco
+
+
+# Deep-expression tests are defined in targets/tests/test_deep_expr.py (outside
+# this module's edit scope) and imported above.  Only the two named *_on_gpu
+# tests dispatch shaders; the other imported deep tests are pure CPU.
+for _deep_fn in (
+    test_deep_flat_mul_mixed_right_assoc_and_shared_dag_generation_and_eval,
+    test_deep_ir_1025_terms_and_1024_parens_rejected_e0006,
+    test_deep_ir_chain_999_1000_1001_1024_generation_and_eval,
+    test_deep_ir_cycle_and_deep_invalid_are_deterministic_ir_errors,
+    test_deep_ir_deep_parentheses_and_balanced_tree,
+    test_deep_ir_right_self_cycle_and_mutual_cycle_rejected,
+    test_deep_lean_chain_parentheses_and_balanced_tree_compile_and_eval,
+    test_deep_lean_flat_mul_mixed_right_assoc_and_shared_dag_compile_and_eval,
+    test_deep_wasm_chain_parentheses_and_balanced_tree,
+    test_deep_wasm_flat_mul_mixed_right_assoc_and_shared_dag,
+    test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu,
+    test_deep_wgsl_emission_switches_to_flat_temporaries,
+    test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu,
+):
+    _deep_fn._gpu = _deep_fn.__name__.endswith("_on_gpu")
 
 
 def independent_ref(ir: dict, x: int) -> int:
@@ -175,7 +228,7 @@ def test_ir_validation_rejects_bad_ir():
         raise AssertionError("two functions accepted")
 
 
-@test("ir")
+@test("ir", needs=("wasm",))
 def test_ir_accepts_single_element_list_and_roundtrip():
     assert run_wasm([F], [3]) == [7]
     assert run_wasm(F, []) == []
@@ -216,7 +269,7 @@ def test_ir_type_ids_must_be_real_integers():
                 raise AssertionError(f"{fn.__name__} accepted semantic ID True")
 
 
-@test("ir")
+@test("ir", needs=("wasm",))
 def test_inputs_are_validated():
     for bad in ([-1], [2**32], [True], ["3"], [1.0], "12", 3):
         for fn in (run_wasm, run_wgsl):
@@ -259,8 +312,8 @@ def test_wasm_random_irs():
 def test_wasm_binary_validates_with_wabt():
     validator = shutil.which("wasm-validate")
     if validator is None:
-        print("    (wasm-validate not found; Node WebAssembly.validate still runs)")
-        return
+        # A missing required validator must not turn this test into a silent pass.
+        raise AssertionError("wasm-validate (WABT) is required for the CPU Wasm validation test")
     with _tempfile.TemporaryDirectory(prefix="fool-wabt-") as tmp:
         for ir in EXAMPLES + RANDOM_IRS:
             wasm = emit_wasm(ir)
@@ -276,7 +329,7 @@ def test_wasm_binary_validates_with_wabt():
 # ---------------------------------------------------------------------------
 
 
-@test("wgsl")
+@test("wgsl", gpu=True)
 def test_wgsl_contract_example():
     assert run_wgsl(F, [3, 2147483648]) == [7, 1]
     info = adapter_info()
@@ -284,7 +337,7 @@ def test_wgsl_contract_example():
     assert info["backend_type"], info
 
 
-@test("wgsl")
+@test("wgsl", gpu=True)
 def test_wgsl_fixed_examples():
     for ir in EXAMPLES:
         xs = [x for x, _ in CHECKS[ir["name"]]]
@@ -293,7 +346,7 @@ def test_wgsl_fixed_examples():
         assert got == want, (ir["name"], got, want)
 
 
-@test("wgsl")
+@test("wgsl", gpu=True)
 def test_wgsl_workgroup_boundaries():
     xs_all = [(i * 2654435761) & MASK for i in range(1000)]
     want_all = [independent_ref(F, x) for x in xs_all]
@@ -302,7 +355,7 @@ def test_wgsl_workgroup_boundaries():
         assert got == want_all[:n], (n, got[:5], want_all[:5])
 
 
-@test("wgsl")
+@test("wgsl", gpu=True)
 def test_wgsl_random_irs():
     for ir in RANDOM_IRS:
         want = [independent_ref(ir, x) for x in RANDOM_XS]
@@ -357,7 +410,7 @@ WGSL_RESERVED = {
 }
 
 
-@test("wgsl")
+@test("wgsl", gpu=True)
 def test_wgsl_fixed_identifiers_and_reserved_ir_names():
     from targets import wgsl as wgsl_mod
 
@@ -490,6 +543,63 @@ def test_lean_proofs_compile_and_axioms():
 
 
 @test("lean")
+def test_ir_semantics_proof_compiles_and_axioms():
+    """G's tree/flat-IR semantics proof needs GeneratedExamples.olean first.
+
+    ``proofs/IrSemantics.lean`` imports ``GeneratedExamples``.  A bare
+    ``lean proofs/IrSemantics.lean`` fails because no olean exists next to the
+    source, so build ``GeneratedExamples.olean`` into a temporary directory and
+    run the second step with ``LEAN_PATH`` pointing at it.
+    """
+    path = ROOT / "proofs" / "IrSemantics.lean"
+    generated = ROOT / "proofs" / "GeneratedExamples.lean"
+    assert path.is_file(), "proofs/IrSemantics.lean is missing"
+    text = path.read_text(encoding="utf-8")
+    assert not re.search(r"\b(sorry|admit|native_decide)\b", text), "forbidden proof escape in IrSemantics.lean"
+    lean = lean_binary()
+    assert lean is not None, "Lean binary is required"
+    with _tempfile.TemporaryDirectory(prefix="fool-lean-ir-") as tmp:
+        env = dict(os.environ)
+        env["PATH"] = str(Path(lean).parent) + os.pathsep + env.get("PATH", "")
+        first = subprocess.run(
+            [lean, "-o", str(Path(tmp) / "GeneratedExamples.olean"), str(generated)],
+            capture_output=True, text=True, timeout=300, env=env,
+        )
+        assert first.returncode == 0, f"GeneratedExamples.olean build failed: {first.stdout}{first.stderr}"
+        env["LEAN_PATH"] = tmp
+        second = subprocess.run([lean, str(path)], capture_output=True, text=True, timeout=300, env=env)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, f"IrSemantics.lean: {out}"
+    assert "error" not in out.lower().replace("error-free", ""), f"IrSemantics.lean: {out}"
+    assert "sorryAx" not in out, f"IrSemantics.lean: {out}"
+    # Every reported axiom must be one of the two standard axioms G declared;
+    # no sorryAx / Classical.choice / native_decide trust.
+    allowed = {"propext", "Quot.sound"}
+    axioms = {}
+    for line in second.stdout.splitlines():
+        m = re.fullmatch(r"'Fool\.IrSemantics\.([A-Za-z0-9_']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", line.strip())
+        if not m:
+            continue
+        names = [] if m.group(2) is None else [a.strip() for a in m.group(2).split(",") if a.strip()]
+        axioms[m.group(1)] = set(names)
+        assert set(names) <= allowed, f"IrSemantics.lean: {m.group(1)} depends on unexpected axioms {names}"
+    for theorem in (
+        "compile_correct",
+        "evalFlat_lower",
+        "evalFlat_eq_eval_tree",
+        "fool_f_eq_eval",
+        "fool_g_eq_eval",
+        "fool_poly_eq_eval",
+        "fool_wrap_eq_eval",
+        "fool_deep_right_eq_eval",
+        "fool_deep_left_eq_eval",
+    ):
+        assert theorem in axioms, f"IrSemantics.lean: no #print axioms output for {theorem}"
+    assert axioms["compile_correct"] == {"propext"}, axioms["compile_correct"]
+    print(f"    IrSemantics.lean: {len(axioms)} theorems, axioms -> propext/Quot.sound only; no sorryAx")
+
+
+@test("lean")
 def test_lean_random_eval_matches():
     lines = ["import Init.Data.BitVec.Basic", "set_option linter.unusedVariables false", ""]
     for ir in RANDOM_IRS:
@@ -532,11 +642,110 @@ class TempLean:
 
 
 # ---------------------------------------------------------------------------
+# CPU runner self-checks: collection must be real and gaps must not be green
+# ---------------------------------------------------------------------------
+
+
+@test("ir")
+def test_cpu_collection_is_nonempty_and_excludes_gpu_tests():
+    tests = collect_tests(True)
+    assert len(tests) >= CPU_MIN_TESTS, (len(tests), CPU_MIN_TESTS)
+    assert validate_cpu_collection(tests) is None, validate_cpu_collection(tests)
+    names = {name for name, _ in tests}
+    assert all(not getattr(fn, "_gpu", False) for _, fn in tests)
+    assert all(fn._group in CPU_GROUPS for _, fn in tests), sorted({fn._group for _, fn in tests})
+    # Tests that dispatch shaders on a real GPU adapter are not CPU tests.
+    for gpu_only in (
+        "test_wgsl_contract_example",
+        "test_wgsl_fixed_examples",
+        "test_wgsl_workgroup_boundaries",
+        "test_wgsl_random_irs",
+        "test_wgsl_fixed_identifiers_and_reserved_ir_names",
+        "test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu",
+        "test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu",
+        "test_real_analyzer_ir_when_available",
+    ):
+        assert gpu_only not in names, gpu_only
+    # CPU-side emission and execution tests are really in the collected set.
+    for cpu_test in (
+        "test_deep_wgsl_emission_switches_to_flat_temporaries",
+        "test_wgsl_and_wasm_are_generated_not_embedded",
+        "test_deep_wasm_chain_parentheses_and_balanced_tree",
+        "test_deep_lean_chain_parentheses_and_balanced_tree_compile_and_eval",
+    ):
+        assert cpu_test in names, cpu_test
+    # Only the two ir tests that execute Wasm need Node beyond pure Python.
+    for name, fn in tests:
+        needs = tuple(getattr(fn, "_needs", ()))
+        if fn._group == "ir":
+            assert needs == (("wasm",) if name in ("test_ir_accepts_single_element_list_and_roundtrip", "test_inputs_are_validated") else ()), (name, needs)
+    # The full (GPU) run still collects strictly more tests.
+    full = collect_tests(False)
+    assert len(full) > len(tests)
+    assert {name for name, _ in full} - names, "GPU tests disappeared from the full run"
+
+
+@test("ir")
+def test_cpu_runner_refuses_zero_or_incomplete_collection():
+    assert validate_cpu_collection([]) is not None
+    only_ir = [(name, fn) for name, fn in collect_tests(True) if fn._group == "ir"]
+    assert validate_cpu_collection(only_ir) is not None, "incomplete CPU collection must not pass"
+    g = globals()
+    saved_tests, saved_results = g["collect_tests"], list(RESULTS)
+    try:
+        g["collect_tests"] = lambda only_cpu: []  # deliberate zero-collection double
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = main(["--cpu"])
+        assert rc != 0, "zero collected CPU tests must not exit 0"
+        assert "no CPU tests collected" in err.getvalue(), err.getvalue()
+    finally:
+        g["collect_tests"] = saved_tests
+        RESULTS[:] = saved_results
+
+
+@test("ir")
+def test_cpu_runner_missing_dependency_is_not_green():
+    # Every required CPU dependency is enforced for the group/test that needs it.
+    all_deps = {"wasm": "node", "wabt": "wasm-validate", "lean": "lean"}
+    for dep in ("wasm", "wabt", "lean"):
+        owners = [(g, None) for g, req in CPU_REQUIRED_DEPS.items() if dep in req]
+        owners += [(fn._group, fn) for _, fn in collect_tests(True) if dep in tuple(getattr(fn, "_needs", ()))]
+        assert owners, dep
+        for group, fn in owners:
+            assert cpu_missing_dependencies(group, all_deps, fn) == [], (group, dep)
+            assert cpu_missing_dependencies(group, {**all_deps, dep: None}, fn) == [dep], (group, dep)
+    # ir's run_wasm checks and lean's Lean execution are explicit per-test
+    # needs; WGSL text generation and the runner self-checks are pure Python.
+    ir_node = [name for name, fn in collect_tests(True) if fn._group == "ir" and "wasm" in tuple(getattr(fn, "_needs", ()))]
+    assert ir_node == ["test_inputs_are_validated", "test_ir_accepts_single_element_list_and_roundtrip"], ir_node
+    assert cpu_missing_dependencies("wgsl", {}) == []
+
+    # A wasm CPU test with Node/WABT missing is SKIPped and exits 77, not 0.
+    g = globals()
+    saved_tests, saved_deps, saved_validate = g["collect_tests"], g["dependencies"], g["validate_cpu_collection"]
+    saved_results = list(RESULTS)
+    try:
+        # Isolate dependency gating from the collection floor: a single wasm
+        # test is selected and the collection guard is bypassed for this double.
+        g["collect_tests"] = lambda only_cpu: [("test_wasm_contract_example", test_wasm_contract_example)]
+        g["validate_cpu_collection"] = lambda tests: None
+        g["dependencies"] = lambda probe_gpu=True: {"wasm": None, "wabt": None, "wgsl": None, "lean": None}
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["--cpu"])
+        assert rc == 77, rc
+        assert RESULTS[-1][1] == "SKIP", RESULTS[-1]
+        assert "required CPU dependency missing" in out.getvalue(), out.getvalue()
+    finally:
+        g["collect_tests"], g["dependencies"], g["validate_cpu_collection"] = saved_tests, saved_deps, saved_validate
+        RESULTS[:] = saved_results
+
+
+# ---------------------------------------------------------------------------
 # Optional real integration with the frontend / GPU analyzer (D and C)
 # ---------------------------------------------------------------------------
 
 
-@test("integration")
+@test("integration", gpu=True)
 def test_real_analyzer_ir_when_available():
     """If D/C are present, feed their real normalized IR into all targets.
 
@@ -588,37 +797,115 @@ def test_real_analyzer_ir_when_available():
 # ---------------------------------------------------------------------------
 
 
-def dependencies() -> dict[str, str | None]:
+CPU_GROUPS = ("ir", "wasm", "wgsl", "lean")
+GPU_GROUPS = ("wgsl", "integration")
+# Floor for the GPU-free CPU required set.  It must be updated whenever CPU
+# tests are intentionally added or removed; a lower count (in particular zero)
+# is a collection failure, never a green run.
+CPU_MIN_TESTS = 41
+CPU_MIN_PER_GROUP = {"ir": 24, "wasm": 7, "wgsl": 1, "lean": 9}
+# Dependency keys (see dependencies()) that each CPU group needs by default.
+# A test may add more with ``@test(..., needs=(...))``.
+CPU_REQUIRED_DEPS = {"ir": (), "wasm": ("wasm", "wabt"), "wgsl": (), "lean": ("lean",)}
+
+
+def cpu_missing_dependencies(group: str, deps: dict, fn=None) -> list[str]:
+    required = tuple(CPU_REQUIRED_DEPS[group]) + tuple(getattr(fn, "_needs", ()))
+    return [dep for dep in required if not deps.get(dep)]
+
+
+def validate_cpu_collection(tests: list) -> str | None:
+    """Return an error message when the CPU set is empty, short or incomplete."""
+    if not tests:
+        return "no CPU tests collected"
+    collected = {group: sum(1 for _, fn in tests if fn._group == group) for group in CPU_GROUPS}
+    missing_groups = [g for g in CPU_GROUPS if collected[g] == 0]
+    if missing_groups:
+        return f"no CPU tests collected for groups {missing_groups}"
+    short = [f"{g}: {collected[g]} < {CPU_MIN_PER_GROUP[g]}" for g in CPU_GROUPS if collected[g] < CPU_MIN_PER_GROUP[g]]
+    if len(tests) < CPU_MIN_TESTS or short:
+        return f"{len(tests)} CPU tests collected, floor is {CPU_MIN_TESTS} ({'; '.join(short) or 'total'})"
+    return None
+
+
+def dependencies(probe_gpu: bool = True) -> dict[str, str | None]:
     deps: dict[str, str | None] = {}
     node = os.environ.get("FOOL_NODE") or shutil.which("node")
     deps["wasm"] = node if node else None
-    try:
-        info = adapter_info()
-        deps["wgsl"] = f"wgpu {info['backend_type']} / {info['device']}"
-    except Exception as exc:  # environment dependent
+    deps["wabt"] = shutil.which("wasm-validate")
+    if probe_gpu:
+        try:
+            info = adapter_info()
+            deps["wgsl"] = f"wgpu {info['backend_type']} / {info['device']}"
+        except Exception as exc:  # environment dependent
+            deps["wgsl"] = None
+            print(f"wgsl dependency unavailable: {exc}")
+    else:
         deps["wgsl"] = None
-        print(f"wgsl dependency unavailable: {exc}")
     deps["lean"] = lean_binary()
     return deps
 
 
-def main() -> int:
-    deps = dependencies()
+def collect_tests(only_cpu: bool) -> list[tuple[str, object]]:
+    tests = [(name, fn) for name, fn in globals().items() if name.startswith("test_") and callable(fn)]
+    if only_cpu:
+        tests = [(name, fn) for name, fn in tests if not getattr(fn, "_gpu", False)]
+    order = {"ir": 0, "wasm": 1, "wgsl": 2, "lean": 3, "integration": 4}
+    tests.sort(key=lambda item: (order[item[1]._group], item[0]))
+    return tests
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="E target tests (IR, Wasm, WGSL, Lean)")
+    parser.add_argument(
+        "--cpu",
+        action="store_true",
+        help="run only the GPU-free CPU required tests; never probe wgpu and never go green on 0 collected tests or a missing dependency",
+    )
+    args = parser.parse_args(argv)
+    only_cpu = args.cpu
+    print("== mode ==")
+    print("  cpu-only (no GPU)" if only_cpu else "  full suite (real GPU tests included)")
+    tests = collect_tests(only_cpu)
+    if only_cpu:
+        collected = {group: sum(1 for _, fn in tests if fn._group == group) for group in CPU_GROUPS}
+        print("== cpu collection ==")
+        for group in CPU_GROUPS:
+            print(f"  {group}: {collected[group]} collected")
+        print(f"  total: {len(tests)} collected (floor {CPU_MIN_TESTS})")
+        error = validate_cpu_collection(tests)
+        if error is not None:
+            print(f"FAIL collection: {error}; refusing to report success", file=sys.stderr)
+            return 1
+    elif not tests:
+        print("FAIL collection: no tests collected; refusing to report success", file=sys.stderr)
+        return 1
+    deps = dependencies(probe_gpu=not only_cpu)
     print("== dependencies ==")
     for k, v in deps.items():
         print(f"  {k}: {v or 'MISSING'}")
-    tests = [(name, fn) for name, fn in globals().items() if name.startswith("test_") and callable(fn)]
-    order = {"ir": 0, "wasm": 1, "wgsl": 2, "lean": 3, "integration": 4}
-    tests.sort(key=lambda item: (order[item[1]._group], item[0]))
     failures = 0
     skipped = 0
     for name, fn in tests:
         group = fn._group
-        if (group in deps and not deps[group]) or (group == "integration" and not (deps["wasm"] and deps["wgsl"])):
-            RESULTS.append((group, "SKIP", name))
-            skipped += 1
-            print(f"SKIP {name} ({group} dependency missing)")
-            continue
+        if only_cpu:
+            # No CPU test may be skipped: ir and wasm need Node (ir also runs
+            # Wasm), wasm needs wasm-validate, lean needs Lean; wgsl text
+            # generation is pure Python.  A missing dependency leaves the run
+            # non-green (77).
+            missing = cpu_missing_dependencies(group, deps, fn)
+            if missing:
+                RESULTS.append((group, "SKIP", name))
+                skipped += 1
+                print(f"SKIP {name} (required CPU dependency missing: {', '.join(missing)})")
+                continue
+        else:
+            missing_needs = [dep for dep in getattr(fn, "_needs", ()) if not deps.get(dep)]
+            if missing_needs or (group in deps and not deps[group]) or (group == "integration" and not (deps["wasm"] and deps["wgsl"])):
+                RESULTS.append((group, "SKIP", name))
+                skipped += 1
+                print(f"SKIP {name} ({', '.join(missing_needs) or group} dependency missing)")
+                continue
         try:
             fn()
         except Exception:
@@ -632,6 +919,8 @@ def main() -> int:
     print("\n== summary ==")
     for group in ("ir", "wasm", "wgsl", "lean", "integration"):
         rows = [r for r in RESULTS if r[0] == group]
+        if not rows:
+            continue
         p = sum(1 for r in rows if r[1] == "PASS")
         f = sum(1 for r in rows if r[1] == "FAIL")
         s = sum(1 for r in rows if r[1] == "SKIP")

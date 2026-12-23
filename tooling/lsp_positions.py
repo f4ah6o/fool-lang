@@ -143,31 +143,74 @@ def full_document_range(text: str) -> Dict[str, Dict[str, int]]:
     }
 
 
+def _change_position(value: Any, label: str) -> Tuple[int, int]:
+    """Validate one LSP position of an incremental content change."""
+
+    if not isinstance(value, Mapping):
+        raise ValueError("%s must be an object with line and character" % label)
+    if "line" not in value or "character" not in value:
+        raise ValueError("%s must contain line and character" % label)
+    line = value["line"]
+    character = value["character"]
+    if (
+        not isinstance(line, int)
+        or isinstance(line, bool)
+        or not isinstance(character, int)
+        or isinstance(character, bool)
+    ):
+        raise ValueError("%s line and character must be integers" % label)
+    if line < 0 or character < 0:
+        raise ValueError("%s must not be negative" % label)
+    return line, character
+
+
 def apply_content_changes(text: str, changes: Sequence[Mapping[str, Any]]) -> str:
     """Apply LSP ``textDocument/didChange`` content changes in order.
 
     A change with no ``range`` replaces the whole document.  Incremental
     changes carry UTF-16 positions evaluated against the text produced by the
     preceding change in the same notification.
+
+    Validation is strict and the whole notification is atomic: every change
+    must carry a string ``text`` (a missing ``text`` is never treated as an
+    empty deletion) and an incremental ``range`` must not be reversed.  Any
+    invalid change raises ``ValueError`` before the caller can observe a
+    partially edited document; the input ``text`` is never mutated.
     """
 
-    for change in changes:
-        new_text = change.get("text", "")
+    if isinstance(changes, (str, bytes, bytearray, Mapping)) or not isinstance(changes, Sequence):
+        raise ValueError("contentChanges must be a list of content changes")
+    working = text
+    for index, change in enumerate(changes):
+        if not isinstance(change, Mapping):
+            raise ValueError("content change #%d must be an object" % index)
+        if "text" not in change:
+            raise ValueError("content change #%d is missing text" % index)
+        new_text = change["text"]
         if not isinstance(new_text, str):
-            raise ValueError("content change text must be a string")
+            raise ValueError("content change #%d text must be a string" % index)
         rng = change.get("range")
         if rng is None:
-            text = new_text
+            working = new_text
             continue
-        starts = line_starts(text)
-        start = rng["start"]
-        end = rng["end"]
-        start_index = position_to_index(text, start["line"], start["character"], starts)
-        end_index = position_to_index(text, end["line"], end["character"], starts)
+        if not isinstance(rng, Mapping):
+            raise ValueError("content change #%d range must be an object" % index)
+        if "start" not in rng or "end" not in rng:
+            raise ValueError("content change #%d range must contain start and end" % index)
+        start_line, start_character = _change_position(rng["start"], "content change #%d range.start" % index)
+        end_line, end_character = _change_position(rng["end"], "content change #%d range.end" % index)
+        if (end_line, end_character) < (start_line, start_character):
+            raise ValueError(
+                "content change #%d has a reversed range: start (%d, %d) is after end (%d, %d)"
+                % (index, start_line, start_character, end_line, end_character)
+            )
+        starts = line_starts(working)
+        start_index = position_to_index(working, start_line, start_character, starts)
+        end_index = position_to_index(working, end_line, end_character, starts)
         if end_index < start_index:
-            start_index, end_index = end_index, start_index
-        text = text[:start_index] + new_text + text[end_index:]
-    return text
+            raise ValueError("content change #%d has a reversed range" % index)
+        working = working[:start_index] + new_text + working[end_index:]
+    return working
 
 
 __all__ = [
