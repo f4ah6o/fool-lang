@@ -1,0 +1,26 @@
+$ python -m unittest -v test_integration.Bootstrap test_integration.Editor
+test_I01_fixed_seed (test_integration.Bootstrap.test_I01_fixed_seed) ... ok
+test_I02_differential (test_integration.Bootstrap.test_I02_differential) ... ok
+test_I03_invalid (test_integration.Bootstrap.test_I03_invalid) ... ok
+test_I04_self_input (test_integration.Bootstrap.test_I04_self_input) ... ok
+test_I08_memory_export (test_integration.Bootstrap.test_I08_memory_export) ... ok
+test_I09_arity_bound (test_integration.Bootstrap.test_I09_arity_bound) ... ok
+test_I10_wrong_result_type (test_integration.Bootstrap.test_I10_wrong_result_type) ... ok
+test_I07_edit_to_execution (test_integration.Editor.test_I07_edit_to_execution) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.284s
+
+OK
+I01 838b1d78e2d0bbc9209c322831b4496f735b5daf278b319a03aa8b30a5dbbe27 [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
+I01 838b1d78e2d0bbc9209c322831b4496f735b5daf278b319a03aa8b30a5dbbe27 [[43, 20, 0, 1], [42, 10, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [2, 1, [1, 1, ['lit', 1, 1], ['arg', 1, 0]], ['lit', 1, 2]]}] [8, 2] 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n'
+I01 838b1d78e2d0bbc9209c322831b4496f735b5daf278b319a03aa8b30a5dbbe27 [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
+I02 85 functions x 5 inputs; seed=12309
+I04 NOT SELF-HOSTED: op_rows compiled; first failure byte 632 'if col == 0 {' Stage 2/3 NOT RUN
+I07 1 []
+I07 2 [{'range': {'start': {'line': 0, 'character': 28}, 'end': {'line': 0, 'character': 28}}, 'severity': 1, 'code': 'E0001', 'source': 'fool', 'message': 'syntax error', 'data': {'args': [], 'start': 28, 'end': 28}}]
+I07 3 []
+I07 4 []
+I07 formatted source 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n' Wasm [7, 1]
+
+integration: PASS (exit 0, 1.323s)

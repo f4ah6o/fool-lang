@@ -1,0 +1,1192 @@
+{
+  "root": ".",
+  "generated_at": "2026-12-23T01:23:40+0900",
+  "selected_suites": [
+    "freeze",
+    "placement",
+    "seed",
+    "frontend",
+    "cli",
+    "lsp",
+    "gpu",
+    "targets"
+  ],
+  "summary": {
+    "PASS": 195,
+    "FAIL": 0,
+    "UNAVAILABLE": 0
+  },
+  "exit_code": 0,
+  "results": [
+    {
+      "id": "freeze.manifest",
+      "status": "PASS",
+      "detail": "5 frozen files match FREEZE.sha256",
+      "suite": "freeze"
+    },
+    {
+      "id": "freeze.section11_constants",
+      "status": "PASS",
+      "detail": "section 11 handwritten constants present",
+      "suite": "freeze"
+    },
+    {
+      "id": "oracle.eval_vs_frozen",
+      "status": "PASS",
+      "detail": "independent evaluator agrees with every handwritten v1 evaluation table",
+      "suite": "oracle"
+    },
+    {
+      "id": "oracle.parse_vs_frozen",
+      "status": "PASS",
+      "detail": "independent Pratt parser agrees with every handwritten v1 IR",
+      "suite": "oracle"
+    },
+    {
+      "id": "oracle.placement_vs_frozen",
+      "status": "PASS",
+      "detail": "independent prefix-sum oracle agrees with every handwritten placement case",
+      "suite": "oracle"
+    },
+    {
+      "id": "placement.import",
+      "status": "PASS",
+      "detail": "placement imported from ./placement.py",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.section13_mixed_lengths",
+      "status": "PASS",
+      "detail": "offsets=[0, 2, 2] total=5",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.section13_mixed_lengths",
+      "status": "PASS",
+      "detail": "5 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.section13_all_zero",
+      "status": "PASS",
+      "detail": "offsets=[0, 0] total=0",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.section13_all_zero",
+      "status": "PASS",
+      "detail": "0 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.section13_overflow_before_allocation.overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.section13_overflow_before_allocation.overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.empty_counts",
+      "status": "PASS",
+      "detail": "offsets=[] total=0",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.empty_counts",
+      "status": "PASS",
+      "detail": "0 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.single_zero",
+      "status": "PASS",
+      "detail": "offsets=[0] total=0",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.single_zero",
+      "status": "PASS",
+      "detail": "0 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.single_one",
+      "status": "PASS",
+      "detail": "offsets=[0] total=1",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.single_one",
+      "status": "PASS",
+      "detail": "1 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.single_three",
+      "status": "PASS",
+      "detail": "offsets=[0] total=3",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.single_three",
+      "status": "PASS",
+      "detail": "3 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.three_ones",
+      "status": "PASS",
+      "detail": "offsets=[0, 1, 2] total=3",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.three_ones",
+      "status": "PASS",
+      "detail": "3 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.zeros_around_nonzero_intervals",
+      "status": "PASS",
+      "detail": "offsets=[0, 0, 1, 1, 3] total=3",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.zeros_around_nonzero_intervals",
+      "status": "PASS",
+      "detail": "3 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.zero_between_nonzero",
+      "status": "PASS",
+      "detail": "offsets=[0, 2, 2, 3, 3, 3] total=6",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.zero_between_nonzero",
+      "status": "PASS",
+      "detail": "6 owners",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.overflow.u32_max_plus_one",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.overflow.u32_max_plus_one",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.overflow.one_plus_u32_max",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.overflow.one_plus_u32_max",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.overflow.two_halves_overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.overflow.two_halves_overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.overflow.two_u32_max_overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.overflow.two_u32_max_overflow",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.overflow.overflow_after_zeros",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.owners.overflow.overflow_after_zeros",
+      "status": "PASS",
+      "detail": "OverflowError",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.max_total.single_u32_max_fits",
+      "status": "PASS",
+      "detail": "total=4294967295 fits",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.max_total.u32_max_then_zero_fits",
+      "status": "PASS",
+      "detail": "total=4294967295 fits",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.max_total.zero_then_u32_max_fits",
+      "status": "PASS",
+      "detail": "total=4294967295 fits",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.layout.max_total.split_summing_to_u32_max_fits",
+      "status": "PASS",
+      "detail": "total=4294967295 fits",
+      "suite": "placement"
+    },
+    {
+      "id": "placement.randomized_property",
+      "status": "PASS",
+      "detail": "180 deterministic random count sequences agree with independent oracle",
+      "suite": "placement"
+    },
+    {
+      "id": "seed.import",
+      "status": "PASS",
+      "detail": "seed.api imported from ./seed/api.py",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.load_rules.default_equals_contract",
+      "status": "PASS",
+      "detail": "{\"ops\": [[43, 10, 0, 1], [42, 20, 0, 2]], \"types\": [[1, 1, 1, 1], [2, 1, 1, 1]]}",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.accepts_next_version_source",
+      "status": "PASS",
+      "detail": "681 bytes of Wasm from 2468-byte v0 source",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.rejects_v1_multiplication.base",
+      "status": "PASS",
+      "detail": "ValueError: byte 27: operator '*' is not supported by v0: multiplication is a v1 feature",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.rejects_v1_multiplication.parenthesized",
+      "status": "PASS",
+      "detail": "ValueError: byte 29: operator '*' is not supported by v0: multiplication is a v1 feature",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.rejects.v0_direct_recursion",
+      "status": "PASS",
+      "detail": "ValueError: byte 29: recursive call to 'f' is not allowed in v0 (direct or indirect recursion)",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.rejects.v0_indirect_recursion",
+      "status": "PASS",
+      "detail": "ValueError: byte 65: recursive call to 'f' is not allowed in v0 (direct or indirect recursion)",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.rejects.v0_duplicate_parameter",
+      "status": "PASS",
+      "detail": "ValueError: byte 13: duplicate parameter 'x'",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.accepts_nonrecursive_call",
+      "status": "PASS",
+      "detail": "73 bytes",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.section11_base",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [1, 3, 7, 4294967295, 1, 4294967295]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.section11_paren",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [2, 4, 8, 0, 2, 0]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [2, 5, 11, 2147483650, 4294967295]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [1, 3, 7, 1, 4294967295, 4294967295]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.left_associative_addition",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [3, 4, 6, 2147483651, 2]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [0, 6, 18, 0, 4294967290]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.mixed_chain",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [4, 6, 10, 4, 2, 2]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "xs=[0, 3, 4294967295] -> [4294967295, 4294967295, 4294967295]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.evaluate.u32_max_plus_one_wraps_in_body",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 4294967295] -> [0, 0, 0]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.independent_wasm.shift_left",
+      "status": "PASS",
+      "detail": "10 calls -> [2147483648, 1, 2, 2147483648, 4294967295, 4294967294, 2147483648, 0, 0, 0]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.independent_wasm.shift_right_logical",
+      "status": "PASS",
+      "detail": "9 calls -> [1, 2147483648, 1073741824, 1, 4294967295, 2147483647, 4294967295, 0, 0]",
+      "suite": "seed"
+    },
+    {
+      "id": "seed.compile_v0.independent_wasm.add_wrap",
+      "status": "PASS",
+      "detail": "4 calls -> [0, 4294967294, 0, 0]",
+      "suite": "seed"
+    },
+    {
+      "id": "frontend.import",
+      "status": "PASS",
+      "detail": "frontend imported from ./frontend/__init__.py",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.section11_base",
+      "status": "PASS",
+      "detail": "tokens/IR/diagnostics match section 11 handwritten expectation",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.empty_document",
+      "status": "PASS",
+      "detail": "empty document has zero tokens/functions/diagnostics",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.multi_function",
+      "status": "PASS",
+      "detail": "two functions kept in declaration order",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.multi_function_reversed_declaration_order",
+      "status": "PASS",
+      "detail": "IR follows declaration order g then f; normalized bodies unchanged",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.multi_function_diagnostic_order.errors_declared_f_then_g",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0003\", \"end\": 25, \"severity\": \"error\", \"start\": 24}, {\"args\": [], \"code\": \"E0002\", \"end\": 57, \"severity\": \"error\", \"start\": 53}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.multi_function_diagnostic_order.errors_declared_g_then_f",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0002\", \"end\": 30, \"severity\": \"error\", \"start\": 26}, {\"args\": [], \"code\": \"E0003\", \"end\": 57, \"severity\": \"error\", \"start\": 56}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "fn g(y:u32)->u32{return 2+y*3}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "fn f(x:u32)->u32{return x*2+1}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.left_associative_addition",
+      "status": "PASS",
+      "detail": "fn f(x:u32)->u32{return 1+2+x}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "fn f(x:u32)->u32{return x*2*3}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.mixed_chain",
+      "status": "PASS",
+      "detail": "fn f(x:u32)->u32{return 1+x*2+3}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.generalization.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "fn f(x:u32)->u32{return 4294967295}",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.u32_max_plus_one_wraps_in_body",
+      "status": "PASS",
+      "detail": "u32_max_plus_one_wraps_in_body",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.mul_type_mismatch_true",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0002\", \"end\": 30, \"severity\": \"error\", \"start\": 26}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.bool_returned_as_u32",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0002\", \"end\": 28, \"severity\": \"error\", \"start\": 24}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.missing_rhs_before_brace",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 28, \"severity\": \"error\", \"start\": 28}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.missing_rhs_at_eof",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 28, \"severity\": \"error\", \"start\": 28}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.missing_rhs_of_plus",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 26, \"severity\": \"error\", \"start\": 26}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.undefined_name_alone",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0003\", \"end\": 25, \"severity\": \"error\", \"start\": 24}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.undefined_name_in_expression",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0003\", \"end\": 27, \"severity\": \"error\", \"start\": 26}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.number_above_u32_max",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0004\", \"end\": 34, \"severity\": \"error\", \"start\": 24}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.diagnostic.duplicate_function_name_reports_later_name",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0005\", \"end\": 31, \"severity\": \"error\", \"start\": 30}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.linter.x_times_1_warns_once",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"W0001\", \"end\": 27, \"severity\": \"warning\", \"start\": 24}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.linter.x_times_2_no_warning",
+      "status": "PASS",
+      "detail": "[]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.linter.one_times_x_no_warning",
+      "status": "PASS",
+      "detail": "[]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.section11_base",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.multi_function",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.multi_function_reversed_order",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.errors_declared_f_then_g",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.errors_declared_g_then_f",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.mul_type_mismatch_true",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.bool_returned_as_u32",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.missing_rhs_before_brace",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.missing_rhs_at_eof",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.missing_rhs_of_plus",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.undefined_name_alone",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.undefined_name_in_expression",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.number_above_u32_max",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.duplicate_function_name_reports_later_name",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.x_times_1_warns_once",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.x_times_2_no_warning",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.one_times_x_no_warning",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.left_associative_addition",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.mixed_chain",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.reverse_stability.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "IR and diagnostics identical with reverse=False/True",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.analyze.with_loaded_rules",
+      "status": "PASS",
+      "detail": "analysis with rules actually loaded by seed.api matches frozen expectations",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.rejects_unsupported.division_not_supported",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 25, \"severity\": \"error\", \"start\": 25}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.rejects_unsupported.modulo_not_supported",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 25, \"severity\": \"error\", \"start\": 25}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.rejects_unsupported.call_not_supported_in_v1",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 52, \"severity\": \"error\", \"start\": 52}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.rejects_unsupported.two_parameters_not_supported_in_v1",
+      "status": "PASS",
+      "detail": "[{\"args\": [], \"code\": \"E0001\", \"end\": 12, \"severity\": \"error\", \"start\": 11}]",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.format.section11_base",
+      "status": "PASS",
+      "detail": "'fn f(x: u32) -> u32 {\\n  return 1 + x * 2\\n}\\n'",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.format.section11_parenthesized",
+      "status": "PASS",
+      "detail": "'fn f(x: u32) -> u32 {\\n  return (1 + x) * 2\\n}\\n'",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.format.semantic_preservation_and_idempotence",
+      "status": "PASS",
+      "detail": "8 documents keep IR and are fixed points",
+      "suite": "frontend"
+    },
+    {
+      "id": "frontend.format.syntax_error_non_destructive",
+      "status": "PASS",
+      "detail": "3 syntax-error documents returned verbatim",
+      "suite": "frontend"
+    },
+    {
+      "id": "cli.check.section11_base",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.empty_document",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.multi_function",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.multi_function_reversed_order",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.errors_declared_f_then_g",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.errors_declared_g_then_f",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.mul_type_mismatch_true",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.bool_returned_as_u32",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.missing_rhs_before_brace",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.missing_rhs_at_eof",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.missing_rhs_of_plus",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.undefined_name_alone",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.undefined_name_in_expression",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.number_above_u32_max",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.duplicate_function_name_reports_later_name",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.x_times_1_warns_once",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.x_times_2_no_warning",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.check.one_times_x_no_warning",
+      "status": "PASS",
+      "detail": "CLI JSON matches frozen expectation",
+      "suite": "cli"
+    },
+    {
+      "id": "cli.matches_frontend",
+      "status": "PASS",
+      "detail": "CLI and frontend agree on tokens/IR/diagnostics for 18 inputs",
+      "suite": "cli"
+    },
+    {
+      "id": "lsp.initialize",
+      "status": "PASS",
+      "detail": "capabilities keys: ['documentFormattingProvider', 'hoverProvider', 'positionEncoding', 'textDocumentSync']",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.base_no_errors",
+      "status": "PASS",
+      "detail": "[]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.hover.multiplication_has_type_u32",
+      "status": "PASS",
+      "detail": "{\"contents\": {\"kind\": \"markdown\", \"value\": \"u32\"}, \"range\": {\"end\": {\"character\": 28, \"line\": 0}, \"start\": {\"character\": 27, \"line\": 0}}}",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.formatting.section11",
+      "status": "PASS",
+      "detail": "'fn f(x: u32) -> u32 {\\n  return 1 + x * 2\\n}\\n'",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.formatted_document_clean",
+      "status": "PASS",
+      "detail": "[]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.formatting.second_pass_no_change",
+      "status": "PASS",
+      "detail": "zero changes on second format",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.missing_rhs_after_change",
+      "status": "PASS",
+      "detail": "[{\"code\": \"E0001\", \"range\": {\"end\": {\"character\": 28, \"line\": 0}, \"start\": {\"character\": 28, \"line\": 0}}, \"severity\": 1}]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.type_mismatch_true_span",
+      "status": "PASS",
+      "detail": "[{\"code\": \"E0002\", \"range\": {\"end\": {\"character\": 30, \"line\": 0}, \"start\": {\"character\": 26, \"line\": 0}}, \"severity\": 1}]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.linter_warning_x_times_1",
+      "status": "PASS",
+      "detail": "[{\"code\": \"W0001\", \"range\": {\"end\": {\"character\": 27, \"line\": 0}, \"start\": {\"character\": 24, \"line\": 0}}, \"severity\": 2}]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.diagnostics.cleared_after_restore",
+      "status": "PASS",
+      "detail": "[]",
+      "suite": "lsp"
+    },
+    {
+      "id": "lsp.shutdown_exit",
+      "status": "PASS",
+      "detail": "shutdown -> null, exit -> rc 0",
+      "suite": "lsp"
+    },
+    {
+      "id": "gpu.import",
+      "status": "PASS",
+      "detail": "gpu.compiler imported from ./gpu/compiler/__init__.py",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.section11_base",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.section11_parenthesized",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.left_associative_addition",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.mixed_chain",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.mul_type_mismatch_true",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.bool_returned_as_u32",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.undefined_name_in_expression",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.empty_document",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.multi_function",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.multi_function_reversed_order",
+      "status": "PASS",
+      "detail": "GPU normalized result matches frozen expectation",
+      "suite": "gpu"
+    },
+    {
+      "id": "gpu.analyze.matches_cpu",
+      "status": "PASS",
+      "detail": "CPU and GPU analyses agree on 14 supported inputs",
+      "suite": "gpu"
+    },
+    {
+      "id": "targets.import",
+      "status": "PASS",
+      "detail": "targets imported from ./targets/__init__.py",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.section11_base",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [1, 3, 7, 4294967295, 1, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.section11_paren",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [2, 4, 8, 0, 2, 0]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [2, 5, 11, 2147483650, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [1, 3, 7, 1, 4294967295, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.left_associative_addition",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [3, 4, 6, 2147483651, 2]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [0, 6, 18, 0, 4294967290]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.mixed_chain",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [4, 6, 10, 4, 2, 2]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "xs=[0, 3, 4294967295] -> [4294967295, 4294967295, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wasm.u32_max_plus_one_wraps_in_body",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 4294967295] -> [0, 0, 0]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.section11_base",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [1, 3, 7, 4294967295, 1, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.section11_paren",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483647, 2147483648, 4294967295] -> [2, 4, 8, 0, 2, 0]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [2, 5, 11, 2147483650, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [1, 3, 7, 1, 4294967295, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.left_associative_addition",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [3, 4, 6, 2147483651, 2]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 4294967295] -> [0, 6, 18, 0, 4294967290]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.mixed_chain",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 3, 2147483648, 2147483647, 4294967295] -> [4, 6, 10, 4, 2, 2]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "xs=[0, 3, 4294967295] -> [4294967295, 4294967295, 4294967295]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.wgsl.u32_max_plus_one_wraps_in_body",
+      "status": "PASS",
+      "detail": "xs=[0, 1, 4294967295] -> [0, 0, 0]",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.section11_base",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.section11_paren",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.rename_identifier_and_change_literals",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.multiplication_before_addition_in_source",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.left_associative_addition",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.left_associative_multiplication",
+      "status": "PASS",
+      "detail": "250 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.mixed_chain",
+      "status": "PASS",
+      "detail": "272 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.maximum_u32_literal",
+      "status": "PASS",
+      "detail": "231 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.emit.u32_max_plus_one_wraps_in_body",
+      "status": "PASS",
+      "detail": "253 characters, no sorry/admit/axiom",
+      "suite": "targets"
+    },
+    {
+      "id": "targets.lean.kernel_eval",
+      "status": "PASS",
+      "detail": "lean kernel accepted 9 emitted definitions and #eval produced 45 expected u32 values",
+      "suite": "targets"
+    }
+  ]
+}

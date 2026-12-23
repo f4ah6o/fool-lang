@@ -1,0 +1,581 @@
+"""Host orchestration for the fool GPU compiler (wgpu / WGSL).
+
+The host only does what a WebGPU host must do: allocate buffers, upload the
+raw source bytes and the rule tables, encode and submit compute dispatches,
+read results back, and encode the read-back normalized prefix IR as the JSON
+shaped lists of CONTRACT.md 1.0.  It never tokenizes, parses, assigns
+precedence, builds the AST or type checks on the CPU.
+"""
+
+from __future__ import annotations
+
+import struct
+import time
+from typing import Any, Iterable
+
+import numpy as np
+import wgpu
+
+from . import wgsl
+
+U32 = np.uint32
+I32 = np.int32
+
+ERROR_CODES = {1: "E0001", 2: "E0002", 3: "E0003", 4: "E0004", 5: "E0005"}
+SEVERITIES = {1: "error", 2: "warning"}
+
+_WG = wgsl.WORKGROUP_SIZE
+
+
+class GPUUnavailableError(RuntimeError):
+    """No usable WebGPU adapter/device is available."""
+
+
+def _next_pow2(n: int) -> int:
+    p = 1
+    while p < n:
+        p <<= 1
+    return p
+
+
+def _validate_rules(rules: dict) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    if not isinstance(rules, dict) or "ops" not in rules or "types" not in rules:
+        raise ValueError("rules must be a dict with 'ops' and 'types' rows")
+    ops: list[int] = []
+    seen: set[int] = set()
+    for row in rules["ops"]:
+        if len(row) != 4:
+            raise ValueError(f"ops row must have 4 integers: {row!r}")
+        byte, prec, direction, sem = (int(v) for v in row)
+        if not (0 <= byte <= 255):
+            raise ValueError(f"op byte out of range: {byte}")
+        if direction not in (0, 1):
+            raise ValueError(f"op direction must be 0 or 1: {direction}")
+        if byte in seen:
+            raise ValueError(f"duplicate op byte in rules: {byte}")
+        seen.add(byte)
+        ops.extend((byte, prec, direction, sem))
+    types: list[int] = []
+    seen_sem: set[int] = set()
+    for row in rules["types"]:
+        if len(row) != 4:
+            raise ValueError(f"types row must have 4 integers: {row!r}")
+        sem, left, right, result = (int(v) for v in row)
+        if sem in seen_sem:
+            raise ValueError(f"duplicate semantic id in types: {sem}")
+        seen_sem.add(sem)
+        types.extend((sem, left, right, result))
+    if not ops or not types:
+        raise ValueError("rules must define at least one op and one type row")
+    return tuple(ops), tuple(types)
+
+
+class Engine:
+    """A wgpu device plus cached pipelines for one operator/type table."""
+
+    def __init__(self, ops: Iterable[int], types: Iterable[int], power_preference: str = "high-performance"):
+        self.ops = tuple(int(v) for v in ops)
+        self.types = tuple(int(v) for v in types)
+        try:
+            adapter = wgpu.gpu.request_adapter_sync(power_preference=power_preference)
+        except Exception as exc:  # pragma: no cover - environment dependent
+            raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
+        if adapter is None:
+            try:
+                adapter = wgpu.gpu.request_adapter_sync(power_preference="low-power")
+            except Exception as exc:  # pragma: no cover
+                raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
+        if adapter is None:
+            raise GPUUnavailableError("no WebGPU adapter is available")
+        self.adapter = adapter
+        self.adapter_info = dict(adapter.info)
+        self.device = adapter.request_device_sync(label="fool-gpu-compiler")
+        self._pipelines: dict[str, tuple[Any, Any]] = {}
+        self._ops_buf = self.device.create_buffer_with_data(
+            data=np.asarray(self.ops, dtype=U32).tobytes(),
+            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
+            label="rules.ops",
+        )
+        self._types_buf = self.device.create_buffer_with_data(
+            data=np.asarray(self.types, dtype=U32).tobytes(),
+            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
+            label="rules.types",
+        )
+
+    # ------------------------------------------------------------------ helpers
+    def _storage(self, nbytes: int, label: str = "") -> Any:
+        return self.device.create_buffer(
+            size=max(4, int(nbytes)),
+            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC | wgpu.BufferUsage.COPY_DST,
+            label=label,
+        )
+
+    def _upload(self, data: bytes, label: str = "") -> Any:
+        return self.device.create_buffer_with_data(
+            data=data,
+            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC | wgpu.BufferUsage.COPY_DST,
+            label=label,
+        )
+
+    def _pipeline(self, key: str, code: str, bindings: list[str]) -> tuple[Any, Any]:
+        cached = self._pipelines.get(key)
+        if cached is not None:
+            return cached
+        module = self.device.create_shader_module(code=code, label=key)
+        entries = []
+        for i, access in enumerate(bindings):
+            btype = wgpu.BufferBindingType.read_only_storage if access == "ro" else wgpu.BufferBindingType.storage
+            entries.append(
+                {
+                    "binding": i,
+                    "visibility": wgpu.ShaderStage.COMPUTE,
+                    "buffer": {"type": btype},
+                }
+            )
+        bgl = self.device.create_bind_group_layout(entries=entries, label=key + ".bgl")
+        layout = self.device.create_pipeline_layout(bind_group_layouts=[bgl], label=key + ".layout")
+        pipeline = self.device.create_compute_pipeline(
+            layout=layout,
+            compute={"module": module, "entry_point": "main"},
+            label=key,
+        )
+        self._pipelines[key] = (pipeline, bgl)
+        return pipeline, bgl
+
+    def _encode(self, cp: Any, key: str, code: str, bindings: list[str], buffers: list[Any], count: int) -> None:
+        if count <= 0:
+            return
+        pipeline, bgl = self._pipeline(key, code, bindings)
+        bg = self.device.create_bind_group(
+            layout=bgl,
+            entries=[
+                {"binding": i, "resource": {"buffer": buf, "offset": 0, "size": buf.size}}
+                for i, buf in enumerate(buffers)
+            ],
+            label=key + ".bg",
+        )
+        cp.set_pipeline(pipeline)
+        cp.set_bind_group(0, bg)
+        cp.dispatch_workgroups((count + _WG - 1) // _WG)
+
+    def _encode_scan(
+        self,
+        cp: Any,
+        kind: str,
+        src_buf: Any,
+        dst_buf: Any,
+        steps: list[int],
+    ) -> int:
+        """Encode a Hillis-Steele scan; returns number of dispatches.
+
+        ``src_buf`` already holds the per-element input; results end up in the
+        buffer that is current after the last swap.  The caller tracks the
+        returned buffer via ``_scan_final``.
+        """
+        cur, other = src_buf, dst_buf
+        shader_fn = wgsl.scan_u32_shader if kind == "u32" else wgsl.scan_i32_shader
+        for off in steps:
+            self._encode(cp, f"scan_{kind}_{off}", shader_fn(off), ["ro", "rw"], [cur, other], cur.size // 4)
+            cur, other = other, cur
+        return len(steps)
+
+    @staticmethod
+    def _scan_steps(n: int) -> list[int]:
+        steps = []
+        off = 1
+        while off < n:
+            steps.append(off)
+            off <<= 1
+        return steps
+
+    def _read(self, buf: Any, offset: int = 0, nbytes: int | None = None) -> bytes:
+        if nbytes is None:
+            nbytes = buf.size - offset
+        if nbytes <= 0:
+            return b""
+        return bytes(self.device.queue.read_buffer(buf, offset, nbytes))
+
+    # ------------------------------------------------------------------ compile
+    def analyze_detailed(
+        self,
+        source: str,
+        *,
+        profile: bool = False,
+        include_details: bool = True,
+        reverse_functions: bool = False,
+    ) -> dict:
+        t0 = time.perf_counter_ns() if profile else 0
+        timings: dict[str, float] = {}
+
+        def mark(name: str) -> None:
+            nonlocal t0
+            if profile:
+                now = time.perf_counter_ns()
+                timings[name] = (now - t0) / 1e6
+                t0 = now
+
+        raw = source.encode("utf-8")
+        L = len(raw)
+        N = _next_pow2(max(1, L))
+        Tmax = max(1, L)
+
+        # ---- host: upload raw bytes and zeroed metadata -------------------
+        src_words = np.zeros(N, dtype=U32)
+        if L:
+            src_words[:L] = np.frombuffer(raw, dtype=np.uint8).astype(U32)
+        src = self._upload(src_words.tobytes(), "source.bytes")
+        meta = self._upload(np.array([0, 0, L, 0, 0, 0, 0, 0], dtype=U32).tobytes(), "meta")
+        scan_a = self._storage(N * 4, "scan_a")
+        scan_b = self._storage(N * 4, "scan_b")
+        byte_kind = self._storage(N * 4, "byte_kind")
+        byte_len = self._storage(N * 4, "byte_len")
+        tok_kind = self._storage(Tmax * 4, "tok_kind")
+        tok_start = self._storage(Tmax * 4, "tok_start")
+        tok_end = self._storage(Tmax * 4, "tok_end")
+        depth_a = self._storage(Tmax * 4, "depth_a")
+        depth_b = self._storage(Tmax * 4, "depth_b")
+        depth_before = self._storage(Tmax * 4, "depth_before")
+        brace_a = self._storage(Tmax * 4, "brace_a")
+        brace_b = self._storage(Tmax * 4, "brace_b")
+        fn_a = self._storage(Tmax * 4, "fn_a")
+        fn_b = self._storage(Tmax * 4, "fn_b")
+        func_starts = self._storage(Tmax * 4, "func_starts")
+        mark("host_setup_upload")
+
+        dispatches = 0
+        # ---- phase 1: tokenizer, owner scan, token scatter, depth scan, fn placement
+        enc = self.device.create_command_encoder(label="phase1")
+        cp = enc.begin_compute_pass(label="phase1")
+        self._encode(
+            cp, "tokenize", wgsl.tokenize_shader(),
+            ["ro", "ro", "rw", "rw", "rw", "ro"],
+            [src, self._ops_buf, scan_a, byte_kind, byte_len, meta], N,
+        )
+        dispatches += 1
+        owner_steps = self._scan_steps(N)
+        # Track the final owner-scan buffer by replaying the ping-pong swap.
+        cur, other = scan_a, scan_b
+        for off in owner_steps:
+            self._encode(cp, f"scan_u32_{off}", wgsl.scan_u32_shader(off), ["ro", "rw"], [cur, other], N)
+            cur, other = other, cur
+        dispatches += len(owner_steps)
+        self._encode(
+            cp, "scatter_tokens", wgsl.scatter_tokens_shader(),
+            ["ro", "ro", "ro", "ro", "rw", "rw", "rw", "rw", "rw"],
+            [src, byte_kind, byte_len, cur, tok_kind, tok_start, tok_end, depth_a, meta], N,
+        )
+        dispatches += 1
+        # depth prefix scan over tokens
+        dcur, dother = depth_a, depth_b
+        for off in self._scan_steps(Tmax):
+            self._encode(cp, f"scan_i32_{off}", wgsl.scan_i32_shader(off), ["ro", "rw"], [dcur, dother], Tmax)
+            dcur, dother = dother, dcur
+            dispatches += 1
+        self._encode(
+            cp, "depth_finalize", wgsl.depth_finalize_shader(),
+            ["ro", "ro", "ro", "ro", "ro", "rw", "ro"],
+            [src, tok_kind, tok_start, tok_end, dcur, depth_before, meta], Tmax,
+        )
+        dispatches += 1
+        # brace depth: used only to decide where a top-level function declaration starts
+        self._encode(
+            cp, "init_brace", wgsl.init_brace_shader(),
+            ["ro", "ro", "ro", "ro", "rw", "ro"],
+            [src, tok_kind, tok_start, tok_end, brace_a, meta], Tmax,
+        )
+        dispatches += 1
+        bcur, bother = brace_a, brace_b
+        for off in self._scan_steps(Tmax):
+            self._encode(cp, f"scan_i32_{off}", wgsl.scan_i32_shader(off), ["ro", "rw"], [bcur, bother], Tmax)
+            bcur, bother = bother, bcur
+            dispatches += 1
+        # function keyword placement
+        self._encode(
+            cp, "mark_fn", wgsl.mark_fn_shader(),
+            ["ro", "ro", "ro", "ro", "rw", "ro", "ro"],
+            [src, tok_kind, tok_start, tok_end, fn_a, meta, bcur], Tmax,
+        )
+        dispatches += 1
+        fcur, fother = fn_a, fn_b
+        for off in self._scan_steps(Tmax):
+            self._encode(cp, f"scan_u32_{off}", wgsl.scan_u32_shader(off), ["ro", "rw"], [fcur, fother], Tmax)
+            fcur, fother = fother, fcur
+            dispatches += 1
+        self._encode(
+            cp, "scatter_fn", wgsl.scatter_fn_shader(),
+            ["ro", "ro", "ro", "ro", "ro", "rw", "rw"],
+            [src, tok_kind, tok_start, tok_end, fcur, func_starts, meta], Tmax,
+        )
+        dispatches += 1
+        cp.end()
+        self.device.queue.submit([enc.finish()])
+        mark("phase1_encode_submit")
+
+        meta_vals = np.frombuffer(self._read(meta, 0, 32), dtype=U32)
+        T = int(meta_vals[0])
+        F_gpu = int(meta_vals[1])
+        starts = [int(v) for v in np.frombuffer(self._read(func_starts, 0, max(1, F_gpu) * 4), dtype=U32)[:F_gpu]] if F_gpu else []
+        mark("phase1_readback")
+
+        if T == 0:
+            result = {
+                "tokens": [], "ir": [], "diagnostics": [],
+                "details": {
+                    "depth": [], "nodes": [], "functions": [], "ir_prefix": [],
+                    "token_count": 0, "function_count": 0,
+                    "dispatches": dispatches,
+                    "adapter": self.adapter_info,
+                },
+            }
+            if profile:
+                result["details"]["timings_ms"] = timings
+            return result
+
+        # ---- host: deterministic function regions from GPU function starts
+        if F_gpu == 0:
+            F_eff = 1
+            regions = [(0, T)]
+        else:
+            F_eff = F_gpu
+            regions = []
+            for f in range(F_eff):
+                rs = 0 if f == 0 else starts[f]
+                re_ = starts[f + 1] if f + 1 < F_eff else T
+                regions.append((rs, re_))
+        f_start_arr = np.array([r[0] for r in regions], dtype=U32)
+        f_end_arr = np.array([r[1] for r in regions], dtype=U32)
+        f_start_buf = self._upload(f_start_arr.tobytes(), "f_start")
+        f_end_buf = self._upload(f_end_arr.tobytes(), "f_end")
+        nodes_buf = self._storage(T * wgsl.NODE_SIZE, "nodes")
+        valstack_buf = self._storage(T * 4, "valstack")
+        opstack_buf = self._storage(T * 4, "opstack")
+        state_buf = self._storage(F_eff * wgsl.STATE_FIELDS * 4, "state")
+        diags_buf = self._storage(T * wgsl.DIAG_SIZE, "diags")
+        f_result_buf = self._storage(F_eff * wgsl.FRESULT_FIELDS * 4, "f_result")
+        ir_nodes_buf = self._storage(T * wgsl.IRNODE_SIZE, "ir_nodes")
+        mark("phase2_setup_upload")
+
+        # ---- phase 2: parse (+parent links), emit normalized prefix IR, type check
+        # ``reverse_functions`` maps invocation gid.x to function number
+        # F-1-gid.x in all three kernels (audit mode); results must be equal.
+        variant = "_rev" if reverse_functions else ""
+        enc = self.device.create_command_encoder(label="phase2")
+        cp = enc.begin_compute_pass(label="phase2")
+        self._encode(
+            cp, "parse" + variant, wgsl.parser_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "ro", "ro", "ro", "ro", "rw", "rw", "rw", "rw", "rw", "rw", "ro"],
+            [src, tok_kind, tok_start, tok_end, self._ops_buf, self._types_buf, f_start_buf, f_end_buf,
+             nodes_buf, valstack_buf, opstack_buf, state_buf, diags_buf, f_result_buf, meta],
+            F_eff,
+        )
+        dispatches += 1
+        self._encode(
+            cp, "emit_ir" + variant, wgsl.emit_ir_shader(reverse_functions),
+            ["ro", "ro", "ro", "rw", "rw", "ro"],
+            [f_start_buf, f_end_buf, nodes_buf, opstack_buf, ir_nodes_buf, f_result_buf],
+            F_eff,
+        )
+        dispatches += 1
+        self._encode(
+            cp, "typecheck" + variant, wgsl.typecheck_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "ro", "ro", "ro", "ro", "rw", "rw", "rw", "rw", "rw", "rw", "ro"],
+            [src, tok_kind, tok_start, tok_end, self._ops_buf, self._types_buf, f_start_buf, f_end_buf,
+             nodes_buf, valstack_buf, opstack_buf, state_buf, diags_buf, f_result_buf, meta],
+            F_eff,
+        )
+        dispatches += 1
+        cp.end()
+        self.device.queue.submit([enc.finish()])
+        mark("phase2_encode_submit")
+
+        # ---- readback -----------------------------------------------------
+        tok_k = np.frombuffer(self._read(tok_kind, 0, T * 4), dtype=U32)
+        tok_s = np.frombuffer(self._read(tok_start, 0, T * 4), dtype=U32)
+        tok_e = np.frombuffer(self._read(tok_end, 0, T * 4), dtype=U32)
+        tokens = [[int(k), int(s), int(e)] for k, s, e in zip(tok_k, tok_s, tok_e)]
+        mark("readback_tokens")
+
+        if include_details:
+            depth_arr = np.frombuffer(self._read(depth_before, 0, T * 4), dtype=I32)
+            depth = [int(v) for v in depth_arr]
+        else:
+            depth = []
+        state = np.frombuffer(self._read(state_buf, 0, F_eff * wgsl.STATE_FIELDS * 4), dtype=U32).reshape(F_eff, wgsl.STATE_FIELDS)
+        f_result = np.frombuffer(self._read(f_result_buf, 0, F_eff * wgsl.FRESULT_FIELDS * 4), dtype=U32).reshape(F_eff, wgsl.FRESULT_FIELDS)
+        diag_counts = [int(state[f, 3]) for f in range(F_eff)]
+        diag_raw = self._read(diags_buf, 0, T * wgsl.DIAG_SIZE)
+        diag_all = np.frombuffer(diag_raw, dtype=U32).reshape(T, wgsl.DIAG_FIELDS)
+        diagnostics: list[dict] = []
+        for f in range(F_eff):
+            base = regions[f][0]
+            for k in range(diag_counts[f]):
+                code_num, sev_num, ds, de = (int(v) for v in diag_all[base + k])
+                diagnostics.append(
+                    {
+                        "code": ERROR_CODES.get(code_num, f"E{code_num:04d}"),
+                        "severity": SEVERITIES.get(sev_num, "error"),
+                        "start": ds,
+                        "end": de,
+                        "args": [],
+                    }
+                )
+        diagnostics.sort(key=lambda d: (d["start"], d["end"], d["code"], d["args"]))
+        mark("readback_state_diags")
+
+        # nodes are read back for the detailed/debug API only when requested by tests;
+        # the contract result is built from the GPU normalized prefix stream.
+        ir: list[dict] = []
+        functions_detail: list[dict] = []
+        ir_prefix_all: list[list[list[int]]] = []
+        if not diagnostics:
+            ir_raw = self._read(ir_nodes_buf, 0, T * wgsl.IRNODE_SIZE)
+            ir_all = np.frombuffer(ir_raw, dtype=U32).reshape(T, wgsl.IRNODE_FIELDS)
+            for f in range(F_eff):
+                base = regions[f][0]
+                n = int(f_result[f, 5])
+                prefix = ir_all[base:base + n]
+                body = _decode_prefix(prefix)
+                name = raw[int(f_result[f, 0]):int(f_result[f, 1])].decode("utf-8")
+                param = raw[int(f_result[f, 2]):int(f_result[f, 3])].decode("utf-8")
+                ir.append({"name": name, "param": param, "body": body})
+                functions_detail.append({
+                    "name": name, "param": param,
+                    "region": [base, regions[f][1]],
+                    "name_range": [int(f_result[f, 0]), int(f_result[f, 1])],
+                    "param_range": [int(f_result[f, 2]), int(f_result[f, 3])],
+                    "root": int(f_result[f, 4]), "node_count": n,
+                    "ir_prefix": [[int(v) for v in row] for row in prefix],
+                })
+                ir_prefix_all.append([[int(v) for v in row] for row in prefix])
+        mark("readback_ir")
+
+        # Optional AST parent detail.  Parent links were produced on the GPU.
+        nodes_detail: list[dict] = []
+        if include_details and not diagnostics:
+            nodes_raw = self._read(nodes_buf, 0, T * wgsl.NODE_SIZE)
+            nodes_all = np.frombuffer(nodes_raw, dtype=U32).reshape(T, wgsl.NODE_FIELDS)
+            for f in range(F_eff):
+                base = regions[f][0]
+                n = int(f_result[f, 5])
+                for i in range(n):
+                    row = nodes_all[base + i]
+                    parent_idx = int(row[10])
+                    tok_idx = int(row[11])
+                    parent_tok = None if parent_idx == wgsl.SENTINEL else int(nodes_all[base + parent_idx, 11])
+                    nodes_detail.append({
+                        "function": f, "index": i, "kind": int(row[0]), "sem": int(row[1]),
+                        "type": int(row[2]), "left": int(row[3]) if int(row[0]) == 2 else None,
+                        "right": int(row[4]) if int(row[0]) == 2 else None,
+                        "val": int(row[5]), "start": int(row[6]), "end": int(row[7]),
+                        "parent": None if parent_idx == wgsl.SENTINEL else parent_idx,
+                        "parent_start": None if parent_idx == wgsl.SENTINEL else int(nodes_all[base + parent_idx, 6]),
+                        "tok": tok_idx, "anchor": int(tok_s[tok_idx]),
+                        "parent_tok": parent_tok,
+                        "parent_anchor": None if parent_tok is None else int(tok_s[parent_tok]),
+                    })
+        if include_details:
+            mark("readback_nodes_decode")
+
+        result = {
+            "tokens": tokens,
+            "ir": ir,
+            "diagnostics": diagnostics,
+            "details": {
+                "depth": depth,
+                "nodes": nodes_detail,
+                "functions": functions_detail,
+                "ir_prefix": ir_prefix_all,
+                "token_count": T,
+                "function_count": F_gpu,
+                "dispatches": dispatches,
+                "adapter": self.adapter_info,
+                "function_starts_gpu": starts,
+            },
+        }
+        if profile:
+            timings["total"] = sum(timings.values())
+            result["details"]["timings_ms"] = timings
+        return result
+
+
+def _decode_prefix(prefix: np.ndarray) -> Any:
+    """Encode the GPU prefix-order IR stream as nested contract lists.
+
+    This is serialization only: node order, semantic ids, type ids, values and
+    child relations were all decided by the GPU kernels.
+    """
+    frames: list[list[Any]] = []
+    root: Any = None
+    n = len(prefix)
+    i = 0
+    while i < n:
+        kind, sem, ty, val = (int(v) for v in prefix[i][:4])
+        i += 1
+        if kind == 0:
+            obj: Any = ["lit", ty, val]
+            arity = 0
+        elif kind == 1:
+            obj = ["arg", ty, val]
+            arity = 0
+        elif kind == 2:
+            obj = [sem, ty]
+            arity = 2
+        else:  # pragma: no cover - defensive
+            raise RuntimeError(f"unknown GPU IR node kind {kind}")
+        if frames:
+            frames[-1][0].append(obj)
+            frames[-1][1] -= 1
+        else:
+            root = obj
+        if arity:
+            frames.append([obj, arity])
+        else:
+            while frames and frames[-1][1] == 0:
+                frames.pop()
+    if frames or i != n:  # pragma: no cover - defensive
+        raise RuntimeError("malformed GPU prefix IR stream")
+    return root
+
+
+_ENGINES: dict[tuple[tuple[int, ...], tuple[int, ...]], Engine] = {}
+
+
+def get_engine(rules: dict) -> Engine:
+    ops, types = _validate_rules(rules)
+    key = (ops, types)
+    engine = _ENGINES.get(key)
+    if engine is None:
+        engine = Engine(ops, types)
+        _ENGINES[key] = engine
+    return engine
+
+
+def analyze_detailed(
+    source: str,
+    rules: dict,
+    *,
+    profile: bool = False,
+    reverse_functions: bool = False,
+) -> dict:
+    """Like :func:`analyze` but with depths, parent links and timings."""
+    return get_engine(rules).analyze_detailed(
+        source, profile=profile, reverse_functions=reverse_functions
+    )
+
+
+def analyze(source: str, rules: dict) -> dict:
+    """Compile one fool source document on the GPU.
+
+    Returns exactly the CONTRACT.md 1.0 shape: ``tokens``, ``ir``,
+    ``diagnostics``.
+    """
+    detailed = get_engine(rules).analyze_detailed(source, profile=False, include_details=False)
+    return {"tokens": detailed["tokens"], "ir": detailed["ir"], "diagnostics": detailed["diagnostics"]}
+
+
+def adapter_summary() -> dict:
+    """Return information about the adapter wgpu selects; needs no rule table."""
+    adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+    if adapter is None:
+        raise GPUUnavailableError("no WebGPU adapter is available")
+    return dict(adapter.info)

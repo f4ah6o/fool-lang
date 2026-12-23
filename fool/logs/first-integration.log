@@ -1,0 +1,17 @@
+Historical excerpt: I02 with 512 pairs of parentheses; before I08.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_integration.py", line 82, in test_I02_differential
+    independent = parse_v1(s)
+  File "./conformance/reference.py", line 194, in parse_v1
+    return _Parser(source).program()
+           ~~~~~~~~~~~~~~~~~~~~~~~^^
+[repeated parser frames omitted]
+  File "./conformance/reference.py", line 157, in expr
+    left = self.primary()
+RecursionError: maximum recursion depth exceeded
+
+----------------------------------------------------------------------
+Ran 7 tests in 3.813s
+
+FAILED (errors=1)

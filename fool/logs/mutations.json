@@ -1,0 +1,403 @@
+{
+  "generated_at": "2026-12-23T08:58:01+0900",
+  "source_root": ".",
+  "runner": "./qa/run_conformance.py",
+  "summary": {
+    "total": 13,
+    "KILLED": 13
+  },
+  "mutations": [
+    {
+      "id": "M01",
+      "title": "rules: reverse precedence of + and * in language/v1.fool",
+      "file": "language/v1.fool",
+      "old": "  if col == 1 {\n    if row == 0 { return 10 }\n    if row == 1 { return 20 }\n  }\n",
+      "new": "  if col == 1 {\n    if row == 0 { return 20 }\n    if row == 1 { return 10 }\n  }\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 6,
+      "failed_tests": [
+        "seed.load_rules.default_equals_contract",
+        "frontend.analyze.with_loaded_rules",
+        "cli.check.section11_base",
+        "cli.check.multi_function",
+        "cli.check.multi_function_reversed_order",
+        "cli.matches_frontend"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "seed.load_rules.default_equals_contract",
+        "frontend.analyze.with_loaded_rules",
+        "cli.check.section11_base",
+        "lsp.formatting.section11"
+      ],
+      "matched_expected_prefixes": [
+        "cli.check.section11_base",
+        "frontend.analyze.with_loaded_rules",
+        "seed.load_rules.default_equals_contract"
+      ],
+      "elapsed": 9.08
+    },
+    {
+      "id": "M02",
+      "title": "rules: swap Add/Mul meaning IDs for + and * in language/v1.fool",
+      "file": "language/v1.fool",
+      "old": "  if col == 3 {\n    if row == 0 { return 1 }\n    if row == 1 { return 2 }\n  }\n",
+      "new": "  if col == 3 {\n    if row == 0 { return 2 }\n    if row == 1 { return 1 }\n  }\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 10,
+      "failed_tests": [
+        "seed.load_rules.default_equals_contract",
+        "frontend.analyze.with_loaded_rules",
+        "cli.check.section11_base",
+        "cli.check.multi_function",
+        "cli.check.multi_function_reversed_order",
+        "cli.check.x_times_1_warns_once",
+        "cli.check.x_times_2_no_warning",
+        "cli.check.one_times_x_no_warning",
+        "cli.matches_frontend",
+        "lsp.diagnostics.linter_warning_x_times_1"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "seed.load_rules.default_equals_contract",
+        "frontend.analyze.with_loaded_rules",
+        "cli.check.section11_base",
+        "lsp.hover.multiplication_has_type_u32",
+        "lsp.diagnostics.linter_warning_x_times_1"
+      ],
+      "matched_expected_prefixes": [
+        "cli.check.section11_base",
+        "frontend.analyze.with_loaded_rules",
+        "lsp.diagnostics.linter_warning_x_times_1",
+        "seed.load_rules.default_equals_contract"
+      ],
+      "elapsed": 39.07
+    },
+    {
+      "id": "M03",
+      "title": "placement: overflow boundary > becomes >= (rejects total == u32 max)",
+      "file": "placement.py",
+      "old": "        if total > U32_MAX:\n",
+      "new": "        if total >= U32_MAX:\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 4,
+      "failed_tests": [
+        "placement.layout.max_total.single_u32_max_fits",
+        "placement.layout.max_total.u32_max_then_zero_fits",
+        "placement.layout.max_total.zero_then_u32_max_fits",
+        "placement.layout.max_total.split_summing_to_u32_max_fits"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "placement.layout.max_total."
+      ],
+      "matched_expected_prefixes": [
+        "placement.layout.max_total."
+      ],
+      "elapsed": 9.48
+    },
+    {
+      "id": "M04",
+      "title": "placement: owners bisect boundary shifts j to j-1",
+      "file": "placement.py",
+      "old": "        i = bisect_right(offsets, j) - 1\n",
+      "new": "        i = bisect_right(offsets, j - 1) - 1\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 7,
+      "failed_tests": [
+        "placement.owners.section13_mixed_lengths",
+        "placement.owners.single_one",
+        "placement.owners.single_three",
+        "placement.owners.three_ones",
+        "placement.owners.zeros_around_nonzero_intervals",
+        "placement.owners.zero_between_nonzero",
+        "placement.randomized_property"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "placement.owners.section13_mixed_lengths"
+      ],
+      "matched_expected_prefixes": [
+        "placement.owners.section13_mixed_lengths"
+      ],
+      "elapsed": 9.39
+    },
+    {
+      "id": "M05",
+      "title": "linter: W0001 literal boundary changes right.value == 1 to == 2",
+      "file": "frontend/analyzer.py",
+      "old": "                and right.value == 1\n",
+      "new": "                and right.value == 2\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 28,
+      "failed_tests": [
+        "frontend.analyze.section11_base",
+        "frontend.analyze.multi_function",
+        "frontend.analyze.multi_function_reversed_declaration_order",
+        "frontend.analyze.generalization.multiplication_before_addition_in_source",
+        "frontend.analyze.generalization.left_associative_multiplication",
+        "frontend.analyze.generalization.mixed_chain",
+        "frontend.analyze.linter.x_times_1_warns_once",
+        "frontend.analyze.linter.x_times_2_no_warning",
+        "frontend.analyze.reverse_stability.section11_base",
+        "frontend.analyze.reverse_stability.multi_function",
+        "frontend.analyze.reverse_stability.multi_function_reversed_order",
+        "frontend.analyze.reverse_stability.x_times_1_warns_once",
+        "frontend.analyze.reverse_stability.x_times_2_no_warning",
+        "frontend.analyze.reverse_stability.multiplication_before_addition_in_source",
+        "frontend.analyze.reverse_stability.left_associative_multiplication",
+        "frontend.analyze.reverse_stability.mixed_chain",
+        "frontend.analyze.with_loaded_rules",
+        "frontend.format.semantic_preservation_and_idempotence",
+        "cli.check.section11_base",
+        "cli.check.multi_function",
+        "cli.check.multi_function_reversed_order",
+        "cli.check.x_times_1_warns_once",
+        "cli.check.x_times_2_no_warning",
+        "lsp.diagnostics.base_no_errors",
+        "lsp.diagnostics.formatted_document_clean",
+        "lsp.diagnostics.linter_warning_x_times_1",
+        "lsp.diagnostics.cleared_after_restore",
+        "gpu.analyze.matches_cpu"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "frontend.analyze.linter.x_times_1_warns_once",
+        "frontend.analyze.linter.x_times_2_no_warning",
+        "lsp.diagnostics.linter_warning_x_times_1"
+      ],
+      "matched_expected_prefixes": [
+        "frontend.analyze.linter.x_times_1_warns_once",
+        "frontend.analyze.linter.x_times_2_no_warning",
+        "lsp.diagnostics.linter_warning_x_times_1"
+      ],
+      "elapsed": 130.72
+    },
+    {
+      "id": "M06",
+      "title": "numeric boundary: E0004 check > U32_MAX becomes >= U32_MAX",
+      "file": "frontend/analyzer.py",
+      "old": "            if expr.value > U32_MAX or expr.value < 0:\n",
+      "new": "            if expr.value >= U32_MAX or expr.value < 0:\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 5,
+      "failed_tests": [
+        "frontend.analyze.generalization.maximum_u32_literal",
+        "frontend.analyze.u32_max_plus_one_wraps_in_body",
+        "frontend.analyze.reverse_stability.maximum_u32_literal",
+        "frontend.format.semantic_preservation_and_idempotence",
+        "gpu.analyze.matches_cpu"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "frontend.analyze.generalization.maximum_u32_literal"
+      ],
+      "matched_expected_prefixes": [
+        "frontend.analyze.generalization.maximum_u32_literal"
+      ],
+      "elapsed": 9.53
+    },
+    {
+      "id": "M07",
+      "title": "diagnostic range: E0002 for bool literal ends one byte early",
+      "file": "frontend/analyzer.py",
+      "old": "        actual = TYPE_BOOL\n        ok = True\n        if expected not in (0, TYPE_BOOL):\n            self._error(\"E0002\", expr.start, expr.end)\n",
+      "new": "        actual = TYPE_BOOL\n        ok = True\n        if expected not in (0, TYPE_BOOL):\n            self._error(\"E0002\", expr.start, expr.end - 1)\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 14,
+      "failed_tests": [
+        "frontend.analyze.multi_function_diagnostic_order.errors_declared_f_then_g",
+        "frontend.analyze.multi_function_diagnostic_order.errors_declared_g_then_f",
+        "frontend.analyze.diagnostic.mul_type_mismatch_true",
+        "frontend.analyze.diagnostic.bool_returned_as_u32",
+        "frontend.analyze.reverse_stability.errors_declared_f_then_g",
+        "frontend.analyze.reverse_stability.errors_declared_g_then_f",
+        "frontend.analyze.reverse_stability.mul_type_mismatch_true",
+        "frontend.analyze.reverse_stability.bool_returned_as_u32",
+        "cli.check.errors_declared_f_then_g",
+        "cli.check.errors_declared_g_then_f",
+        "cli.check.mul_type_mismatch_true",
+        "cli.check.bool_returned_as_u32",
+        "lsp.diagnostics.type_mismatch_true_span",
+        "gpu.analyze.matches_cpu"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "frontend.analyze.diagnostic.mul_type_mismatch_true",
+        "cli.check.mul_type_mismatch_true",
+        "lsp.diagnostics.type_mismatch_true_span"
+      ],
+      "matched_expected_prefixes": [
+        "cli.check.mul_type_mismatch_true",
+        "frontend.analyze.diagnostic.mul_type_mismatch_true",
+        "lsp.diagnostics.type_mismatch_true_span"
+      ],
+      "elapsed": 39.49
+    },
+    {
+      "id": "M08",
+      "title": "diagnostic range: missing RHS points at next token end instead of its start",
+      "file": "frontend/parser.py",
+      "old": "            return self._missing_expr(tok.start)\n",
+      "new": "            return self._missing_expr(tok.end)\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 7,
+      "failed_tests": [
+        "frontend.analyze.diagnostic.missing_rhs_before_brace",
+        "frontend.analyze.diagnostic.missing_rhs_of_plus",
+        "frontend.analyze.reverse_stability.missing_rhs_before_brace",
+        "frontend.analyze.reverse_stability.missing_rhs_of_plus",
+        "cli.check.missing_rhs_before_brace",
+        "cli.check.missing_rhs_of_plus",
+        "lsp.diagnostics.missing_rhs_after_change"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "frontend.analyze.diagnostic.missing_rhs_before_brace",
+        "frontend.analyze.diagnostic.missing_rhs_of_plus",
+        "lsp.diagnostics.missing_rhs_after_change"
+      ],
+      "matched_expected_prefixes": [
+        "frontend.analyze.diagnostic.missing_rhs_before_brace",
+        "frontend.analyze.diagnostic.missing_rhs_of_plus",
+        "lsp.diagnostics.missing_rhs_after_change"
+      ],
+      "elapsed": 40.05
+    },
+    {
+      "id": "M09",
+      "title": "formatter: remove spaces around binary operators",
+      "file": "frontend/formatter.py",
+      "old": "            self.sep[expr.op_tok] = \" \"\n",
+      "new": "            self.sep[expr.op_tok] = \"\"\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 4,
+      "failed_tests": [
+        "frontend.format.section11_base",
+        "frontend.format.section11_parenthesized",
+        "lsp.formatting.section11",
+        "lsp.formatting.second_pass_no_change"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "frontend.format.section11_base",
+        "lsp.formatting.section11"
+      ],
+      "matched_expected_prefixes": [
+        "frontend.format.section11_base",
+        "lsp.formatting.section11"
+      ],
+      "elapsed": 9.6
+    },
+    {
+      "id": "M10",
+      "title": "Wasm target: multiplication emitted as addition",
+      "file": "targets/wasm.py",
+      "old": "    out.append(OP_ADD if e.sem == ADD else OP_MUL)\n",
+      "new": "    out.append(OP_ADD if e.sem == ADD else OP_ADD)\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 6,
+      "failed_tests": [
+        "targets.wasm.section11_base",
+        "targets.wasm.section11_paren",
+        "targets.wasm.rename_identifier_and_change_literals",
+        "targets.wasm.multiplication_before_addition_in_source",
+        "targets.wasm.left_associative_multiplication",
+        "targets.wasm.mixed_chain"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "targets.wasm.section11_base"
+      ],
+      "matched_expected_prefixes": [
+        "targets.wasm.section11_base"
+      ],
+      "elapsed": 10.14
+    },
+    {
+      "id": "M11",
+      "title": "WGSL target: swap + and * operators",
+      "file": "targets/wgsl.py",
+      "old": "    op = \"+\" if e.sem == ADD else \"*\"\n",
+      "new": "    op = \"*\" if e.sem == ADD else \"+\"\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 8,
+      "failed_tests": [
+        "targets.wgsl.section11_base",
+        "targets.wgsl.section11_paren",
+        "targets.wgsl.rename_identifier_and_change_literals",
+        "targets.wgsl.multiplication_before_addition_in_source",
+        "targets.wgsl.left_associative_addition",
+        "targets.wgsl.left_associative_multiplication",
+        "targets.wgsl.mixed_chain",
+        "targets.wgsl.u32_max_plus_one_wraps_in_body"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "targets.wgsl.section11_base"
+      ],
+      "matched_expected_prefixes": [
+        "targets.wgsl.section11_base"
+      ],
+      "elapsed": 10.03
+    },
+    {
+      "id": "M12",
+      "title": "Lean target: swap + and * operators",
+      "file": "targets/lean.py",
+      "old": "    op = \"+\" if e.sem == ADD else \"*\"\n",
+      "new": "    op = \"*\" if e.sem == ADD else \"+\"\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 1,
+      "failed_tests": [
+        "targets.lean.kernel_eval"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "targets.lean.kernel_eval"
+      ],
+      "matched_expected_prefixes": [
+        "targets.lean.kernel_eval"
+      ],
+      "elapsed": 9.26
+    },
+    {
+      "id": "M13",
+      "title": "v1 rule source: mul32 uses right shift instead of left shift",
+      "file": "language/v1.fool",
+      "old": "      acc = acc + (a << i)\n",
+      "new": "      acc = acc + (a >> i)\n",
+      "status": "KILLED",
+      "runner_exit_code": 1,
+      "failed_count": 6,
+      "failed_tests": [
+        "seed.evaluate.section11_base",
+        "seed.evaluate.section11_paren",
+        "seed.evaluate.rename_identifier_and_change_literals",
+        "seed.evaluate.multiplication_before_addition_in_source",
+        "seed.evaluate.left_associative_multiplication",
+        "seed.evaluate.mixed_chain"
+      ],
+      "unavailable_count": 0,
+      "expected_failure_prefixes": [
+        "seed.evaluate.section11_base"
+      ],
+      "matched_expected_prefixes": [
+        "seed.evaluate.section11_base"
+      ],
+      "elapsed": 10.31
+    }
+  ]
+}

@@ -1,0 +1,405 @@
+{
+  "schema": 1,
+  "frozen_before_implementation_review": true,
+  "provenance": [
+    "fool/CONTRACT.md shared contract 1.0: diagnostic codes, ranges, IR rules, u32 wrap and shift rules",
+    "fool/original/fool-spec.md sections 3, 4, 11 (draft 06)",
+    "offsets are UTF-8 byte offsets counted by hand; no implementation was executed to obtain them"
+  ],
+  "diagnostic_cases": [
+    {
+      "id": "mul_type_mismatch_true",
+      "source": "fn f(x:u32)->u32{return x*true}",
+      "diagnostics": [
+        {
+          "code": "E0002",
+          "severity": "error",
+          "start": 26,
+          "end": 30,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "bool_returned_as_u32",
+      "source": "fn f(x:u32)->u32{return true}",
+      "diagnostics": [
+        {
+          "code": "E0002",
+          "severity": "error",
+          "start": 24,
+          "end": 28,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "missing_rhs_before_brace",
+      "source": "fn f(x:u32)->u32{return 1+x*}",
+      "diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 28,
+          "end": 28,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "missing_rhs_at_eof",
+      "source": "fn f(x:u32)->u32{return 1+x*",
+      "diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 28,
+          "end": 28,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "missing_rhs_of_plus",
+      "source": "fn f(x:u32)->u32{return 1+}",
+      "diagnostics": [
+        {
+          "code": "E0001",
+          "severity": "error",
+          "start": 26,
+          "end": 26,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "undefined_name_alone",
+      "source": "fn f(x:u32)->u32{return y}",
+      "diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 24,
+          "end": 25,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "undefined_name_in_expression",
+      "source": "fn f(x:u32)->u32{return 1+y}",
+      "diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 26,
+          "end": 27,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "number_above_u32_max",
+      "source": "fn f(x:u32)->u32{return 4294967296}",
+      "diagnostics": [
+        {
+          "code": "E0004",
+          "severity": "error",
+          "start": 24,
+          "end": 34,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "duplicate_function_name_reports_later_name",
+      "source": "fn f(x:u32)->u32{return x}\nfn f(y:u32)->u32{return y}",
+      "diagnostics": [
+        {
+          "code": "E0005",
+          "severity": "error",
+          "start": 30,
+          "end": 31,
+          "args": []
+        }
+      ],
+      "ir": []
+    }
+  ],
+  "rejection_cases": [],
+  "valid_arithmetic_cases": [
+    {
+      "id": "u32_max_plus_one_wraps_in_body",
+      "source": "fn f(x:u32)->u32{return 4294967295+1}",
+      "ir": [
+        {
+          "name": "f",
+          "param": "x",
+          "body": [
+            1,
+            1,
+            [
+              "lit",
+              1,
+              4294967295
+            ],
+            [
+              "lit",
+              1,
+              1
+            ]
+          ]
+        }
+      ],
+      "xs": [
+        0,
+        1,
+        4294967295
+      ],
+      "expected": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "empty_document": {
+    "source": "",
+    "tokens": [],
+    "ir": [],
+    "diagnostics": []
+  },
+  "multi_function_case": {
+    "source": "fn f(x:u32)->u32{return 1+x*2}\nfn g(y:u32)->u32{return y*3+1}",
+    "ir": [
+      {
+        "name": "f",
+        "param": "x",
+        "body": [
+          1,
+          1,
+          [
+            "lit",
+            1,
+            1
+          ],
+          [
+            2,
+            1,
+            [
+              "arg",
+              1,
+              0
+            ],
+            [
+              "lit",
+              1,
+              2
+            ]
+          ]
+        ]
+      },
+      {
+        "name": "g",
+        "param": "y",
+        "body": [
+          1,
+          1,
+          [
+            2,
+            1,
+            [
+              "arg",
+              1,
+              0
+            ],
+            [
+              "lit",
+              1,
+              3
+            ]
+          ],
+          [
+            "lit",
+            1,
+            1
+          ]
+        ]
+      }
+    ],
+    "diagnostics": []
+  },
+  "v0_seed_rejections": {
+    "note": "Lead clarification (2026-12-23): recursion and duplicate parameters are v0 targets checked through seed.api.compile_v0 ValueError; v1 frontend accepts one-argument functions without calls. The message must state the real reason (not an unrelated syntax error).",
+    "cases": [
+      {
+        "id": "v0_direct_recursion",
+        "source": "fn f(x: u32) -> u32 { return f(x) }",
+        "reason_keywords_any": [
+          "recurs",
+          "cycle",
+          "循環",
+          "再帰"
+        ]
+      },
+      {
+        "id": "v0_indirect_recursion",
+        "source": "fn f(x: u32) -> u32 { return g(x) }\nfn g(x: u32) -> u32 { return f(x) }",
+        "reason_keywords_any": [
+          "recurs",
+          "cycle",
+          "循環",
+          "再帰"
+        ]
+      },
+      {
+        "id": "v0_duplicate_parameter",
+        "source": "fn f(x: u32, x: u32) -> u32 { return x }",
+        "reason_keywords_any": [
+          "duplicat",
+          "重複",
+          "already",
+          "再度",
+          "同じ名前"
+        ]
+      }
+    ],
+    "positive_control": {
+      "id": "v0_nonrecursive_call_is_accepted",
+      "source": "fn g(x: u32) -> u32 { return x + 1 }\nfn f(x: u32) -> u32 { return g(x) }"
+    }
+  },
+  "unsupported_v1_forms": {
+    "note": "Master section F: unsupported features must not be treated as success. CONTRACT 1.0 defines only + and * over u32 for v1; lead clarified v1 is one-argument functions without calls. Only rejection (at least one error diagnostic and empty IR) is frozen because no dedicated code/range is specified.",
+    "cases": [
+      {
+        "id": "division_not_supported",
+        "source": "fn f(x:u32)->u32{return x/2}"
+      },
+      {
+        "id": "modulo_not_supported",
+        "source": "fn f(x:u32)->u32{return x%2}"
+      },
+      {
+        "id": "call_not_supported_in_v1",
+        "source": "fn g(x:u32)->u32{return x}\nfn f(x:u32)->u32{return g(x)}"
+      },
+      {
+        "id": "two_parameters_not_supported_in_v1",
+        "source": "fn f(x:u32,y:u32)->u32{return x}"
+      }
+    ]
+  },
+  "multi_function_reversed_order": {
+    "source": "fn g(y:u32)->u32{return y*3+1}\nfn f(x:u32)->u32{return 1+x*2}",
+    "ir": [
+      {
+        "name": "g",
+        "param": "y",
+        "body": [
+          1,
+          1,
+          [
+            2,
+            1,
+            [
+              "arg",
+              1,
+              0
+            ],
+            [
+              "lit",
+              1,
+              3
+            ]
+          ],
+          [
+            "lit",
+            1,
+            1
+          ]
+        ]
+      },
+      {
+        "name": "f",
+        "param": "x",
+        "body": [
+          1,
+          1,
+          [
+            "lit",
+            1,
+            1
+          ],
+          [
+            2,
+            1,
+            [
+              "arg",
+              1,
+              0
+            ],
+            [
+              "lit",
+              1,
+              2
+            ]
+          ]
+        ]
+      }
+    ],
+    "diagnostics": []
+  },
+  "multi_function_diagnostic_order": [
+    {
+      "id": "errors_declared_f_then_g",
+      "source": "fn f(x:u32)->u32{return y}\nfn g(x:u32)->u32{return x*true}",
+      "diagnostics": [
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 24,
+          "end": 25,
+          "args": []
+        },
+        {
+          "code": "E0002",
+          "severity": "error",
+          "start": 53,
+          "end": 57,
+          "args": []
+        }
+      ],
+      "ir": []
+    },
+    {
+      "id": "errors_declared_g_then_f",
+      "source": "fn g(x:u32)->u32{return x*true}\nfn f(x:u32)->u32{return y}",
+      "diagnostics": [
+        {
+          "code": "E0002",
+          "severity": "error",
+          "start": 26,
+          "end": 30,
+          "args": []
+        },
+        {
+          "code": "E0003",
+          "severity": "error",
+          "start": 56,
+          "end": 57,
+          "args": []
+        }
+      ],
+      "ir": []
+    }
+  ]
+}

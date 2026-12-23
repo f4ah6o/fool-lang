@@ -1,0 +1,39 @@
+$ python -m unittest discover -v -s tooling/tests -t .
+test_check_default_rules_real_seed (tooling.tests.test_cli.CliTests.test_check_default_rules_real_seed) ... ok
+test_check_explicit_fixture_matches_production_rules (tooling.tests.test_cli.CliTests.test_check_explicit_fixture_matches_production_rules) ... ok
+test_check_type_mismatch_range (tooling.tests.test_cli.CliTests.test_check_type_mismatch_range) ... ok
+test_check_utf8_source_and_emoji_offsets (tooling.tests.test_cli.CliTests.test_check_utf8_source_and_emoji_offsets) ... ok
+test_format_command (tooling.tests.test_cli.CliTests.test_format_command) ... ok
+test_invalid_utf8_stdin_fails_cleanly (tooling.tests.test_cli.CliTests.test_invalid_utf8_stdin_fails_cleanly) ... ok
+test_lint_command (tooling.tests.test_cli.CliTests.test_lint_command) ... ok
+test_missing_seed_in_real_subprocess_returns_77 (tooling.tests.test_cli.CliTests.test_missing_seed_in_real_subprocess_returns_77) ... ok
+test_missing_seed_returns_77_not_fixture_fallback (tooling.tests.test_cli.CliTests.test_missing_seed_returns_77_not_fixture_fallback) ... ok
+test_reverse_flag_same_result (tooling.tests.test_cli.CliTests.test_reverse_flag_same_result) ... ok
+test_check_format_lint_accept_both_500_level_examples (tooling.tests.test_depth_limits.CliDepthTests.test_check_format_lint_accept_both_500_level_examples) ... ok
+test_deep_operator_chain_reports_E0006_without_traceback (tooling.tests.test_depth_limits.CliDepthTests.test_deep_operator_chain_reports_E0006_without_traceback) ... ok
+test_deeper_than_limit_reports_E0006_without_traceback (tooling.tests.test_depth_limits.CliDepthTests.test_deeper_than_limit_reports_E0006_without_traceback) ... ok
+test_real_stdio_deep_documents_hover_format_diagnose (tooling.tests.test_depth_limits.LspDepthTests.test_real_stdio_deep_documents_hover_format_diagnose) ... ok
+test_real_stdio_deep_operator_chain_beyond_limit (tooling.tests.test_depth_limits.LspDepthTests.test_real_stdio_deep_operator_chain_beyond_limit) ... ok
+test_cli_and_lsp_return_same_code_severity_and_range (tooling.tests.test_lsp.LspStdioTests.test_cli_and_lsp_return_same_code_severity_and_range) ... ok
+test_initialize_didopen_hover_format_didchange_shutdown_exit (tooling.tests.test_lsp.LspStdioTests.test_initialize_didopen_hover_format_didchange_shutdown_exit) ... ok
+test_unknown_request_and_exit_without_shutdown (tooling.tests.test_lsp.LspStdioTests.test_unknown_request_and_exit_without_shutdown) ... ok
+test_utf16_after_emoji_and_non_ascii_comment (tooling.tests.test_lsp.LspStdioTests.test_utf16_after_emoji_and_non_ascii_comment) ... ok
+test_diagnostic_on_second_line_after_japanese_line_comment (tooling.tests.test_positions.PositionConversionTests.test_diagnostic_on_second_line_after_japanese_line_comment) ... ok
+test_diagnostic_range_after_emoji_comment (tooling.tests.test_positions.PositionConversionTests.test_diagnostic_range_after_emoji_comment) ... ok
+test_full_document_range (tooling.tests.test_positions.PositionConversionTests.test_full_document_range) ... ok
+test_position_inside_surrogate_pair_rounds_down_to_character_start (tooling.tests.test_positions.PositionConversionTests.test_position_inside_surrogate_pair_rounds_down_to_character_start) ... ok
+test_utf16_positions_with_emoji_and_japanese (tooling.tests.test_positions.PositionConversionTests.test_utf16_positions_with_emoji_and_japanese) ... ok
+test_utf8_byte_offsets_to_string_indices (tooling.tests.test_positions.PositionConversionTests.test_utf8_byte_offsets_to_string_indices) ... ok
+test_apply_full_replacement_without_range (tooling.tests.test_positions.RangeEditTests.test_apply_full_replacement_without_range) ... ok
+test_apply_single_range_edit (tooling.tests.test_positions.RangeEditTests.test_apply_single_range_edit) ... ok
+test_edit_whole_emoji_comment_with_utf16_columns (tooling.tests.test_positions.RangeEditTests.test_edit_whole_emoji_comment_with_utf16_columns) ... ok
+test_multiline_edit_across_crlf (tooling.tests.test_positions.RangeEditTests.test_multiline_edit_across_crlf) ... ok
+test_multiple_changes_in_one_notification_are_sequential (tooling.tests.test_positions.RangeEditTests.test_multiple_changes_in_one_notification_are_sequential) ... ok
+test_utf16_range_edit_after_emoji (tooling.tests.test_positions.RangeEditTests.test_utf16_range_edit_after_emoji) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 6.372s
+
+OK
+
+tooling: PASS (exit 0, 6.417s)

@@ -1,0 +1,5 @@
+// Minimal missing feature: multiplication is a v1 feature. v0 has no
+// multiplication operator, so this is rejected at the '*' operator position.
+fn mul(a: u32, b: u32) -> u32 {
+  return a * b
+}

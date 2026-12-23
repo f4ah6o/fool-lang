@@ -1,0 +1,516 @@
+{
+  "generated_at": "2026-12-23T01:25:24+09:00",
+  "environment": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.18",
+    "wgpu_py": "0.33.0",
+    "numpy": "2.5.5",
+    "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "Apple M4",
+      "description": "",
+      "stackgroup_min_size": 4,
+      "stackgroup_max_size": 128,
+      "vendor_id": 0,
+      "device_id": 0,
+      "adapter_type": "IntegratedGPU",
+      "backend_type": "Metal"
+    },
+    "rules_source": "seed.api.load_rules()",
+    "rules": {
+      "ops": [
+        [
+          43,
+          10,
+          0,
+          1
+        ],
+        [
+          42,
+          20,
+          0,
+          2
+        ]
+      ],
+      "types": [
+        [
+          1,
+          1,
+          1,
+          1
+        ],
+        [
+          2,
+          1,
+          1,
+          1
+        ]
+      ]
+    }
+  },
+  "cold_start": {
+    "engine_creation_ms": 286.568042,
+    "first_analyze_ms": 424.22025,
+    "pipelines_compiled_lazily": 19,
+    "first_analyze_phases_ms": {
+      "host_setup_upload": 0.153458,
+      "phase1_encode_submit": 239.440084,
+      "phase1_readback": 15.4465,
+      "phase2_setup_upload": 0.136666,
+      "phase2_encode_submit": 157.120917,
+      "readback_tokens": 5.226542,
+      "readback_state_diags": 4.932666,
+      "readback_ir": 1.697792,
+      "total": 424.154625
+    }
+  },
+  "notes": [
+    "All timings are wall-clock on the reported adapter; no CPU-vs-GPU speedup is claimed.",
+    "phase1_encode_submit / phase2_encode_submit only encode and submit; they return before the GPU necessarily finishes.",
+    "phase1_readback includes waiting for phase 1 GPU completion plus transfer of meta/func_starts.",
+    "readback_tokens is the first readback of phase 2, so it includes waiting for parse/IR/typecheck completion plus transfer.",
+    "readback_state_diags, readback_ir are subsequent transfer/assembly costs after phase 2 has completed.",
+    "analyze() skips the debug AST-node readback; these measurements use include_details=False, the same path as analyze().",
+    "readback and transfer are included in total_ms."
+  ],
+  "reverse_invocation_check": [
+    {
+      "name": "contract_example_30B",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "flat_plus_256_terms",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "flat_plus_1024_terms",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "flat_plus_4096_terms",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "nested_parens_256",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "nested_parens_1024",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "nested_parens_4096",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "mixed_about_1KB",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "mixed_about_4KB",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "many_functions_64",
+      "functions": 64,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 64
+    },
+    {
+      "name": "many_functions_512",
+      "functions": 512,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 512
+    },
+    {
+      "name": "flat_plus_16384_terms",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    },
+    {
+      "name": "many_functions_2048",
+      "functions": 2048,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 2048
+    },
+    {
+      "name": "mixed_about_16KB",
+      "functions": 1,
+      "equal": true,
+      "diagnostics": 0,
+      "ir_functions": 1
+    }
+  ],
+  "cases": [
+    {
+      "name": "contract_example_30B",
+      "source_bytes": 30,
+      "tokens": 17,
+      "functions": 1,
+      "dispatches": 29,
+      "repeats": 50,
+      "wall_ms": {
+        "median": 18.30625,
+        "min": 15.443875,
+        "max": 24.801375
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.516521,
+        "phase1_encode_submit": 1.3710209999999998,
+        "phase1_readback": 3.4526455,
+        "phase2_setup_upload": 0.3215,
+        "phase2_encode_submit": 0.5266665,
+        "readback_tokens": 5.143771,
+        "readback_state_diags": 5.1140625,
+        "readback_ir": 1.7870205000000001,
+        "total": 18.1250205
+      }
+    },
+    {
+      "name": "flat_plus_256_terms",
+      "source_bytes": 650,
+      "tokens": 523,
+      "functions": 1,
+      "dispatches": 49,
+      "repeats": 30,
+      "wall_ms": {
+        "median": 20.024625,
+        "min": 18.050834,
+        "max": 25.724084
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.26345850000000004,
+        "phase1_encode_submit": 1.117188,
+        "phase1_readback": 3.310708,
+        "phase2_setup_upload": 0.169333,
+        "phase2_encode_submit": 0.276125,
+        "readback_tokens": 6.556729,
+        "readback_state_diags": 5.000958,
+        "readback_ir": 3.293396,
+        "total": 19.906667
+      }
+    },
+    {
+      "name": "flat_plus_1024_terms",
+      "source_bytes": 2532,
+      "tokens": 2059,
+      "functions": 1,
+      "dispatches": 57,
+      "repeats": 20,
+      "wall_ms": {
+        "median": 31.056646,
+        "min": 29.624208,
+        "max": 40.657541
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.2703335,
+        "phase1_encode_submit": 1.183125,
+        "phase1_readback": 3.2815415,
+        "phase2_setup_upload": 0.1587495,
+        "phase2_encode_submit": 0.2316045,
+        "readback_tokens": 12.9550835,
+        "readback_state_diags": 4.949292,
+        "readback_ir": 7.616792,
+        "total": 30.8372295
+      }
+    },
+    {
+      "name": "flat_plus_4096_terms",
+      "source_bytes": 10059,
+      "tokens": 8203,
+      "functions": 1,
+      "dispatches": 65,
+      "repeats": 10,
+      "wall_ms": {
+        "median": 53.4640835,
+        "min": 52.186625,
+        "max": 61.177
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.1913125,
+        "phase1_encode_submit": 0.7830625,
+        "phase1_readback": 3.2953125,
+        "phase2_setup_upload": 0.0957505,
+        "phase2_encode_submit": 0.14166649999999997,
+        "readback_tokens": 28.8795,
+        "readback_state_diags": 4.862104,
+        "readback_ir": 15.0893335,
+        "total": 53.170103999999995
+      }
+    },
+    {
+      "name": "nested_parens_256",
+      "source_bytes": 538,
+      "tokens": 525,
+      "functions": 1,
+      "dispatches": 49,
+      "repeats": 30,
+      "wall_ms": {
+        "median": 17.0174585,
+        "min": 15.723917,
+        "max": 23.018083
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.264396,
+        "phase1_encode_submit": 1.1520000000000001,
+        "phase1_readback": 3.3084375,
+        "phase2_setup_upload": 0.15812549999999997,
+        "phase2_encode_submit": 0.2583745,
+        "readback_tokens": 5.001583500000001,
+        "readback_state_diags": 4.9274585,
+        "readback_ir": 1.6855,
+        "total": 16.909875
+      }
+    },
+    {
+      "name": "nested_parens_1024",
+      "source_bytes": 2074,
+      "tokens": 2061,
+      "functions": 1,
+      "dispatches": 57,
+      "repeats": 20,
+      "wall_ms": {
+        "median": 23.849624499999997,
+        "min": 20.996083,
+        "max": 27.157
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.6972499999999999,
+        "phase1_encode_submit": 3.110416,
+        "phase1_readback": 3.5768750000000002,
+        "phase2_setup_upload": 0.375729,
+        "phase2_encode_submit": 0.582062,
+        "readback_tokens": 7.7645,
+        "readback_state_diags": 5.3608955,
+        "readback_ir": 1.8561665,
+        "total": 23.450479
+      }
+    },
+    {
+      "name": "nested_parens_4096",
+      "source_bytes": 8218,
+      "tokens": 8205,
+      "functions": 1,
+      "dispatches": 65,
+      "repeats": 10,
+      "wall_ms": {
+        "median": 32.310875499999995,
+        "min": 30.725458,
+        "max": 37.214125
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.758625,
+        "phase1_encode_submit": 3.2151875,
+        "phase1_readback": 3.526,
+        "phase2_setup_upload": 0.34052099999999996,
+        "phase2_encode_submit": 0.5169585,
+        "readback_tokens": 16.098875,
+        "readback_state_diags": 5.479062,
+        "readback_ir": 1.9030415,
+        "total": 31.414708500000003
+      }
+    },
+    {
+      "name": "mixed_about_1KB",
+      "source_bytes": 880,
+      "tokens": 597,
+      "functions": 1,
+      "dispatches": 49,
+      "repeats": 30,
+      "wall_ms": {
+        "median": 22.921146,
+        "min": 20.505625,
+        "max": 25.149834
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.522146,
+        "phase1_encode_submit": 2.073479,
+        "phase1_readback": 3.472,
+        "phase2_setup_upload": 0.289604,
+        "phase2_encode_submit": 0.466167,
+        "readback_tokens": 6.875604,
+        "readback_state_diags": 5.174250499999999,
+        "readback_ir": 3.6084164999999997,
+        "total": 22.559874999999998
+      }
+    },
+    {
+      "name": "mixed_about_4KB",
+      "source_bytes": 3461,
+      "tokens": 2263,
+      "functions": 1,
+      "dispatches": 57,
+      "repeats": 20,
+      "wall_ms": {
+        "median": 29.516937499999997,
+        "min": 27.052416,
+        "max": 35.019833
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.33231299999999997,
+        "phase1_encode_submit": 1.5148125000000001,
+        "phase1_readback": 3.306375,
+        "phase2_setup_upload": 0.18241649999999998,
+        "phase2_encode_submit": 0.29541649999999997,
+        "readback_tokens": 11.5760205,
+        "readback_state_diags": 5.0287085000000005,
+        "readback_ir": 6.868042,
+        "total": 29.2728335
+      }
+    },
+    {
+      "name": "many_functions_64",
+      "source_bytes": 2092,
+      "tokens": 1088,
+      "functions": 64,
+      "dispatches": 57,
+      "repeats": 20,
+      "wall_ms": {
+        "median": 21.414625,
+        "min": 18.5955,
+        "max": 25.667125
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.45585450000000005,
+        "phase1_encode_submit": 1.9764795,
+        "phase1_readback": 3.4216875,
+        "phase2_setup_upload": 0.245083,
+        "phase2_encode_submit": 0.36502100000000004,
+        "readback_tokens": 5.3284795,
+        "readback_state_diags": 5.081479,
+        "readback_ir": 3.5354789999999996,
+        "total": 21.024583999999997
+      }
+    },
+    {
+      "name": "many_functions_512",
+      "source_bytes": 17700,
+      "tokens": 8704,
+      "functions": 512,
+      "dispatches": 69,
+      "repeats": 10,
+      "wall_ms": {
+        "median": 24.783292,
+        "min": 23.550125,
+        "max": 29.655458
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.2191875,
+        "phase1_encode_submit": 0.9729375,
+        "phase1_readback": 3.3029789999999997,
+        "phase2_setup_upload": 0.17266700000000001,
+        "phase2_encode_submit": 0.16614600000000002,
+        "readback_tokens": 5.993458,
+        "readback_state_diags": 5.005833,
+        "readback_ir": 8.145417,
+        "total": 24.436604000000003
+      }
+    },
+    {
+      "name": "flat_plus_16384_terms",
+      "source_bytes": 40165,
+      "tokens": 32779,
+      "functions": 1,
+      "dispatches": 73,
+      "repeats": 5,
+      "wall_ms": {
+        "median": 147.006417,
+        "min": 142.185458,
+        "max": 162.881667
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.304583,
+        "phase1_encode_submit": 0.924959,
+        "phase1_readback": 3.34025,
+        "phase2_setup_upload": 0.0875,
+        "phase2_encode_submit": 0.140208,
+        "readback_tokens": 78.863291,
+        "readback_state_diags": 4.945959,
+        "readback_ir": 56.830542,
+        "total": 145.736334
+      }
+    },
+    {
+      "name": "many_functions_2048",
+      "source_bytes": 73556,
+      "tokens": 34816,
+      "functions": 2048,
+      "dispatches": 77,
+      "repeats": 5,
+      "wall_ms": {
+        "median": 43.255542,
+        "min": 42.797375,
+        "max": 65.85825
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.296292,
+        "phase1_encode_submit": 0.966708,
+        "phase1_readback": 3.325791,
+        "phase2_setup_upload": 0.277208,
+        "phase2_encode_submit": 0.131417,
+        "readback_tokens": 10.230333,
+        "readback_state_diags": 5.199375,
+        "readback_ir": 21.588625,
+        "total": 42.139708000000006
+      }
+    },
+    {
+      "name": "mixed_about_16KB",
+      "source_bytes": 13790,
+      "tokens": 8929,
+      "functions": 1,
+      "dispatches": 65,
+      "repeats": 10,
+      "wall_ms": {
+        "median": 48.5068335,
+        "min": 46.034125,
+        "max": 69.341042
+      },
+      "phases_median_ms": {
+        "host_setup_upload": 0.19816650000000002,
+        "phase1_encode_submit": 0.8189580000000001,
+        "phase1_readback": 3.280125,
+        "phase2_setup_upload": 0.0939585,
+        "phase2_encode_submit": 0.1447705,
+        "readback_tokens": 26.2651875,
+        "readback_state_diags": 4.9103745,
+        "readback_ir": 11.8620835,
+        "total": 47.3976045
+      }
+    }
+  ]
+}

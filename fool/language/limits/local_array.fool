@@ -1,0 +1,6 @@
+// Minimal missing feature: v0 has read-only [u32] parameters, not local
+// arrays. A local buffer declaration is rejected by C0.
+fn f(x: u32) -> u32 {
+  let xs: [u32] = x
+  return xs[0]
+}

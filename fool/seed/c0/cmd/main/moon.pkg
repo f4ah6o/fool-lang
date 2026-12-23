@@ -1,0 +1,5 @@
+import {
+  "fool/seed/c0" @c0,
+  "moonbitlang/core/env" @env,
+}
+pkgtype(kind: "executable")

@@ -1,0 +1,7 @@
+// Minimal missing feature: indirect recursion is also rejected.
+fn f(x: u32) -> u32 {
+  return g(x)
+}
+fn g(x: u32) -> u32 {
+  return f(x)
+}

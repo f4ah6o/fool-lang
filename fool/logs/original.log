@@ -1,0 +1,6 @@
+$ python -c 'from check import original; original()'
+original/fool-spec.md da5835e9bd6c8d5cb5e21a40c68630531fe35e47a7e467b89d913d11a569f77d
+original/fool-probe.py 03ec1e0f24535bfef675d3a7511d782a05bf3525ff47714b14d50f0ae74b6b6c
+fool-probe.py 03ec1e0f24535bfef675d3a7511d782a05bf3525ff47714b14d50f0ae74b6b6c
+
+original: PASS (exit 0, 0.027s)

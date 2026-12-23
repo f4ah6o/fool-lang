@@ -1,0 +1,48 @@
+$ python seed/tests/test_seed.py
+test_buffer_diagnostics (__main__.TestDiagnostics.test_buffer_diagnostics) ... ok
+test_calls_undefined_arity_and_argument_types (__main__.TestDiagnostics.test_calls_undefined_arity_and_argument_types) ... ok
+test_duplicate_function_parameter_local (__main__.TestDiagnostics.test_duplicate_function_parameter_local) ... ok
+test_integer_literal_range (__main__.TestDiagnostics.test_integer_literal_range) ... ok
+test_missing_tokens (__main__.TestDiagnostics.test_missing_tokens) ... ok
+test_nested_binary_requires_parentheses (__main__.TestDiagnostics.test_nested_binary_requires_parentheses) ... ok
+test_nul_byte_rejected (__main__.TestDiagnostics.test_nul_byte_rejected) ... ok
+test_recursion_direct_and_indirect (__main__.TestDiagnostics.test_recursion_direct_and_indirect) ... ok
+test_reserved_names_and_return_types (__main__.TestDiagnostics.test_reserved_names_and_return_types) ... ok
+test_return_paths (__main__.TestDiagnostics.test_return_paths) ... ok
+test_semicolon_and_unexpected_character (__main__.TestDiagnostics.test_semicolon_and_unexpected_character) ... ok
+test_star_rejected_with_or_without_parentheses (__main__.TestDiagnostics.test_star_rejected_with_or_without_parentheses) ... ok
+test_types_and_scopes (__main__.TestDiagnostics.test_types_and_scopes) ... ok
+test_unsupported_operators (__main__.TestDiagnostics.test_unsupported_operators) ... ok
+test_utf8_positions_and_comments (__main__.TestDiagnostics.test_utf8_positions_and_comments) ... ok
+test_v1_multiplication_rejected_at_operator_position (__main__.TestDiagnostics.test_v1_multiplication_rejected_at_operator_position) ... ok
+test_minimal_missing_feature_examples_are_rejected_with_reasons (__main__.TestLimitsFixtures.test_minimal_missing_feature_examples_are_rejected_with_reasons) ... ok
+test_actual_mul32_from_rules_source_executes (__main__.TestRulesAndReferenceEvaluation.test_actual_mul32_from_rules_source_executes) ... ok
+test_bad_rules_sources_and_bad_ir (__main__.TestRulesAndReferenceEvaluation.test_bad_rules_sources_and_bad_ir) ... ok
+test_default_rules_equal_handwritten_contract_example (__main__.TestRulesAndReferenceEvaluation.test_default_rules_equal_handwritten_contract_example) ... ok
+test_duplicate_operator_symbols_rejected (__main__.TestRulesAndReferenceEvaluation.test_duplicate_operator_symbols_rejected) ... ok
+test_evaluate_through_rules_wasm (__main__.TestRulesAndReferenceEvaluation.test_evaluate_through_rules_wasm) ... ok
+test_evaluate_wraps_mod_2_32 (__main__.TestRulesAndReferenceEvaluation.test_evaluate_wraps_mod_2_32) ... ok
+test_flipped_precedence_changes_tree_and_evaluation (__main__.TestRulesAndReferenceEvaluation.test_flipped_precedence_changes_tree_and_evaluation) ... ok
+test_mutations_in_v0_rules_are_reflected_without_host_tables (__main__.TestRulesAndReferenceEvaluation.test_mutations_in_v0_rules_are_reflected_without_host_tables) ... ok
+test_new_syntax_self_use_in_v0_source_is_rejected (__main__.TestRulesAndReferenceEvaluation.test_new_syntax_self_use_in_v0_source_is_rejected) ... ok
+test_parentheses_in_v1_expression_override_default_precedence (__main__.TestRulesAndReferenceEvaluation.test_parentheses_in_v1_expression_override_default_precedence) ... ok
+test_rules_source_is_v0_and_contains_the_spec_mul32 (__main__.TestRulesAndReferenceEvaluation.test_rules_source_is_v0_and_contains_the_spec_mul32) ... ok
+test_same_c0_binary_and_same_rules_file_restored (__main__.TestRulesAndReferenceEvaluation.test_same_c0_binary_and_same_rules_file_restored) ... ok
+test_arithmetic_and_bitwise_u32 (__main__.TestV0Execution.test_arithmetic_and_bitwise_u32) ... ok
+test_bool_literals_params_and_returns (__main__.TestV0Execution.test_bool_literals_params_and_returns) ... ok
+test_bounded_for_semantics (__main__.TestV0Execution.test_bounded_for_semantics) ... ok
+test_buffer_out_of_range_traps (__main__.TestV0Execution.test_buffer_out_of_range_traps) ... ok
+test_buffers_read_only_bounds_and_abi (__main__.TestV0Execution.test_buffers_read_only_bounds_and_abi) ... ok
+test_comparisons_are_unsigned_and_boolean (__main__.TestV0Execution.test_comparisons_are_unsigned_and_boolean) ... ok
+test_empty_program_and_determinism (__main__.TestV0Execution.test_empty_program_and_determinism) ... ok
+test_function_calls_forward_backward_and_multiarg (__main__.TestV0Execution.test_function_calls_forward_backward_and_multiarg) ... ok
+test_if_else_if_else_and_early_return (__main__.TestV0Execution.test_if_else_if_else_and_early_return) ... ok
+test_let_assignment_and_block_scopes (__main__.TestV0Execution.test_let_assignment_and_block_scopes) ... ok
+test_shift_amount_uses_low_five_bits (__main__.TestV0Execution.test_shift_amount_uses_low_five_bits) ... ok
+
+----------------------------------------------------------------------
+Ran 40 tests in 8.726s
+
+OK
+
+seed: PASS (exit 0, 8.767s)

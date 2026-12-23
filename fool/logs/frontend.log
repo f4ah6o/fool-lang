@@ -1,0 +1,57 @@
+$ python -m unittest discover -v -s frontend/tests -t .
+test_deep_expression_still_type_checks_and_warns (frontend.tests.test_depth_limits.DeepAcceptedInputsTests.test_deep_expression_still_type_checks_and_warns) ... ok
+test_left_deep_chain_498_analyzes_and_formats (frontend.tests.test_depth_limits.DeepAcceptedInputsTests.test_left_deep_chain_498_analyzes_and_formats) ... ok
+test_paren_nest_496_analyzes_and_formats (frontend.tests.test_depth_limits.DeepAcceptedInputsTests.test_paren_nest_496_analyzes_and_formats) ... ok
+test_right_associative_chain_uses_iterative_parser (frontend.tests.test_depth_limits.DeepAcceptedInputsTests.test_right_associative_chain_uses_iterative_parser) ... ok
+test_boundary_at_limit_is_accepted (frontend.tests.test_depth_limits.ExplicitDepthLimitTests.test_boundary_at_limit_is_accepted) ... ok
+test_deep_right_associative_chain_over_limit_reports_E0006 (frontend.tests.test_depth_limits.ExplicitDepthLimitTests.test_deep_right_associative_chain_over_limit_reports_E0006) ... ok
+test_much_deeper_inputs_do_not_crash (frontend.tests.test_depth_limits.ExplicitDepthLimitTests.test_much_deeper_inputs_do_not_crash) ... ok
+test_one_level_over_limit_reports_E0006 (frontend.tests.test_depth_limits.ExplicitDepthLimitTests.test_one_level_over_limit_reports_E0006) ... ok
+test_operator_chain_boundaries_at_limit (frontend.tests.test_depth_limits.ExplicitDepthLimitTests.test_operator_chain_boundaries_at_limit) ... ok
+test_base_expected_and_trailing_lf_count (frontend.tests.test_frontend.FormatterTests.test_base_expected_and_trailing_lf_count) ... ok
+test_comment_order_content_and_idempotence (frontend.tests.test_frontend.FormatterTests.test_comment_order_content_and_idempotence) ... ok
+test_crlf_and_missing_trailing_lf_normalized (frontend.tests.test_frontend.FormatterTests.test_crlf_and_missing_trailing_lf_normalized) ... ok
+test_empty_and_comments_only_documents (frontend.tests.test_frontend.FormatterTests.test_empty_and_comments_only_documents) ... ok
+test_multiple_functions_bool_and_whitespace_normalization (frontend.tests.test_frontend.FormatterTests.test_multiple_functions_bool_and_whitespace_normalization) ... ok
+test_randomized_comments_preserved_in_order_and_idempotent (frontend.tests.test_frontend.FormatterTests.test_randomized_comments_preserved_in_order_and_idempotent) ... ok
+test_randomized_idempotence_and_meaning_preservation (frontend.tests.test_frontend.FormatterTests.test_randomized_idempotence_and_meaning_preservation) ... ok
+test_redundant_parentheses_removed_but_meaning_preserved (frontend.tests.test_frontend.FormatterTests.test_redundant_parentheses_removed_but_meaning_preserved) ... ok
+test_reversed_precedence_changes_parentheses_and_keeps_meaning (frontend.tests.test_frontend.FormatterTests.test_reversed_precedence_changes_parentheses_and_keeps_meaning) ... ok
+test_syntax_errors_are_non_destructive (frontend.tests.test_frontend.FormatterTests.test_syntax_errors_are_non_destructive) ... ok
+test_type_errors_do_not_block_formatting (frontend.tests.test_frontend.FormatterTests.test_type_errors_do_not_block_formatting) ... ok
+test_diagnostic_frozen_cases (frontend.tests.test_frontend.FrozenConformanceTests.test_diagnostic_frozen_cases) ... ok
+test_empty_document (frontend.tests.test_frontend.FrozenConformanceTests.test_empty_document) ... ok
+test_formatter_frozen_cases (frontend.tests.test_frontend.FrozenConformanceTests.test_formatter_frozen_cases) ... ok
+test_generalization_ir (frontend.tests.test_frontend.FrozenConformanceTests.test_generalization_ir) ... ok
+test_linter_frozen_cases (frontend.tests.test_frontend.FrozenConformanceTests.test_linter_frozen_cases) ... ok
+test_parenthesized_ir (frontend.tests.test_frontend.FrozenConformanceTests.test_parenthesized_ir) ... ok
+test_rejection_cases (frontend.tests.test_frontend.FrozenConformanceTests.test_rejection_cases) ... ok
+test_section11_tokens_ir_diagnostics (frontend.tests.test_frontend.FrozenConformanceTests.test_section11_tokens_ir_diagnostics) ... ok
+test_unsupported_v1_forms_are_rejected (frontend.tests.test_frontend.FrozenConformanceTests.test_unsupported_v1_forms_are_rejected) ... ok
+test_valid_arithmetic_and_multi_function (frontend.tests.test_frontend.FrozenConformanceTests.test_valid_arithmetic_and_multi_function) ... ok
+test_comments_and_whitespace_are_trivia_not_tokens (frontend.tests.test_frontend.LexerTests.test_comments_and_whitespace_are_trivia_not_tokens) ... ok
+test_invalid_character_is_kind4_and_E0001 (frontend.tests.test_frontend.LexerTests.test_invalid_character_is_kind4_and_E0001) ... ok
+test_non_ascii_outside_comment_is_invalid_spanning_utf8_bytes (frontend.tests.test_frontend.LexerTests.test_non_ascii_outside_comment_is_invalid_spanning_utf8_bytes) ... ok
+test_token_kinds_and_half_open_byte_ranges (frontend.tests.test_frontend.LexerTests.test_token_kinds_and_half_open_byte_ranges) ... ok
+test_unterminated_block_comment_is_syntax_error_and_formatter_preserves (frontend.tests.test_frontend.LexerTests.test_unterminated_block_comment_is_syntax_error_and_formatter_preserves) ... ok
+test_utf8_byte_offsets_after_emoji (frontend.tests.test_frontend.LexerTests.test_utf8_byte_offsets_after_emoji) ... ok
+test_invalid_rules_are_rejected (frontend.tests.test_frontend.ParserAndRulesTests.test_invalid_rules_are_rejected) ... ok
+test_ir_ignores_parentheses_and_reparse_is_semantic (frontend.tests.test_frontend.ParserAndRulesTests.test_ir_ignores_parentheses_and_reparse_is_semantic) ... ok
+test_multiple_diagnostics_are_sorted (frontend.tests.test_frontend.ParserAndRulesTests.test_multiple_diagnostics_are_sorted) ... ok
+test_operator_symbols_come_from_rules (frontend.tests.test_frontend.ParserAndRulesTests.test_operator_symbols_come_from_rules) ... ok
+test_precedence_and_associativity_come_from_rules (frontend.tests.test_frontend.ParserAndRulesTests.test_precedence_and_associativity_come_from_rules) ... ok
+test_recovery_reports_multiple_errors_without_crash (frontend.tests.test_frontend.ParserAndRulesTests.test_recovery_reports_multiple_errors_without_crash) ... ok
+test_trivia_parens_and_missing_nodes_are_retained (frontend.tests.test_frontend.ParserAndRulesTests.test_trivia_parens_and_missing_nodes_are_retained) ... ok
+test_real_seed_rules_match_fixture_and_analyze (frontend.tests.test_frontend.SeedIntegrationTests.test_real_seed_rules_match_fixture_and_analyze) ... ok
+test_duplicate_names_report_later_name (frontend.tests.test_frontend.TypeAndLintTests.test_duplicate_names_report_later_name) ... ok
+test_no_implicit_cast_bool_and_u32 (frontend.tests.test_frontend.TypeAndLintTests.test_no_implicit_cast_bool_and_u32) ... ok
+test_reverse_processing_order_is_actually_reversed_but_results_equal (frontend.tests.test_frontend.TypeAndLintTests.test_reverse_processing_order_is_actually_reversed_but_results_equal) ... ok
+test_undefined_name_and_number_range_ranges (frontend.tests.test_frontend.TypeAndLintTests.test_undefined_name_and_number_range_ranges) ... ok
+test_w0001_only_for_confirmed_multiplication_by_literal_one (frontend.tests.test_frontend.TypeAndLintTests.test_w0001_only_for_confirmed_multiplication_by_literal_one) ... ok
+
+----------------------------------------------------------------------
+Ran 49 tests in 0.736s
+
+OK
+
+frontend: PASS (exit 0, 0.791s)

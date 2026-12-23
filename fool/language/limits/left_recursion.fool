@@ -1,0 +1,5 @@
+// Minimal missing feature: recursive calls (including left recursion) are not
+// part of v0. C0 must reject this; it must not silently add recursion.
+fn f(x: u32) -> u32 {
+  return f(x)
+}

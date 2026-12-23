@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "frozen_before_implementation_review": true,
+  "provenance": [
+    "fool/original/fool-spec.md sections 3 and 12.1 (draft 06): u32 shifts use the low five bits; u32 addition wraps modulo 2^32; right shift is logical for u32",
+    "fool/CONTRACT.md shared contract 1.0: compile_v0(source) -> Wasm bytes",
+    "values are handwritten arithmetic, not produced by the implementation; the Wasm is executed independently through Node's V8 WebAssembly engine by qa/wasm_probe.mjs"
+  ],
+  "shift_left": {
+    "source": "fn shl(x:u32,n:u32)->u32{return x<<n}",
+    "function": "shl",
+    "args": [[1,31],[1,32],[1,33],[4294967295,31],[4294967295,32],[4294967295,33],[2147483648,0],[2147483648,1],[2147483648,31],[0,33]],
+    "expected": [2147483648,1,2,2147483648,4294967295,4294967294,2147483648,0,0,0]
+  },
+  "shift_right_logical": {
+    "source": "fn shr(x:u32,n:u32)->u32{return x>>n}",
+    "function": "shr",
+    "args": [[2147483648,31],[2147483648,32],[2147483648,33],[4294967295,31],[4294967295,32],[4294967295,33],[4294967295,0],[1,33],[0,32]],
+    "expected": [1,2147483648,1073741824,1,4294967295,2147483647,4294967295,0,0]
+  },
+  "add_wrap": {
+    "source": "fn add(x:u32,y:u32)->u32{return x+y}",
+    "function": "add",
+    "args": [[4294967295,1],[4294967295,4294967295],[2147483648,2147483648],[0,0]],
+    "expected": [0,4294967294,0,0]
+  }
+}

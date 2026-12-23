@@ -1,0 +1,157 @@
+{
+  "counts": {
+    "PASS": 21,
+    "FAIL": 0,
+    "UNAVAILABLE": 0
+  },
+  "exit": 0,
+  "runs": [
+    {
+      "name": "original",
+      "command": "python -c 'from check import original; original()'",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.027
+    },
+    {
+      "name": "moon",
+      "command": "moon version",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 1.092
+    },
+    {
+      "name": "moonc",
+      "command": "moonc -v",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.021
+    },
+    {
+      "name": "wasm-validate",
+      "command": "wasm-validate --version",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.3
+    },
+    {
+      "name": "node",
+      "command": "node --version",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.148
+    },
+    {
+      "name": "lean",
+      "command": "lean --version",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.972
+    },
+    {
+      "name": "adapter",
+      "command": "python -c 'import numpy,wgpu; print(numpy.__version__,wgpu.__version__); a=wgpu.gpu.request_adapter_sync(power_preference=\"high-performance\"); print(dict(a.info)); a.request_device_sync()'",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.769
+    },
+    {
+      "name": "probe",
+      "command": "python fool-probe.py",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 2.472
+    },
+    {
+      "name": "seed",
+      "command": "python seed/tests/test_seed.py",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 8.767
+    },
+    {
+      "name": "frontend",
+      "command": "python -m unittest discover -v -s frontend/tests -t .",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.791
+    },
+    {
+      "name": "tooling",
+      "command": "python -m unittest discover -v -s tooling/tests -t .",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 6.417
+    },
+    {
+      "name": "gpu.compiler",
+      "command": "python -m unittest discover -v -s gpu/compiler/tests -t .",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 19.942
+    },
+    {
+      "name": "targets",
+      "command": "python -m targets.test_targets",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 4.895
+    },
+    {
+      "name": "Mul32",
+      "command": "lean proofs/Mul32.lean",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.231
+    },
+    {
+      "name": "RedAt",
+      "command": "lean proofs/RedAt.lean",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.196
+    },
+    {
+      "name": "GeneratedExamples",
+      "command": "lean proofs/GeneratedExamples.lean",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.161
+    },
+    {
+      "name": "integration",
+      "command": "python -m unittest -v test_integration.Bootstrap test_integration.Editor",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 1.323
+    },
+    {
+      "name": "hardware",
+      "command": "python -m unittest -v test_integration.Hardware",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 2.515
+    },
+    {
+      "name": "conformance",
+      "command": "python qa/run_conformance.py --json logs/qa.json",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 8.382
+    },
+    {
+      "name": "e04",
+      "command": "python -m unittest -v research.e04.tests.test_e04",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 24.885
+    },
+    {
+      "name": "mutations",
+      "command": "python qa/mutation_check.py --json logs/mutations.json",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 336.266
+    }
+  ]
+}

@@ -1,0 +1,167 @@
+# GPU コンパイラ経路（担当 C）
+
+`gpu.compiler.analyze(source, rules)` は fool の ASCII 部分集合を、**生ソースのバイト列を入力として実 GPU 上の WGSL 計算シェーダで**字句解析・深さ計算・構文検査・親位置決定・正規化 IR 生成・型検査まで処理する。CPU は WebGPU ホストの責務（バッファ確保、転送、dispatch、読み戻し、JSON 表現への符号化）だけを行う。
+
+- 実測環境: macOS 26.5.2 / arm64、Python 3.13.18、wgpu-py 0.33.0、numpy 2.5.5
+- アダプタ: `device=Apple M4`, `backend=Metal`, `adapter_type=IntegratedGPU`
+- 種別: **実 GPU 実行**（統合 GPU だがソフトウェアアダプタではない）。ソフトウェアアダプタはこの環境で列挙されず未実行。WGSL の検証は実 GPU デバイスでのシェーダモジュール／パイプライン生成時に wgpu-native (naga) が行う。
+- 速度向上は主張しない。計測は同一実装の時間内訳のみ。
+
+## 公開 API
+
+```python
+from gpu.compiler import analyze, analyze_detailed, adapter_summary
+result = analyze(source, rules)   # {"tokens": ..., "ir": ..., "diagnostics": ...} のみ
+```
+
+- `rules` は `seed.api.load_rules()` が返す `{"ops": [...], "types": [...]}` をそのまま渡す。エンジンは規則ごとにキャッシュされる。
+- `analyze` の戻り値は契約 1.0 の 3 キーだけ。`tokens` は `[種別,開始,終了]`（UTF-8 バイト半開区間）、`ir` は宣言順の関数配列、`diagnostics` は `{code,severity,start,end,args}` の整列済み配列。エラーがある文書は `ir: []`。
+- `analyze_detailed(source, rules, *, reverse_functions=False)` は同じ 3 キーに加え `details` としてトークンごとの括弧深さ、AST ノードの親リンク（ノード添字・親添字・演算子トークン位置）、関数ごとの領域と前置順 IR 列、dispatch 数、アダプタ情報を返す。試験・監査用。
+- `adapter_summary()` は規則表を持たずアダプタ情報だけを返す。
+- アダプタ／デバイスが得られない場合は `GPUUnavailableError`。
+
+## 処理段と WGSL カーネル
+
+`engine.py` が `wgsl.py` の各計算シェーダをパイプラインとして生成し、1 文書につき 2 フェーズに分けて dispatch する。ワークグループをまたぐ依存は、スキャンの 1 段ごとに別 dispatch を発行して解消する。
+
+| 順 | 段 | WGSL の実体 | 入力 | 出力 | 並列性・dispatch |
+|---:|---|---|---|---|---|
+| 1 | 字句解析 | `tokenize` | **生ソースの UTF-8 バイト列**（1 バイト=1 u32）、`ops` 表、`meta` | バイトごとの所有ビット、種別（1語/2数字/3記号/4不正）、長さ | 2 冪 N にゼロ埋めし 1 バイト 1 invocation。余剰 invocation は `i<N` で帰る |
+| 2 | 所有位置の圧縮配置 | `scan_u32_<off>`（Hillis–Steele 包含スキャン） | 所有ビット | 各バイトまでの所有数 | offset 1,2,4,… ごとに別 dispatch。`ceil(log2 N)` 段 |
+| 3 | トークン疎配置 | `scatter_tokens` | スキャン結果、種別、長さ | 密な `tok_kind/tok_start/tok_end`、括弧増分、トークン総数 `meta[0]` | 所有バイトだけが `scan[i]-1` に書く。順序は位置で決まり完了順に依存しない |
+| 4 | 深さ | `scan_i32_<off>` → `depth_finalize` | 括弧増分 | トークンごとの「そのトークン直前までの括弧深さ」 | 別 dispatch のスキャン＋仕上げ。関数仮引数の括弧も含む文書全体の深さ |
+| 5 | 関数宣言の配置 | `init_brace` → `scan_i32_<off>` → `mark_fn` → `scan_u32_<off>` → `scatter_fn` | トークン列 | トークン列上の `fn` 候補、関数開始トークン配列、関数数 `meta[1]` | 波括弧深さ 0 の `fn` だけを宣言開始とみなす。宣言順に密配置 |
+| 6 | 構文解析・AST・親リンク | `parse` | トークン列、`ops`、`types`、関数領域 | ノード配列（種別、意味 ID、型、左右子、値、範囲、親添字）、関数結果、E0001/E0003/E0004/E0005 | 1 関数 1 invocation。shunting-yard を WGSL で実行し、優先順位・結合方向・意味 ID は `ops` から、結果型は `types` から引く。子の親添字をここで設定 |
+| 7 | 正規化 IR | `emit_ir` | AST ノード、根 | 関数ごとの前置順 IR 列（`kind,sem,ty,val,start,end`） | 1 関数 1 invocation。明示スタックで根→左→右の順に書く。CPU はこの列を入れ子リストへ符号化するだけ |
+| 8 | 型検査 | `typecheck` | AST ノード、`types` | ノード型の確定と E0002 | 1 関数 1 invocation。ノード添字は後順（子 < 親）なので昇順 1 走査で確定。左右オペランド型を `types` 行と照合し、根が u32 でなければ E0002 |
+
+- 構文エラーのある関数は型検査・IR 生成をしない。他の関数の解析は続けるが、文書に 1 件でもエラーがあれば最終 `ir` は空。
+- 空文書・空白のみの文書ではトークン数 0 を GPU から読み戻し、関数ゼロを返す（字句解析までは実 GPU で実行される）。
+- `parse`/`emit_ir`/`typecheck` は同一エンコーダ内でこの順に発行する。同じ関数領域を別の関数の invocation が触ることはない。
+
+### CPU が担当する全工程（GPU に渡していないもの）
+
+1. `source.encode("utf-8")` で生バイト列を得て、ゼロ詰めした u32 配列として GPU バッファへ転送する（前処理・トークン化なし）。
+2. `rules` の検証（重複記号、4 列、方向 0/1、型表の存在）と `ops`/`types` バッファへの転送。
+3. バッファ確保、dispatch 回数・ワークグループ数の計算、パイプライン／バインドグループ生成、コマンド発行。
+4. **境界読み戻しのホスト領域計算**: GPU が `meta[0]=T`（トークン数）と `meta[1]=F`（関数数）、`func_starts[0:F]` を返す。ホストは `F==0 && T>0` なら擬似領域 `[0,T)` を 1 つ、そうでなければ領域 `f` を `[0, starts[1])`（先頭）または `[starts[f], starts[f+1])`（途中）、最終を `[starts[F-1], T)` として求める。これは GPU が同定した関数開始位置からバッファの添字範囲を決めるだけの**領域割当**であり、構文解析ではない。この `f_start/f_end` を GPU へ戻し、各関数の作業領域・診断領域はこの範囲を共有する（`base = f_start[f]`）。
+5. `queue.read_buffer` による読み戻し（トークン 3 配列、状態、診断、IR 列、詳細要求時のみ AST ノード）と、`details` 用のデバッグ値整形。
+6. 診断の `(start,end,code,args)` 順整列。全エラー時の `ir=[]` 適用。
+7. GPU の前置順 IR 列を契約の入れ子リスト `[sem,ty,left,right]` / `["lit",ty,val]` / `["arg",ty,val]` に符号化（反復的スタック、再帰なし）。名前・仮引数は GPU が返したバイト範囲で原文を切り出す。
+8. 任意の監査モード `reverse_functions=True` の切替（下記）。
+
+CPU は字句解析、優先順位判断、構文木構築、親探索、型判定を一切行わない。`gpu/compiler` の実装は `frontend` を import しない。
+
+### 規則表の扱い
+
+`ops` の 1 行 `[ASCII,優先順位,方向,意味ID]` と `types` の 1 行 `[意味ID,左,右,結果]` をそのまま GPU バッファに置き、シェーダは記号バイトから `ops` を線形参照する。`+`/`*` の優先順位や意味 ID、どちらのバイトが演算子かという知識を WGSL やホストに埋め込んでいない。試験では優先順位反転、両演算子右結合、同順位、意味 ID 入替え、演算子を 1 つ除いた規則で木・トークン種別が規則どおり変わることを確認している。文法キーワード（`fn`/`return`/`u32`/`true`/`false`/`bool`）と区切り記号は契約の固定部分。
+
+## 対応する部分集合と限界
+
+契約の GPU 比較対象（ASCII、コメントなし、一引数 u32 関数列、十進 u32、変数、二項式、括弧、真偽値の型不一致、空文書）を対象とする。
+
+- コメントは**未対応**。`//` や `/*` はトークン外にならず、不正文字として E0001 になる（D の CPU 前処理はコメントを trivia として扱う）。GPU 比較対象はコメントなしなので、この差は既知の範囲外。
+- 非 ASCII は範囲外。UTF-8 の各バイトを不正トークンとして扱うため、コードポイント単位の D の不正トークン範囲とは異なり得る。UTF-8 バイト位置の枠組み自体は守る。
+- 型は u32 と bool リテラル（`true`/`false`）のみ。bool を結果に持つ演算子行が規則に追加された場合の一般の型不一致は、二項式なら式全体、bool リテラルならリテラル全体を指すように実装しているが、契約の v1 規則では bool はリテラルにのみ現れる。
+- `W0001`（`x * 1`）は D 専用のため GPU は返さない。
+- 1 関数の式解析は 1 invocation 内で逐次（shunting-yard）。並列化されるのは字句・スキャン類と、複数関数間の parse/emit_ir/typecheck。関数内並列解析は行っていない。
+- 深い括弧は作業スタックをトークン数に比例して確保するため、深さの固定上限はない（ソース長に比例）。実測で 4,096 重の括弧を受理。16,384 項の左結合も処理した。
+- Hillis–Steele スキャンの仕事量は O(N log N)、dispatch 数は O(log N)。逐次スキャンの O(N) 仕事量ではない。
+- 診断は関数ごとに最初の構文エラーで打ち切る。D は関数ごとに回復して複数の構文エラーを返し得るため、**複数エラー入力では差が残る**。単一エラーと合意した連続演算子の回復列は一致させた。
+
+## 診断規則と CPU 前処理（D）との照合
+
+`tools` 担当と直接合意した範囲を実装。E0002 は bool リテラルが u32 を要求される位置（二項の左右、return 全体）に入るたびに `true`/`false` 全体。E0003 は未定義識別子全体のみ（親への E0002 は出さない）。E0004 は範囲外の十進数字列全体（u32 文脈でも E0002 を重ねない）。E0005 は後出の重複関数名全体。E0001 の主な範囲:
+
+| 状況 | GPU の範囲 |
+|---|---|
+| オペランド欠損（右辺・左辺とも）で次が `)`/`}`、または EOF | 欠損位置の空区間。EOF は文書末尾バイト位置（末尾空白含む） |
+| オペランド位置の演算子（`1++2` の 2 個目の `+`） | その演算子全体。CPU と同じ回復として、直後のトークンが `}` でなければその開始位置に空区間 E0001 を追加（`1++2` は `[26,27)` と `[27,27)`） |
+| オペランド位置の予期しない語・不正文字・記号 | トークン全体（`,` は空区間） |
+| オペランド完了後に式を続けられないトークン（`1 2`、`12abc`） | そのトークン開始位置の空区間（CPU の「`}` 欠損」と同じ位置） |
+| 対応しない `(` | 現在の `)` 役 `}` の開始位置、または EOF／次の関数宣言位置の空区間 |
+| 対応しない `)` | `)` の開始位置の空区間 |
+| 関数の `}` の後ろの余剰トークン | 最初の余剰トークン全体 |
+| 先頭の `fn` でないトークン列 | そのトークン全体 |
+| ヘッダの期待トークン不一致（`fn f(x u32)` など） | 現在のトークン開始位置の空区間（CPU の期待トークン欠損と同じ） |
+
+実装完了後の CPU `frontend.analyze` との比較（`tests/test_frontend_compare.py`）:
+
+- 固定した単一エラー行列 22 件、連続演算子 6 件、ヘッダ単一エラー 5 件、§11 例と基本例 10 件は **tokens/IR/診断すべて一致**（W0001 警告は GPU 対象外として CPU 側の error のみ比較）。ランダム生成した有効文書 80 件（複数関数含む）も一致。
+- 40 件超の探索行列で、残った差は既知の複数エラー回復のみ。最小例: `fn f(x:u32)->u32{return 1+x*}}` は CPU が `E0001 [28,28)` に加え余剰の `}` を `E0001 [29,30)` と報告するのに対し、GPU は最初の `E0001 [28,28)` のみ。同様に、関数の `}` を欠いたまま次の `fn` が続く場合、CPU は後続関数を回復して解析し得るが、GPU は波括弧深さ 1 の `fn` を宣言開始とみなさず最初のエラーで止まる。ヘッダで複数エラーが連鎖する入力も GPU は最初の 1 件のみ。
+- 連続演算子は上記のとおり CPU の回復列に合わせた（`x++2` は CPU/GPU とも `[26,27)` と `[27,27)`、単独 `return +}` は全トークンのみ）。
+
+## 関数処理順の逆転監査
+
+`analyze_detailed(..., reverse_functions=True)` は `parse`/`emit_ir`/`typecheck` の 3 カーネルで invocation `gid.x` を関数番号 `F-1-gid.x` に写像する（WGSL を別生成し、パイプラインも別キャッシュ）。各 invocation は写像先の関数番号のスロットだけを読み書きするため、全観測結果（tokens、IR、診断列、深さ、親リンク、前置 IR 列、関数配置）は正順と一致しなければならない。
+
+- `tests/test_robustness.py::TestMultipleFunctions::test_M07_reverse_invocation_mapping_matches_forward` が 3 関数、130 関数（複数ワークグループ）、エラーを含む 4 関数文書で正順と逆順を比較し、逆順用パイプラインが実際に生成されたことも確認。**PASS**。
+- `measure.py` は全 14 ベンチマークケース（関数数 1〜2048）で正順・逆順の全観測結果を比較し、`results/measurements.json` の `reverse_invocation_check` に全件 `equal: true` を保存。`results/measurements.md` にも PASS 表を出力。
+- これは関数間の処理順序の監査であり、契約の `analyze` は常に正順（`reverse_functions=False`）。`frontend.analyze` の `reverse` 引数（関数本体の処理順）とは別物。
+
+## 試験と実行コマンド
+
+基点は `fool/`。
+
+```bash
+cd fool
+.venv/bin/python -m unittest discover -s gpu/compiler/tests -t . -v    # 担当Cの試験
+.venv/bin/python qa/run_conformance.py --suite gpu                      # 独立QAのGPUスイート
+.venv/bin/python -m gpu.compiler.measure                                # 計測（full）
+```
+
+- 担当C試験: **60 tests OK**（契約例 19、堅牢性・逆順など、独立 CPU オラクルとのランダム差分、CPU フロントエンド結合比較）。内訳ファイル:
+  - `tests/test_contract.py`: 契約例のトークン・IR・診断、指定範囲、演算子表反転・右結合・意味 ID 入替え、u32 境界、親リンクと深さ。
+  - `tests/test_robustness.py`: 空文書、長さ 31〜1025 の非 2 冪・ワークグループ境界、300 項左結合、16〜1024 重括弧、不正括弧、連続演算子、数値範囲、未定義名、重複名、規則表駆動、複数関数の宣言順配置・置換・逆順監査。
+  - `tests/test_differential.py`: 独立オラクル（優先順位クライム法の Python 実装）と GPU（WGSL の shunting-yard）を、5 種類の規則表で 300 のランダム単一関数、60 のランダム複数関数、長大式で比較。トークン、IR、診断、深さ、親位置すべて一致。
+  - `tests/test_frontend_compare.py`: 実 `frontend.analyze` との一致比較。frontend 未整備ならスキップ。
+- 独立 QA: `qa/run_conformance.py --suite gpu` → **PASS=16 FAIL=0 UNAVAILABLE=0 exit=0**（`gpu.analyze.matches_cpu` と `gpu.analyze.multi_function_reversed_order` を含む。最終実行時）。
+- 試験の期待値は実装から生成しない。契約例は手書き固定、ランダム有効文書は独立オラクル、CPU 比較は別実装 `frontend` をそのまま使う。
+
+## 計測（`results/measurements.md` / `.json`）
+
+`measure.py` は組込の規則リテラルを使わず `seed.api.load_rules()` を読み、その規則で Engine を作る。ウォーム実行は契約 `analyze` と同じ読み戻し経路（デバッグ用 AST ノード読み戻しなし）。時間は実 GPU 上の壁時計で、ホストの確保・転送・dispatch 発行・**読み戻し待ちと転送**・JSON 組立を含む。速度向上の主張ではない。
+
+| ケース | バイト | トークン | 関数 | dispatch | 中央値 ms |
+|---|---:|---:|---:|---:|---:|
+| contract_example_30B | 30 | 17 | 1 | 29 | 18.306 |
+| flat_plus_256_terms | 650 | 523 | 1 | 49 | 20.025 |
+| flat_plus_1024_terms | 2532 | 2059 | 1 | 57 | 31.057 |
+| flat_plus_4096_terms | 10059 | 8203 | 1 | 65 | 53.464 |
+| flat_plus_16384_terms | 40165 | 32779 | 1 | 73 | 147.006 |
+| nested_parens_256 | 538 | 525 | 1 | 49 | 17.017 |
+| nested_parens_1024 | 2074 | 2061 | 1 | 57 | 23.850 |
+| nested_parens_4096 | 8218 | 8205 | 1 | 65 | 32.311 |
+| mixed_about_1KB | 880 | 597 | 1 | 49 | 22.921 |
+| mixed_about_4KB | 3461 | 2263 | 1 | 57 | 29.517 |
+| mixed_about_16KB | 13790 | 8929 | 1 | 65 | 48.507 |
+| many_functions_64 | 2092 | 1088 | 64 | 57 | 21.415 |
+| many_functions_512 | 17700 | 8704 | 512 | 69 | 24.783 |
+| many_functions_2048 | 73556 | 34816 | 2048 | 77 | 43.256 |
+
+コールドスタート: Engine 生成 286.568 ms、初回 analyze（WGSL モジュール／パイプライン 19 個の遅延生成を含む）424.220 ms。
+
+時間分離（中央値、契約例 30B）: `host_setup_upload` 0.517 ms、`phase1_encode_submit` 1.371 ms、`phase1_readback` 3.453 ms、`phase2_setup_upload` 0.322 ms、`phase2_encode_submit` 0.527 ms、`readback_tokens` 5.144 ms、`readback_state_diags` 5.114 ms、`readback_ir` 1.787 ms、合計 18.125 ms。全ケースの内訳は `results/measurements.md` 参照。数値は実行ごとに変動する（同一マシンでも負荷により中央値が 1〜3 割程度動く）。
+
+- `phase*_encode_submit` はエンコードと submit までで、GPU 完了を待たない。
+- `phase1_readback` はフェーズ 1 の GPU 完了待ちと `meta`/`func_starts` の転送を含む。
+- `readback_tokens` はフェーズ 2 の最初の読み戻しなので、parse/emit_ir/typecheck の完了待ちも含む。
+- `readback_state_diags` と `readback_ir` はフェーズ 2 完了後の純粋な転送・組立に近い。
+- GPU ハードウェアのタイムスタンプクエリは使っていないため、GPU 計算時間そのものと待ち時間は分離していない。読み戻し・転送は合計に含む。
+- 初回のみ 19 パイプラインの生成費用がかかる。ウォーム値は生成済みパイプラインを使う。
+
+## ファイル
+
+- `__init__.py`: 公開 API。
+- `wgsl.py`: 全 WGSL 計算シェーダ（字句、スキャン、配置、深さ、parse、emit_ir、typecheck）と逆順変種の生成。
+- `engine.py`: wgpu デバイス／パイプライン、ホスト側バッファ管理・dispatch・読み戻し・IR 符号化・診断整列・詳細 API。
+- `measure.py`: 計測ランナー（`seed.api.load_rules()` 使用、逆順監査付き）。
+- `results/measurements.json`, `results/measurements.md`: 生データと集計。
+- `tests/`: 上記試験と独立オラクル `oracle.py`。
+
+## 未実行・残課題
+
+- ソフトウェアアダプタ実行は未実行（環境に列挙なし）。実 GPU 実行のみ確認。
+- コメント保持・コメントスキップ、非 ASCII 識別子、bool 型演算子、可変長引数は GPU 経路の対象外。
+- 複数エラー回復（同一関数内の複数構文エラー、余剰 `}` の追加診断、欠損 `}` 後の次関数回復）は CPU と完全一致しない。単一エラーと合意済み連続演算子の列は一致。
+- GPU ハードウェアタイムスタンプによるカーネル別時間、ソフトウェアアダプタとの比較、CPU 実装との速度比較は未実施。速度向上は主張しない。

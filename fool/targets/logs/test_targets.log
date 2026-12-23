@@ -1,0 +1,36 @@
+== dependencies ==
+  wasm: ~/.vite-plus/js_runtime/node/26.15.1/bin/node
+  wgsl: wgpu Metal / Apple M4
+  lean: ./.cache/lean/bin/lean
+PASS test_inputs_are_validated
+PASS test_ir_accepts_single_element_list_and_roundtrip
+PASS test_ir_type_ids_must_be_real_integers
+PASS test_ir_validation_rejects_bad_ir
+PASS test_wasm_binary_validates_with_wabt
+PASS test_wasm_contract_example
+PASS test_wasm_fixed_examples
+PASS test_wasm_random_irs
+PASS test_wgsl_and_wasm_are_generated_not_embedded
+    adapter: {'backend_type': 'Metal', 'device': 'Apple M4', 'architecture': '', 'adapter_type': 'IntegratedGPU'}
+PASS test_wgsl_contract_example
+PASS test_wgsl_fixed_examples
+PASS test_wgsl_fixed_identifiers_and_reserved_ir_names
+PASS test_wgsl_random_irs
+PASS test_wgsl_workgroup_boundaries
+PASS test_generated_lean_examples_are_up_to_date
+PASS test_lean_binder_is_always_x_for_every_parameter_name
+PASS test_lean_emit_shape
+PASS test_lean_names_are_sanitized_and_cannot_inject_code
+    Mul32.lean: axioms -> 'Fool.Mul32.run_invariant' depends on axioms: [propext, Classical.choice, Quot.sound] | 'Fool.Mul32.mul32_eq_mul' depends on axioms: [propext, Classical.choice, Quot.sound]
+    RedAt.lean: axioms -> 'Fool.RedAt.index_lt_length' depends on axioms: [propext, Quot.sound] | 'Fool.RedAt.intermediates_fit' depends on axioms: [propext, Quot.sound] | 'Fool.RedAt.machineIdx_toNat' depends on axioms: [propext, Quot.sound] | 'Fool.RedAt.red_at_safe' depends on axioms: [propext, Quot.sound]
+    GeneratedExamples.lean: axioms -> 'Fool.GeneratedChecks.check_f_0' does not depend on any axioms | 'Fool.GeneratedChecks.check_g_0' does not depend on any axioms | 'Fool.GeneratedChecks.check_poly_0' does not depend on any axioms | 'Fool.GeneratedChecks.check_wrap_0' does not depend on any axioms | 'Fool.GeneratedChecks.check_deep_right_0' does not depend on any axioms | 'Fool.GeneratedChecks.check_deep_left_0' does not depend on any axioms
+PASS test_lean_proofs_compile_and_axioms
+PASS test_lean_random_eval_matches
+PASS test_real_analyzer_ir_when_available
+
+== summary ==
+  ir: PASS 4 / FAIL 0 / SKIP 0
+  wasm: PASS 4 / FAIL 0 / SKIP 0
+  wgsl: PASS 6 / FAIL 0 / SKIP 0
+  lean: PASS 6 / FAIL 0 / SKIP 0
+  integration: PASS 1 / FAIL 0 / SKIP 0

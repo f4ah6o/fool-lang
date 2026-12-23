@@ -1,0 +1,4 @@
+'Fool.RedAt.index_lt_length' depends on axioms: [propext, Quot.sound]
+'Fool.RedAt.intermediates_fit' depends on axioms: [propext, Quot.sound]
+'Fool.RedAt.machineIdx_toNat' depends on axioms: [propext, Quot.sound]
+'Fool.RedAt.red_at_safe' depends on axioms: [propext, Quot.sound]

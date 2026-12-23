@@ -1,0 +1,109 @@
+// EXPERIMENT: v1 rules with ONLY the operator precedences swapped.
+// This file is v0 source; it is compiled by the same unchanged Seed C0
+// executable as language/v1.fool. All other rows and functions are equal.
+//
+// Operator table rows are [ASCII byte, precedence, direction, meaning ID].
+// A larger precedence binds tighter. Direction 0 is left associative and
+// direction 1 is right associative.
+// Type table rows are [meaning ID, left type, right type, result type].
+// Type IDs: 0 = undetermined, 1 = u32, 2 = bool.
+// Meaning IDs: 1 = Add, 2 = Mul.
+//
+// The tables are data returned by v0 functions; the host only reads the
+// exported Wasm functions and never keeps a second operator table.
+
+fn op_rows() -> u32 {
+  return 2
+}
+
+fn op_at(row: u32, col: u32) -> u32 {
+  if col == 0 {
+    if row == 0 { return 43 } // '+'
+    if row == 1 { return 42 } // '*'
+  }
+  if col == 1 {
+    if row == 0 { return 20 }
+    if row == 1 { return 10 }
+  }
+  if col == 2 {
+    if row == 0 { return 0 }
+    if row == 1 { return 0 }
+  }
+  if col == 3 {
+    if row == 0 { return 1 }
+    if row == 1 { return 2 }
+  }
+  return 4294967295
+}
+
+// Meaning ID for an ASCII operator byte, or 0 when the symbol is not in the
+// operator table.
+fn meaning_of(symbol: u32) -> u32 {
+  for row in 0..op_rows() {
+    if op_at(row, 0) == symbol {
+      return op_at(row, 3)
+    }
+  }
+  return 0
+}
+
+fn type_rows() -> u32 {
+  return 2
+}
+
+fn type_at(row: u32, col: u32) -> u32 {
+  if col == 0 {
+    if row == 0 { return 1 }
+    if row == 1 { return 2 }
+  }
+  if col == 1 {
+    if row == 0 { return 1 }
+    if row == 1 { return 1 }
+  }
+  if col == 2 {
+    if row == 0 { return 1 }
+    if row == 1 { return 1 }
+  }
+  if col == 3 {
+    if row == 0 { return 1 }
+    if row == 1 { return 1 }
+  }
+  return 4294967295
+}
+
+// Type judgement: result type ID for (meaning, left type, right type), or 0
+// when no row of the type table matches.
+fn type_of(meaning: u32, left: u32, right: u32) -> u32 {
+  for row in 0..type_rows() {
+    if type_at(row, 0) == meaning {
+      if type_at(row, 1) == left {
+        if type_at(row, 2) == right {
+          return type_at(row, 3)
+        }
+      }
+    }
+  }
+  return 0
+}
+
+// Multiplication of two u32 values by shift-and-add, wrapping modulo 2^32.
+fn mul32(a: u32, b: u32) -> u32 {
+  let acc: u32 = 0
+  for i in 0..32 {
+    if ((b >> i) & 1) == 1 {
+      acc = acc + (a << i)
+    }
+  }
+  return acc
+}
+
+// Reference evaluation of one binary operator meaning.
+fn eval_ref(meaning: u32, a: u32, b: u32) -> u32 {
+  if meaning == 1 {
+    return a + b
+  }
+  if meaning == 2 {
+    return mul32(a, b)
+  }
+  return 0
+}

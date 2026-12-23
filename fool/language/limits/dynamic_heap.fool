@@ -1,0 +1,6 @@
+// Minimal missing feature: v0 has no allocation or dynamic heap. There is no
+// allocation syntax; this closest local-buffer attempt is rejected.
+fn f(x: u32) -> u32 {
+  let memory: [u32] = x
+  return len(memory)
+}

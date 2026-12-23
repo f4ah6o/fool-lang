@@ -1,0 +1,21 @@
+{"tokens":[[1,0,2],[1,3,4],[3,4,5],[1,5,6],[3,6,7],[1,7,10],[3,10,11],[3,11,13],[1,13,16],[3,16,17],[1,17,23],[2,24,25],[3,25,26],[1,26,27],[3,27,28],[2,28,29],[3,29,30]],"ir":[{"name":"f","param":"x","body":[1,1,["lit",1,1],[2,1,["arg",1,0],["lit",1,2]]]}],"diagnostics":[],"trivia":[{"kind":"whitespace","start":2,"end":3,"text":" "},{"kind":"whitespace","start":23,"end":24,"text":" "}],"tree":{"kind":"program","functions":[{"kind":"function","name":"f","name_range":[3,4],"return_type":"u32","params":[{"name":"x","type":"u32","name_range":[5,6],"type_range":[7,10]}],"body":{"kind":"binary","meaning":1,"operator":"+","op_range":[25,26],"type":"u32","valid":true,"range":[24,29],"left":{"kind":"literal","literal":"int","value":1,"type":"u32","valid":true,"range":[24,25]},"right":{"kind":"binary","meaning":2,"operator":"*","op_range":[27,28],"type":"u32","valid":true,"range":[26,29],"left":{"kind":"name","name":"x","type":"u32","valid":true,"range":[26,27]},"right":{"kind":"literal","literal":"int","value":2,"type":"u32","valid":true,"range":[28,29]}}}}]},"missing":[],"token_types":[[24,25,"u32"],[25,26,"u32"],[26,27,"u32"],[27,28,"u32"],[28,29,"u32"]]}
+fn f(x: u32) -> u32 {
+  return 1 + x * 2
+}
+[{"code":"W0001","severity":"warning","start":24,"end":27,"args":[]}]
+byte 27: operator '*' is not supported by v0: multiplication is a v1 feature
+[{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1]
+[{'name': 'f', 'param': 'x', 'body': [2, 1, [1, 1, ['lit', 1, 1], ['arg', 1, 0]], ['lit', 1, 2]]}] [8, 2]
+[{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1]
+fn f(x:u32)->u32{return 1+x*}}
+frontend [{'code': 'E0001', 'severity': 'error', 'start': 28, 'end': 28, 'args': []}, {'code': 'E0001', 'severity': 'error', 'start': 29, 'end': 30, 'args': []}]
+gpu.compiler [{'code': 'E0001', 'severity': 'error', 'start': 28, 'end': 28, 'args': []}]
+fn f(x:u32)->u32{return x*}}
+frontend [{'code': 'E0001', 'severity': 'error', 'start': 26, 'end': 26, 'args': []}, {'code': 'E0001', 'severity': 'error', 'start': 27, 'end': 28, 'args': []}]
+gpu.compiler [{'code': 'E0001', 'severity': 'error', 'start': 26, 'end': 26, 'args': []}]
+fn f(x:u32)->u32{return x++2}
+frontend [{'code': 'E0001', 'severity': 'error', 'start': 26, 'end': 27, 'args': []}, {'code': 'E0001', 'severity': 'error', 'start': 27, 'end': 27, 'args': []}]
+gpu.compiler [{'code': 'E0001', 'severity': 'error', 'start': 26, 'end': 27, 'args': []}, {'code': 'E0001', 'severity': 'error', 'start': 27, 'end': 27, 'args': []}]
+fn f(x:u32)->u32{return x*true}
+frontend [{'code': 'E0002', 'severity': 'error', 'start': 26, 'end': 30, 'args': []}]
+gpu.compiler [{'code': 'E0002', 'severity': 'error', 'start': 26, 'end': 30, 'args': []}]

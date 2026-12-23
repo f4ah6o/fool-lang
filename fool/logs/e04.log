@@ -1,0 +1,22 @@
+$ python -m unittest -v research.e04.tests.test_e04
+test_empty_and_limit_only_inputs (research.e04.tests.test_e04.CorrectnessTests.test_empty_and_limit_only_inputs) ... ok
+test_exhaustive_length11_all_configs (research.e04.tests.test_e04.CorrectnessTests.test_exhaustive_length11_all_configs) ... ok
+test_exhaustive_short_all_configs (research.e04.tests.test_e04.CorrectnessTests.test_exhaustive_short_all_configs) ... ok
+test_random_fixed_seeds_all_configs (research.e04.tests.test_e04.CorrectnessTests.test_random_fixed_seeds_all_configs) ... ok
+test_reverse_scan_index_zero (research.e04.tests.test_e04.CorrectnessTests.test_reverse_scan_index_zero) ... ok
+test_sentinel_and_padding_never_selected (research.e04.tests.test_e04.CorrectnessTests.test_sentinel_and_padding_never_selected) ... ok
+test_side_effect_free_and_deterministic (research.e04.tests.test_e04.CorrectnessTests.test_side_effect_free_and_deterministic) ... ok
+test_dynamic_matches_original_counts_and_results (research.e04.tests.test_e04.E03ReproductionTests.test_dynamic_matches_original_counts_and_results) ... ok
+test_fixed_equals_dynamic_reference (research.e04.tests.test_e04.FixedCapacityTests.test_fixed_equals_dynamic_reference) ... ok
+test_fixed_storage_is_non_resizable_ctypes_array (research.e04.tests.test_e04.FixedCapacityTests.test_fixed_storage_is_non_resizable_ctypes_array) ... ok
+test_full_capacity_is_used_and_overflow_is_detected (research.e04.tests.test_e04.FixedCapacityTests.test_full_capacity_is_used_and_overflow_is_detected) ... ok
+test_valid_expression_reaches_observed_maximum_and_overflows_below_it (research.e04.tests.test_e04.FixedCapacityTests.test_valid_expression_reaches_observed_maximum_and_overflows_below_it) ... ok
+test_oracle_agrees_with_python_ast (research.e04.tests.test_e04.OracleTests.test_oracle_agrees_with_python_ast) ... ok
+test_oracle_rejects_invalid (research.e04.tests.test_e04.OracleTests.test_oracle_rejects_invalid) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 24.850s
+
+OK
+
+e04: PASS (exit 0, 24.885s)
