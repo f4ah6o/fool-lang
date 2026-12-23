@@ -98,6 +98,26 @@ function packRuleTables(rules, flipPrecedence = false) {
   };
 }
 
+function adaptControlFlowShaderForBrowser(wgslCode) {
+  // Replace the 128 KiB `var<private> out: array<Out, 16384>` thread-local array
+  // with direct writes to the `plan` storage buffer so browser Metal/Tint
+  // compute pipelines never exceed per-thread private memory limits.
+  let adapted = wgslCode;
+  adapted = adapted.replace(
+    'var<private> out: array<Out, 16384>;',
+    '// out writes directly into `plan` storage buffer for browser WebGPU compatibility'
+  );
+  adapted = adapted.replace(
+    'fn emit(op: u32, imm: u32) {\n  if (out_n < 16384u) { out[out_n] = Out(op, imm); out_n += 1u; }\n}',
+    'fn emit(op: u32, imm: u32) {\n  if (out_n < 16384u) {\n    let idx = gmeta[4] + out_n;\n    plan[idx * 2u] = op;\n    plan[idx * 2u + 1u] = imm;\n    out_n += 1u;\n  }\n}'
+  );
+  adapted = adapted.replace(
+    '  if (ok) {\n    st = 0u;\n    n = out_n;\n    for (var k = 0u; k < out_n; k += 1u) {\n      plan[(ibase + k) * 2u] = out[k].op;\n      plan[(ibase + k) * 2u + 1u] = out[k].imm;\n    }\n  } else {',
+    '  if (ok) {\n    st = 0u;\n    n = out_n;\n  } else {'
+  );
+  return adapted;
+}
+
 export class FoolGpuCompiler {
   constructor(bundle, device, adapterInfo) {
     this.bundle = bundle;
@@ -147,14 +167,30 @@ export class FoolGpuCompiler {
     };
   }
 
-  _pipeline(key, wgslCode) {
+  async _pipeline(key, wgslCode) {
     let pipe = this.pipelines.get(key);
     if (!pipe) {
-      const module = this.device.createShaderModule({ code: wgslCode });
-      pipe = this.device.createComputePipeline({
-        layout: 'auto',
-        compute: { module, entryPoint: 'main' },
-      });
+      const code = key === 'control_flow' ? adaptControlFlowShaderForBrowser(wgslCode) : wgslCode;
+      const module = this.device.createShaderModule({ label: key, code });
+      if (typeof module.getCompilationInfo === 'function') {
+        const info = await module.getCompilationInfo();
+        const errors = info.messages.filter((m) => m.type === 'error');
+        if (errors.length > 0) {
+          const detail = errors
+            .map((m) => `line ${m.lineNum}:${m.linePos} ${m.message}`)
+            .join('\n');
+          throw new Error(`WGSL compile error in [${key}]:\n${detail}`);
+        }
+      }
+      try {
+        pipe = await this.device.createComputePipelineAsync({
+          label: key,
+          layout: 'auto',
+          compute: { module, entryPoint: 'main' },
+        });
+      } catch (err) {
+        throw new Error(`ComputePipeline creation failed in [${key}]: ${err.message ?? err}`);
+      }
       this.pipelines.set(key, pipe);
     }
     return pipe;
@@ -201,12 +237,12 @@ export class FoolGpuCompiler {
     pass.end();
   }
 
-  _scanU32(encoder, bufA, bufB, count) {
+  async _scanU32(encoder, bufA, bufB, count) {
     let curIn = bufA;
     let curOut = bufB;
     let dispatches = 0;
     for (let off = 1; off < count; off <<= 1) {
-      const pipe = this._pipeline(`scan_u32_${off}`, scanU32Wgsl(off));
+      const pipe = await this._pipeline(`scan_u32_${off}`, scanU32Wgsl(off));
       this._dispatch(encoder, pipe, [curIn, curOut], count);
       [curIn, curOut] = [curOut, curIn];
       dispatches += 1;
@@ -214,12 +250,12 @@ export class FoolGpuCompiler {
     return { resultBuf: curIn, dispatches };
   }
 
-  _scanI32(encoder, bufA, bufB, count) {
+  async _scanI32(encoder, bufA, bufB, count) {
     let curIn = bufA;
     let curOut = bufB;
     let dispatches = 0;
     for (let off = 1; off < count; off <<= 1) {
-      const pipe = this._pipeline(`scan_i32_${off}`, scanI32Wgsl(off));
+      const pipe = await this._pipeline(`scan_i32_${off}`, scanI32Wgsl(off));
       this._dispatch(encoder, pipe, [curIn, curOut], count);
       [curIn, curOut] = [curOut, curIn];
       dispatches += 1;
@@ -296,18 +332,18 @@ export class FoolGpuCompiler {
       let enc = this.device.createCommandEncoder();
       this._dispatch(
         enc,
-        this._pipeline('tokenize', shaders.tokenize),
+        await this._pipeline('tokenize', shaders.tokenize),
         [srcBuf, opsBuf, scanA, byteKind, byteLen, gmeta],
         N
       );
       totalDispatches += 1;
 
-      const tokScan = this._scanU32(enc, scanA, scanB, N);
+      const tokScan = await this._scanU32(enc, scanA, scanB, N);
       totalDispatches += tokScan.dispatches;
 
       this._dispatch(
         enc,
-        this._pipeline('scatter_tokens', shaders.scatter_tokens),
+        await this._pipeline('scatter_tokens', shaders.scatter_tokens),
         [srcBuf, byteKind, byteLen, tokScan.resultBuf, tokKind, tokStart, tokEnd, depthA, gmeta],
         N
       );
@@ -332,21 +368,21 @@ export class FoolGpuCompiler {
       enc = this.device.createCommandEncoder();
       this._dispatch(
         enc,
-        this._pipeline('init_brace', shaders.init_brace),
+        await this._pipeline('init_brace', shaders.init_brace),
         [srcBuf, tokKind, tokStart, tokEnd, braceA, gmeta],
         T
       );
-      const braceScan = this._scanI32(enc, braceA, braceB, T);
+      const braceScan = await this._scanI32(enc, braceA, braceB, T);
       this._dispatch(
         enc,
-        this._pipeline('mark_fn', shaders.mark_fn),
+        await this._pipeline('mark_fn', shaders.mark_fn),
         [srcBuf, tokKind, tokStart, tokEnd, fnA, gmeta, braceScan.resultBuf],
         T
       );
-      const fnScan = this._scanU32(enc, fnA, fnB, T);
+      const fnScan = await this._scanU32(enc, fnA, fnB, T);
       this._dispatch(
         enc,
-        this._pipeline('scatter_fn', shaders.scatter_fn),
+        await this._pipeline('scatter_fn', shaders.scatter_fn),
         [srcBuf, tokKind, tokStart, tokEnd, fnScan.resultBuf, funcStartsBuf, gmeta],
         T
       );
@@ -365,7 +401,7 @@ export class FoolGpuCompiler {
       const funcStarts = await this._readU32(funcStartsBuf, F);
 
       // ---- Phase 2: Draft 11 Control-Flow Frontend Kernel (per function) ----
-      const cfPipe = this._pipeline('control_flow', shaders.control_flow);
+      const cfPipe = await this._pipeline('control_flow', shaders.control_flow);
       const cfPlanCap = 16384;
       const cfResBuf = track(this._makeBuffer(12));
       const paramNamesBuf = track(this._makeBuffer(128));
@@ -534,20 +570,20 @@ export class FoolGpuCompiler {
       // 3.1 control_ops (binding 1 funcs is unused in shader; omit for layout: 'auto')
       this._dispatch(
         enc,
-        this._pipeline('control_ops', shaders.control_ops),
+        await this._pipeline('control_ops', shaders.control_ops),
         [instrsBuf, null, opsOutBuf, lenA, lenSrc],
         I
       );
       encDispatches += 1;
 
       // 3.2 scan_u32(lengths)
-      const lenScan = this._scanU32(enc, lenA, lenB, I);
+      const lenScan = await this._scanU32(enc, lenA, lenB, I);
       encDispatches += lenScan.dispatches;
 
       // 3.3 control_offsets
       this._dispatch(
         enc,
-        this._pipeline('control_offsets', shaders.control_offsets),
+        await this._pipeline('control_offsets', shaders.control_offsets),
         [lenSrc, lenScan.resultBuf, offsetsBuf],
         I
       );
@@ -556,7 +592,7 @@ export class FoolGpuCompiler {
       // 3.4 control_totals
       this._dispatch(
         enc,
-        this._pipeline('control_totals', shaders.control_totals),
+        await this._pipeline('control_totals', shaders.control_totals),
         [funcsBuf, lenScan.resultBuf, lenSrc, totalsBuf, basesBuf, bodyLensBuf, bodyEntriesA],
         F
       );
@@ -565,33 +601,33 @@ export class FoolGpuCompiler {
       // 3.5 control_bytes
       this._dispatch(
         enc,
-        this._pipeline('control_bytes', shaders.control_bytes),
+        await this._pipeline('control_bytes', shaders.control_bytes),
         [opsOutBuf, lenSrc, offsetsBuf, instrBytesBuf],
         I
       );
       encDispatches += 1;
 
       // 3.6 scan_u32(body_entries)
-      const bodyScan = this._scanU32(enc, bodyEntriesA, bodyEntriesB, F);
+      const bodyScan = await this._scanU32(enc, bodyEntriesA, bodyEntriesB, F);
       encDispatches += bodyScan.dispatches;
 
       // 3.7 control_frame_plan
       this._dispatch(
         enc,
-        this._pipeline('control_frame_plan', shaders.control_frame_plan),
+        await this._pipeline('control_frame_plan', shaders.control_frame_plan),
         [funcsBuf, namesBuf, bodyEntriesA, exportEntriesA, moduleBytesBuf, infoBuf],
         1
       );
       encDispatches += 1;
 
       // 3.8 scan_u32(export_entries)
-      const exportScan = this._scanU32(enc, exportEntriesA, exportEntriesB, F);
+      const exportScan = await this._scanU32(enc, exportEntriesA, exportEntriesB, F);
       encDispatches += exportScan.dispatches;
 
       // 3.9 control_frame_functions
       this._dispatch(
         enc,
-        this._pipeline('control_frame_functions', shaders.control_frame_functions),
+        await this._pipeline('control_frame_functions', shaders.control_frame_functions),
         [funcsBuf, namesBuf, bodyLensBuf, bodyScan.resultBuf, exportScan.resultBuf, infoBuf, moduleBytesBuf],
         F
       );
@@ -600,7 +636,7 @@ export class FoolGpuCompiler {
       // 3.10 control_frame_bodies
       this._dispatch(
         enc,
-        this._pipeline('control_frame_bodies', shaders.control_frame_bodies),
+        await this._pipeline('control_frame_bodies', shaders.control_frame_bodies),
         [totalsBuf, basesBuf, bodyScan.resultBuf, infoBuf, instrBytesBuf, bodyLensBuf, funcsBuf, moduleBytesBuf],
         F
       );
