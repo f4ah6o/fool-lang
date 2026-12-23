@@ -1,5 +1,5 @@
-"""Tests for the Draft 10 minimal launcher ``bootstrap/host10.mjs`` and its
-Python binding ``bootstrap/abi.py``.
+"""Tests for the minimal launcher ``bootstrap/host10.mjs`` (Draft 11, ABI v2)
+and its Python binding ``bootstrap/abi.py``.
 
 Run from the repository root:
 
@@ -7,20 +7,35 @@ Run from the repository root:
     python3 -m unittest bootstrap.tests.test_host10 -v
 
 The tests do not depend on the real compiler driver.  They use a small
-hand-assembled mock Wasm module (``build_mock`` below) that implements exactly
-the exports and behaviour of ``docs/DRAFT10-ABI.md``:
+hand-assembled mock Wasm module (``build_mock`` below) that implements the
+exports and behaviour of ABI v2 (``docs/DRAFT11-ABI.md``; v1 remains described
+in ``docs/DRAFT10-ABI.md``):
 
 * ``workspace_required(n)`` returns a capacity guaranteed to hold the header
-  plus ``n`` output bytes (variants under-report or request an impossible
-  amount),
-* ``compile`` XORs every source byte with 0x5a, rejects the empty source with
-  syntax error 1 at position 0, and treats ``ERR:<code>:<pos>`` as a rejected
-  source with that error code and position and ``BADREQ...`` as status 3,
+  plus ``n`` output bytes, ``scratch_required(n)`` the caller-provided scratch
+  size; both return ``0xffffffff`` for ``n > MAX_SOURCE_BYTES``.  Variants
+  under-report, request an impossible amount, or trap,
+* ``compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr,
+  scratch_len)`` never grows memory.  It checks its request (length over the
+  limit, a wrapping range, or too little scratch) and returns 3 without
+  touching memory.  Otherwise it XORs every source byte with 0x5a into the
+  workspace, rejects the empty source with syntax error 1 at position 0, and
+  treats ``ERR:<code>:<pos>`` as a rejected source with that error code and
+  position and ``BADREQ...`` as status 3,
+* the mock first fills its scratch region with garbage and checks the layout
+  itself: input, workspace and scratch must be disjoint, the scratch region
+  must hold ``scratch_required(n)`` bytes and the input must be untouched.
+  A violation is reported as a trap (a launcher-level failure).  It also
+  records the last layout in its scratch header so tests can inspect the
+  regions the launcher chose,
 * ``result_len`` / ``result_error`` / ``result_position`` read the 32-byte
   header the mock wrote, so the launcher has to use the getters rather than
   peeking at memory,
 * a too-small capacity returns 1 without writing past ``workspace_ptr +
-  capacity``.
+  capacity``.  With ``capacity < 32`` the mock does not touch the header at
+  all,
+* the legacy ``compile`` (v1) export is only present when requested and
+  always traps, so a launcher that fell back to it would be caught.
 
 Because the mock's output is a per-byte transform of the input, any mistake in
 the input pointer/length, in memory growth, in reading the output length, or
@@ -169,6 +184,7 @@ UNREACHABLE = op(0x00)
 EQZ = op(0x45)
 EQ = op(0x46)
 LT_U = op(0x49)
+GT_U = op(0x4B)
 GE_U = op(0x4F)
 ADD = op(0x6A)
 SUB = op(0x6B)
@@ -176,21 +192,99 @@ MUL = op(0x6C)
 AND = op(0x71)
 XOR_OP = op(0x73)
 
-# compile() locals, after the four parameters (indices 0..3)
-L_I = 4
-L_OUT_LEN = 5
-L_STATUS = 6
-L_ERR = 7
-L_POS = 8
-L_CODE = 9
-L_C = 10
-L_FOUND = 11
-L_TMP = 12
-LOCAL_COUNT = 9
+# ---------------------------------------------------------------------------
+# Mock compiler (ABI v2): a hand-assembled Wasm module with no host imports
+# ---------------------------------------------------------------------------
+
+MAX_SOURCE_BYTES = 4194304
+SENTINEL = 0xFFFFFFFF
+LAYOUT_MAGIC = 0x4C415931  # "LAY1": written to the scratch base by compile_v2
+
+# compile_v2() locals, after the six parameters (indices 0..5)
+L_I = 6
+L_OUT_LEN = 7
+L_STATUS = 8
+L_ERR = 9
+L_POS = 10
+L_CODE = 11
+L_C = 12
+L_FOUND = 13
+L_END = 14
+L_NEED = 15
+LOCAL_COUNT = 10
 
 
 def _set(local: int, value: int) -> bytes:
     return i32_const(value) + local_set(local)
+
+
+def _scratch_required_expr() -> bytes:
+    """scratch_required(n) = 16 + align8(n) * 3; the sentinel over the limit."""
+    return (
+        local_get(0) + i32_const(7) + ADD + i32_const(-8) + AND + i32_const(3) + MUL
+        + i32_const(16) + ADD
+    )
+
+
+def _mock_scratch_required_body(scratch: str) -> bytes:
+    normal = _scratch_required_expr()
+    over_limit = local_get(0) + i32_const(MAX_SOURCE_BYTES) + GT_U
+    if scratch == "normal":
+        return over_limit + if_(i32_const(-1) + RETURN) + normal
+    if scratch == "lie_small":
+        # Under-reports: half of what the layout needs.
+        return over_limit + if_(i32_const(-1) + RETURN) + i32_const(16) + RETURN + normal
+    if scratch == "huge":
+        # A valid u32 size (about 2 GiB) that cannot be reserved; over-limit
+        # lengths still get the sentinel.
+        return over_limit + if_(i32_const(-1) + RETURN) + i32_const(0x7FFF0000) + i32_const(2) + MUL
+    if scratch == "near_u32":
+        return i32_const(0xFFF00000)
+    if scratch == "always_sentinel":
+        return i32_const(-1)
+    if scratch == "trap":
+        return UNREACHABLE
+    raise ValueError(scratch)
+
+
+def _mock_workspace_required_body(required: str, huge_from: int | None) -> bytes:
+    normal = (
+        local_get(0) + i32_const(7) + ADD + i32_const(-8) + AND + i32_const(40) + ADD + i32_const(8) + ADD
+    )
+    over_limit = local_get(0) + i32_const(MAX_SOURCE_BYTES) + GT_U
+    if required == "normal":
+        return over_limit + if_(i32_const(-1) + RETURN) + normal
+    if required == "exact32":
+        return i32_const(32)
+    if required == "huge":
+        # 2,147,418,112 is a valid u32 but no engine can reserve it; larger
+        # lengths still get the sentinel (MAX_SOURCE_BYTES is 4 MiB).
+        return over_limit + if_(i32_const(-1) + RETURN) + i32_const(0x7FFF0000)
+    if required == "near_u32":
+        return i32_const(0xFFF00000)
+    if required == "huge_from":
+        assert huge_from is not None
+        return local_get(0) + i32_const(huge_from) + GE_U + if_(i32_const(0x7FFF0000) + RETURN) + normal
+    raise ValueError(required)
+
+
+def _check_range(ptr: int, length: int) -> bytes:
+    """Trap unless ptr + length does not wrap the 32-bit address space."""
+    return (
+        local_get(ptr) + local_get(length) + ADD + local_get(ptr) + LT_U
+        + if_(UNREACHABLE)
+    )
+
+
+def _check_overlap(a_ptr: int, a_len: int, b_ptr: int, b_len: int) -> bytes:
+    """Trap unless [a) and [b) are disjoint (empty regions never overlap)."""
+    # overlap iff a_ptr < b_ptr + b_len && b_ptr < a_ptr + a_len
+    overlap = (
+        local_get(a_ptr) + local_get(b_ptr) + local_get(b_len) + ADD + LT_U
+        + local_get(b_ptr) + local_get(a_ptr) + local_get(a_len) + ADD + LT_U
+        + AND
+    )
+    return overlap + if_(UNREACHABLE)
 
 
 def _mock_compile_body(
@@ -200,6 +294,8 @@ def _mock_compile_body(
     trap: bool,
     status_override: int | None,
     huge_from: int | None,
+    grow_during_call: bool = False,
+    corrupt_input: bool = False,
 ) -> bytes:
     if trap:
         return UNREACHABLE
@@ -207,7 +303,47 @@ def _mock_compile_body(
         return i32_const(status_override) + RETURN
 
     code = bytearray()
-    # if capacity < 32: return 1, writing nothing (header is unspecified).
+    # --- request validation (status 3, no memory touched) -------------------
+    code += local_get(1) + i32_const(MAX_SOURCE_BYTES) + GT_U + if_(i32_const(3) + RETURN)
+    code += _check_range(0, 1)
+    code += _check_range(2, 3)
+    code += _check_range(4, 5)
+    code += local_get(5) + _scratch_required_expr() + LT_U + if_(i32_const(3) + RETURN)
+    # The mock only supports input at address 0 and a workspace that follows it.
+    code += local_get(0) + if_(UNREACHABLE)
+    code += local_get(2) + i32_const(31) + ADD + i32_const(-32) + AND + local_get(1) + LT_U
+    code += if_(UNREACHABLE)
+
+    # --- the layout contract: disjoint regions, scratch big enough ---------
+    code += _check_overlap(0, 1, 2, 3)
+    code += _check_overlap(0, 1, 4, 5)
+    code += _check_overlap(2, 3, 4, 5)
+    code += local_get(5) + _scratch_required_expr() + LT_U + if_(UNREACHABLE)
+
+    if grow_during_call:
+        # A misbehaving compiler that grows memory inside the call.
+        # memory.grow(1) followed by the reserved zero memory index byte
+        # (V8 reads the index byte right after the opcode; 0 = memory 0);
+        # drop the previous page count.
+        code += i32_const(1) + op(0x40) + bytes([0]) + op(0x1A)
+
+    # --- scratch starts as garbage; the mock writes its own header there ---
+    code += _set(L_I, 0)
+    fill = (
+        local_get(L_I) + local_get(5) + GE_U + br_if(1)
+        + local_get(4) + local_get(L_I) + ADD + i32_const(-91) + store8(0)
+        + local_get(L_I) + i32_const(1) + ADD + local_set(L_I) + br(0)
+    )
+    code += block(loop(fill))
+    # Layout record: [magic, input_ptr, input_len, ws_ptr, capacity, scratch_ptr, scratch_len]
+    for offset, local in ((0, None), (4, 0), (8, 1), (12, 2), (16, 3), (20, 4), (24, 5)):
+        code += local_get(4) + (i32_const(LAYOUT_MAGIC) if local is None else local_get(local)) + store(offset)
+
+    if corrupt_input:
+        # A misbehaving compiler that writes into the input region.
+        code += local_get(0) + i32_const(0xEE) + store8(0)
+
+    # --- capacity < 32: return 1, writing nothing (header is unspecified) --
     code += local_get(3) + i32_const(32) + LT_U + if_(i32_const(1) + RETURN)
 
     # Defaults: out_len = input_len, status = 0, error = 0, position = 0.
@@ -304,40 +440,37 @@ def _mock_compile_body(
     return bytes(code)
 
 
-def _mock_workspace_required_body(required: str, huge_from: int | None) -> bytes:
-    normal = (
-        local_get(0) + i32_const(7) + ADD + i32_const(-8) + AND + i32_const(40) + ADD
-    )
-    if required == "normal":
-        return normal
-    if required == "exact32":
-        return i32_const(32)
-    if required == "huge":
-        return i32_const(0x7FFF0000)
-    if required == "huge_from":
-        assert huge_from is not None
-        return local_get(0) + i32_const(huge_from) + GE_U + if_(i32_const(0x7FFF0000) + RETURN) + normal
-    raise ValueError(required)
-
-
 def build_mock(
     *,
     required: str = "normal",
+    scratch: str = "normal",
     huge_from: int | None = None,
     min_pages: int = 1,
     max_pages: int | None = None,
     lie_len: bool = False,
     trap: bool = False,
     status_override: int | None = None,
+    grow_during_call: bool = False,
+    corrupt_input: bool = False,
     omit_exports: tuple[str, ...] = (),
     omit_memory: bool = False,
+    with_legacy: bool = False,
 ) -> bytes:
-    """Assemble the mock compiler Wasm described in the module docstring."""
+    """Assemble the mock compiler Wasm described in the module docstring.
+
+    Exports: compile_v2 (type 0: six i32 parameters), scratch_required,
+    workspace_required, result_len, result_error, result_position (type 1) and
+    memory.  ``with_legacy`` additionally exports ``compile`` (type 2), a v1
+    entry point that always traps.
+    """
     types = vec([
-        functype([I32, I32, I32, I32], [I32]),  # compile
-        functype([I32], [I32]),                  # getters
+        functype([I32] * 6, [I32]),              # compile_v2
+        functype([I32], [I32]),                  # getters / size queries
+        functype([I32, I32, I32, I32], [I32]),   # legacy compile (traps)
     ])
-    functions = vec([uleb(0), uleb(1), uleb(1), uleb(1), uleb(1)])
+    names = ("compile_v2", "scratch_required", "workspace_required", "result_len", "result_error", "result_position")
+    function_types = [0, 1, 1, 1, 1, 1] + ([2] if with_legacy else [])
+    functions = vec([uleb(t) for t in function_types])
     if max_pages is None:
         limits = bytes([0x00]) + uleb(min_pages)
     else:
@@ -347,9 +480,11 @@ def build_mock(
     exports = []
     if not omit_memory:
         exports.append(export_entry("memory", 2, 0))
-    for index, name in enumerate(("compile", "result_len", "result_error", "result_position", "workspace_required")):
+    for index, name in enumerate(names):
         if name not in omit_exports:
             exports.append(export_entry(name, 0, index))
+    if with_legacy and "compile" not in omit_exports:
+        exports.append(export_entry("compile", 0, 6))
 
     compile_body = _mock_compile_body(
         required=required,
@@ -357,14 +492,19 @@ def build_mock(
         trap=trap,
         status_override=status_override,
         huge_from=huge_from,
+        grow_during_call=grow_during_call,
+        corrupt_input=corrupt_input,
     )
-    getter_bodies = [
-        local_get(0) + load(0),
-        local_get(0) + load(4),
-        local_get(0) + load(8),
+    bodies = [
+        compile_body,
+        _mock_scratch_required_body(scratch),
         _mock_workspace_required_body(required, huge_from),
+        local_get(0) + load(0),   # result_len
+        local_get(0) + load(4),   # result_error
+        local_get(0) + load(8),   # result_position
     ]
-    bodies = [compile_body, *getter_bodies]
+    if with_legacy:
+        bodies.append(UNREACHABLE)
     code_entries = []
     for index, body in enumerate(bodies):
         if index == 0:
@@ -590,7 +730,7 @@ class HostErrorReportingTests(unittest.TestCase):
         for result in results:
             self.assertIsNone(result["status"])
             self.assertIs(result["ok"], False)
-            self.assertEqual(result["host_error"], "compile_trapped")
+            self.assertEqual(result["host_error"], "compile_v2_trapped")
             self.assertIn("unreachable", result["message"])
             self.assertNotIn("binary", result)
 
@@ -656,7 +796,14 @@ class HostErrorReportingTests(unittest.TestCase):
                 self.assertTrue(proc.stderr.startswith("host10: "), proc.stderr)
 
     def test_missing_exports_or_memory_are_fatal_with_a_clear_message(self) -> None:
-        for name in ("compile", "result_len", "result_error", "result_position", "workspace_required"):
+        for name in (
+            "compile_v2",
+            "scratch_required",
+            "workspace_required",
+            "result_len",
+            "result_error",
+            "result_position",
+        ):
             with self.subTest(export=name):
                 mock = build_mock(omit_exports=(name,))
                 proc = run_host({"wasm": encode_b64(mock), "cases": [{"source": "a"}]})
@@ -783,6 +930,345 @@ class HostReuseTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# ABI v2: caller-provided scratch, region layout and high-water reuse
+# ---------------------------------------------------------------------------
+
+
+def align8(value: int) -> int:
+    return (value + 7) & ~7
+
+
+def mock_workspace_required(length: int) -> int:
+    return align8(length) + 48
+
+
+def mock_scratch_required(length: int) -> int:
+    return align8(length) * 3 + 16
+
+
+class AbiV2LayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mock = build_mock()
+
+    def test_normal_call_reports_three_disjoint_regions_and_v2_abi(self) -> None:
+        for size in (1, 7, 8, 9, 1000, 65536):
+            with self.subTest(size=size):
+                source = bytes((i * 7 + 3) & 0xFF for i in range(size))
+                # A fixed manual capacity keeps the layout below one page;
+                # larger layouts are covered by the high-water tests.
+                [result] = protocol(self.mock, [{"source_base64": encode_b64(source), "capacity": 200000}])
+                self.assertEqual(result["status"], 0, result)
+                self.assertEqual(result["abi_version"], 2)
+                self.assertEqual(result["input_ptr"], 0)
+                self.assertEqual(result["input_bytes"], size)
+                ws = align8(size)
+                cap = 200000
+                scratch = align8(ws + cap)
+                need = mock_scratch_required(size)
+                self.assertEqual(result["workspace_required"], mock_workspace_required(size))
+                self.assertEqual(result["capacity"], cap)
+                self.assertEqual(result["workspace_ptr"], ws)
+                self.assertEqual(result["scratch_required"], need)
+                self.assertEqual(result["scratch_len"], need)
+                self.assertEqual(result["scratch_ptr"], scratch)
+                # Ascending, 8-byte aligned, pairwise disjoint.
+                for ptr in (result["workspace_ptr"], result["scratch_ptr"]):
+                    self.assertEqual(ptr % 8, 0)
+                self.assertLessEqual(0 + size, ws)
+                self.assertLessEqual(ws + cap, scratch)
+                self.assertGreaterEqual(result["memory_before"], scratch + need)
+                self.assertEqual(result["memory_before"], result["memory_after"])
+                self.assertEqual(result["memory_before"] % PAGE, 0)
+                self.assertEqual(base64.b64decode(result["binary"]), expected_output(source))
+
+    def test_v1_only_module_is_rejected_and_legacy_compile_is_never_called(self) -> None:
+        # A v1-only module: the five Draft 10 exports, no compile_v2/scratch_required.
+        v1_only = build_mock(omit_exports=("compile_v2", "scratch_required"))
+        proc = run_host({"wasm": encode_b64(v1_only), "cases": [{"source": "a"}]})
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("compile_v2", proc.stderr)
+        # A module that exports v2 and a legacy compile that traps: if the
+        # launcher called the legacy export, every result would be a host error.
+        with_legacy = build_mock(with_legacy=True)
+        results = protocol(with_legacy, [{"source": "x"}, {"source": "abcd"}, {"source": ""}])
+        self.assertEqual([r["status"] for r in results], [0, 0, 2])
+        self.assertEqual(base64.b64decode(results[0]["binary"]), expected_output(b"x"))
+        self.assertEqual(base64.b64decode(results[1]["binary"]), expected_output(b"abcd"))
+        self.assertEqual(results[2]["error_name"], "syntax")
+
+    def test_size_query_trap_and_memory_growth_failure_are_clear_host_failures(self) -> None:
+        # A trapping size query is a host failure, not a compile failure.  A
+        # size that is valid as a u32 but cannot be reserved is a memory grow
+        # failure before compile_v2 is called; nothing was grown.  V8 commits
+        # large (uncommitted) memory lazily, so "huge" is capped at two pages.
+        for variant, host_error in (
+            (build_mock(scratch="trap"), "scratch_required_trapped"),
+            (build_mock(required="huge", max_pages=2), "memory_grow_failed"),
+            (build_mock(scratch="huge", max_pages=2), "memory_grow_failed"),
+        ):
+            with self.subTest(host_error=host_error):
+                [result] = protocol(variant, [{"source": "abc"}])
+                self.assertIsNone(result["status"], result)
+                self.assertIs(result["ok"], False)
+                self.assertEqual(result["host_error"], host_error)
+                self.assertNotIn("binary", result)
+                self.assertEqual(result["memory_before"], result["memory_after"])
+
+    def test_over_limit_length_is_rejected_by_the_host_with_the_sentinel(self) -> None:
+        # The mock's size queries return 0xffffffff for lengths above
+        # MAX_SOURCE_BYTES.  A protocol case that long is impractical to send,
+        # so the launcher's handling of the sentinel is tested directly against
+        # the mock exports with Node: the sentinel is never treated as a size.
+        self.assertEqual(MAX_SOURCE_BYTES, 4194304)
+        self.assertEqual(abi.MAX_SOURCE_BYTES, MAX_SOURCE_BYTES)
+        self.assertEqual(abi.SIZE_SENTINEL, SENTINEL)
+        self.assertEqual(abi.ABI_VERSION, 2)
+        script = """
+import { readFileSync } from 'node:fs';
+const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[2]), {});
+const e = instance.exports;
+const out = {};
+for (const n of [4194304, 4194305, 0xffffffff]) {
+  out[n] = { ws: e.workspace_required(n) >>> 0, sc: e.scratch_required(n) >>> 0 };
+}
+process.stdout.write(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory(prefix="fool-host10-sentinel-") as tmp:
+            wasm_path = Path(tmp) / "mock.wasm"
+            wasm_path.write_bytes(self.mock)
+            script_path = Path(tmp) / "check.mjs"
+            script_path.write_text(script, encoding="utf-8")
+            proc = subprocess.run([NODE, str(script_path), str(wasm_path)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+        self.assertEqual(out[str(MAX_SOURCE_BYTES)], {
+            "ws": mock_workspace_required(MAX_SOURCE_BYTES),
+            "sc": mock_scratch_required(MAX_SOURCE_BYTES),
+        })
+        self.assertEqual(out[str(MAX_SOURCE_BYTES + 1)], {"ws": SENTINEL, "sc": SENTINEL})
+        self.assertEqual(out["4294967295"], {"ws": SENTINEL, "sc": SENTINEL})
+        # The launcher's own sentinel handling is exercised in
+        # test_launcher_rejects_over_limit_lengths_with_the_sentinel; the
+        # explicit rejection is also required in the source.
+        text = HOST10.read_text(encoding="utf-8")
+        self.assertIn("if (value === SENTINEL)", text)
+        self.assertIn("size_over_limit", text)
+        self.assertIn("MAX_SOURCE_BYTES = 4194304", text)
+
+    def test_launcher_rejects_over_limit_lengths_with_the_sentinel(self) -> None:
+        # Send a real request whose source is over the limit (4 MiB + 1 bytes).
+        # The compiler is the mock, whose size queries return the sentinel.
+        raw = b"a" * (MAX_SOURCE_BYTES + 1)
+        [result] = protocol(self.mock, [{"source_base64": encode_b64(raw)}])
+        self.assertIsNone(result["status"], result)
+        self.assertIs(result["ok"], False)
+        self.assertEqual(result["host_error"], "size_over_limit")
+        self.assertIn("workspace_required", result["message"])
+        self.assertIn("4194305", result["message"])
+        self.assertIn("0xffffffff", result["message"])
+        self.assertIn("4194304", result["message"])
+        self.assertNotIn("binary", result)
+        # Nothing was allocated for the over-limit request.
+        self.assertEqual(result["memory_before"], result["memory_after"])
+        self.assertIsNone(result["workspace_ptr"])
+        # Exactly at the limit is allowed by the size queries (the layout may
+        # still be too large for memory, which is a different, clear failure).
+        [at_limit] = protocol(self.mock, [{"source_base64": encode_b64(b"a" * MAX_SOURCE_BYTES)}])
+        self.assertNotEqual(at_limit.get("host_error"), "size_over_limit", at_limit)
+
+    def test_scratch_sentinel_is_reported_separately(self) -> None:
+        # A compiler whose workspace_required answers normally but whose
+        # scratch_required returns the sentinel for every length.
+        sentinel_scratch = build_mock(scratch="always_sentinel")
+        [result] = protocol(sentinel_scratch, [{"source": "abc"}])
+        self.assertIsNone(result["status"], result)
+        self.assertEqual(result["host_error"], "size_over_limit")
+        self.assertIn("scratch_required", result["message"])
+        self.assertIsNone(result["scratch_ptr"])
+        self.assertNotIn("binary", result)
+        self.assertEqual(result["memory_before"], result["memory_after"])
+
+    def test_manual_capacity_is_used_and_regions_stay_disjoint(self) -> None:
+        source = b"0123456789abcdef"
+        cap = 64
+        [result] = protocol(self.mock, [{"source": source.decode(), "capacity": cap}])
+        self.assertEqual(result["status"], 0, result)
+        self.assertEqual(result["capacity"], cap)
+        self.assertEqual(result["workspace_required"], mock_workspace_required(len(source)))
+        ws = result["workspace_ptr"]
+        scratch = result["scratch_ptr"]
+        self.assertEqual(ws, align8(len(source)))
+        self.assertEqual(scratch, align8(ws + cap))
+        self.assertLessEqual(ws + cap, scratch)
+        self.assertEqual(result["scratch_len"], mock_scratch_required(len(source)))
+        self.assertEqual(base64.b64decode(result["binary"]), expected_output(source))
+        # Too small: status 1, header only when capacity >= 32, never past it.
+        for capacity, required in ((0, None), (8, None), (31, None), (32, 16), (47, 16)):
+            with self.subTest(capacity=capacity):
+                [short] = protocol(self.mock, [{"source": source.decode(), "capacity": capacity}])
+                self.assertEqual(short["status"], 1)
+                self.assertEqual(short["capacity"], capacity)
+                self.assertEqual(short["required_bytes"], required)
+                self.assertEqual(short["workspace_ptr"], ws)
+                self.assertEqual(short["scratch_ptr"], align8(ws + capacity))
+                self.assertNotIn("binary", short)
+
+    def test_compiler_that_grows_memory_during_a_call_is_reported(self) -> None:
+        [result] = protocol(build_mock(grow_during_call=True), [{"source": "abc"}])
+        self.assertIsNone(result["status"], result)
+        self.assertEqual(result["host_error"], "unexpected_memory_growth")
+        self.assertEqual(result["memory_after"], result["memory_before"] + PAGE)
+        self.assertNotIn("binary", result)
+
+    def test_mock_detects_overlapping_or_undersized_regions(self) -> None:
+        # Negative control for the mock itself: calling compile_v2 directly with
+        # a scratch region that overlaps the workspace traps, and a too-small
+        # scratch returns 3.
+        script = """
+import { readFileSync } from 'node:fs';
+const wasm = readFileSync(process.argv[2]);
+const { instance } = await WebAssembly.instantiate(wasm, {});
+const e = instance.exports;
+const src = Buffer.from('abc');
+const ws = 8, cap = 80, sp = 88;
+new Uint8Array(e.memory.buffer, 0, src.length).set(src);
+const out = {};
+out.small = e.compile_v2(0, 3, ws, cap, sp, 0);           // scratch too small
+out.overlong = e.compile_v2(0, 4194305, ws, cap, sp, 20000000);
+out.ok = e.compile_v2(0, 3, ws, cap, sp, 64);
+process.stdout.write(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory(prefix="fool-host10-mockcheck-") as tmp:
+            wasm_path = Path(tmp) / "mock.wasm"
+            wasm_path.write_bytes(self.mock)
+            script_path = Path(tmp) / "check.mjs"
+            script_path.write_text(script, encoding="utf-8")
+            proc = subprocess.run([NODE, str(script_path), str(wasm_path)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["small"], 3)
+            self.assertEqual(out["overlong"], 3)
+            self.assertEqual(out["ok"], 0)
+
+    def test_overlapping_scratch_traps_the_mock(self) -> None:
+        script = """
+import { readFileSync } from 'node:fs';
+const wasm = readFileSync(process.argv[2]);
+const { instance } = await WebAssembly.instantiate(wasm, {});
+const e = instance.exports;
+const src = Buffer.from('abc');
+new Uint8Array(e.memory.buffer, 0, src.length).set(src);
+try { e.compile_v2(0, 3, 8, 80, 8 + 16, 64); process.stdout.write('NO TRAP'); }
+catch (err) { process.stdout.write('TRAP ' + err.message); }
+"""
+        with tempfile.TemporaryDirectory(prefix="fool-host10-mockcheck-") as tmp:
+            wasm_path = Path(tmp) / "mock.wasm"
+            wasm_path.write_bytes(self.mock)
+            script_path = Path(tmp) / "check.mjs"
+            script_path.write_text(script, encoding="utf-8")
+            proc = subprocess.run([NODE, str(script_path), str(wasm_path)], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(proc.stdout.startswith("TRAP "), proc.stdout)
+
+
+class HighWaterReuseTests(unittest.TestCase):
+    """Repeated mixed small/large/small calls on ONE instance keep memory at the
+    first maximum and return exactly what a fresh instance returns."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mock = build_mock()
+
+    def _source(self, index: int, size: int) -> bytes:
+        return bytes(((i * 37 + index * 101 + 11) & 0xFF) for i in range(size))
+
+    def test_small_large_small_on_one_instance_stays_at_high_water(self) -> None:
+        sizes = [3, 20, 65537, 5, 131072, 1, 65536, 2, 200000, 7, 4, 65535, 8, 9, 15, 16, 17, 300000, 2, 3]
+        sources = [self._source(i, n) for i, n in enumerate(sizes)]
+        cases = [{"source_base64": encode_b64(s)} for s in sources]
+        results = protocol(self.mock, cases)
+        fresh = [protocol(self.mock, [case])[0] for case in cases]
+        peak = 0
+        for i, (source, result, f) in enumerate(zip(sources, results, fresh, strict=True)):
+            with self.subTest(index=i, size=len(source)):
+                self.assertEqual(result["status"], 0, result)
+                self.assertEqual(result["binary"], f["binary"])
+                self.assertEqual(result["bytes"], len(source))
+                self.assertEqual(base64.b64decode(result["binary"]), expected_output(source))
+                for key in ("input_ptr", "input_bytes", "capacity", "workspace_ptr", "scratch_ptr", "scratch_len", "workspace_required", "scratch_required"):
+                    self.assertEqual(result[key], f[key], key)
+                total = result["scratch_ptr"] + result["scratch_len"]
+                peak = max(peak, -(-total // PAGE) * PAGE)
+                self.assertEqual(result["memory_after"], result["memory_before"])
+                # Memory is never below the high-water mark and never above it.
+                self.assertEqual(result["memory_before"], peak)
+                self.assertEqual(result["memory_after"], peak)
+                # Disjoint regions for every call, even when earlier calls were larger.
+                self.assertLessEqual(result["input_bytes"], result["workspace_ptr"])
+                self.assertLessEqual(result["workspace_ptr"] + result["capacity"], result["scratch_ptr"])
+                self.assertLessEqual(result["scratch_ptr"] + result["scratch_len"], peak)
+        # Only the first call (3 bytes, one page) did not grow; growth happened
+        # exactly when the high-water mark rose, never on the smaller calls.
+        before = [r["memory_before"] for r in results]
+        after = [r["memory_after"] for r in results]
+        self.assertEqual(before, after)
+        self.assertEqual(before[0], PAGE)
+        # Once the maximum (300000-byte source) is reached, nothing grows after.
+        max_index = sizes.index(max(sizes))
+        self.assertEqual(len(set(after[max_index:])), 1)
+        self.assertEqual(after[-1], after[max_index])
+
+    def test_failures_between_successes_do_not_grow_memory_or_poison_results(self) -> None:
+        big = self._source(1, 70000)
+        small = self._source(2, 5)
+        cases = [
+            {"source_base64": encode_b64(big)},
+            {"source_base64": encode_b64(small), "capacity": 32},
+            {"source_base64": encode_b64(small), "capacity": 0},
+            {"source": ""},
+            {"source": "ERR:4:3"},
+            {"source": "BADREQ"},
+            {"source_base64": encode_b64(small)},
+            {"source_base64": encode_b64(big)},
+        ]
+        results = protocol(self.mock, cases)
+        self.assertEqual([r["status"] for r in results], [0, 1, 1, 2, 2, 3, 0, 0])
+        fresh_big = protocol(self.mock, [{"source_base64": encode_b64(big)}])[0]
+        fresh_small = protocol(self.mock, [{"source_base64": encode_b64(small)}])[0]
+        self.assertEqual(results[0]["binary"], fresh_big["binary"])
+        self.assertEqual(results[7]["binary"], fresh_big["binary"])
+        self.assertEqual(results[6]["binary"], fresh_small["binary"])
+        self.assertEqual(results[3]["error_name"], "syntax")
+        self.assertEqual(results[4]["position"], 3)
+        self.assertEqual(results[5]["error_name"], "invalid_request")
+        # Every case after the first large one stayed at the same high-water mark.
+        self.assertEqual({r["memory_before"] for r in results}, {results[0]["memory_before"]})
+        self.assertEqual({r["memory_after"] for r in results}, {results[0]["memory_before"]})
+
+    def test_capacity_override_larger_than_requested_moves_scratch_region(self) -> None:
+        source = self._source(3, 100)
+        cases = [
+            {"source_base64": encode_b64(source)},
+            {"source_base64": encode_b64(source), "capacity": 200000},
+            {"source_base64": encode_b64(source)},
+        ]
+        results = protocol(self.mock, cases)
+        self.assertEqual([r["status"] for r in results], [0, 0, 0])
+        self.assertEqual(results[0]["scratch_ptr"], align8(results[0]["workspace_ptr"] + results[0]["capacity"]))
+        self.assertEqual(results[1]["capacity"], 200000)
+        self.assertEqual(results[1]["scratch_ptr"], align8(results[1]["workspace_ptr"] + 200000))
+        self.assertGreater(results[1]["scratch_ptr"], results[0]["scratch_ptr"])
+        self.assertGreaterEqual(results[1]["memory_before"], results[1]["scratch_ptr"] + results[1]["scratch_len"])
+        # Back to the small call: the scratch region moves back down, memory stays.
+        self.assertEqual(results[2]["scratch_ptr"], results[0]["scratch_ptr"])
+        self.assertEqual(results[2]["memory_before"], results[1]["memory_before"])
+        self.assertEqual(results[2]["binary"], results[0]["binary"])
+        self.assertEqual(results[1]["binary"], results[0]["binary"])
+
+
+# ---------------------------------------------------------------------------
 # Python binding
 # ---------------------------------------------------------------------------
 
@@ -838,7 +1324,7 @@ class AbiPythonTests(unittest.TestCase):
         self.assertIn("result_position", str(caught.exception))
         with self.assertRaises(abi.HostError) as caught:
             abi.compile(build_mock(trap=True), "x")
-        self.assertIn("compile_trapped", str(caught.exception))
+        self.assertIn("compile_v2_trapped", str(caught.exception))
 
     def test_compile_error_is_returned_not_raised(self) -> None:
         result = abi.compile(self.mock, "ERR:1:3")
@@ -988,21 +1474,23 @@ class HostIsolationCliTests(unittest.TestCase):
 
 
 class RealDriverIntegrationTests(unittest.TestCase):
-    """Compile a fresh program through the real fool driver and this launcher.
+    """Compile fresh programs through the real fool driver and this launcher.
 
     ``FOOL_HOST10_WASM`` may point at a prebuilt compiler Wasm; otherwise the
     current compiler source is built with Seed C0.  A successful result must be
     a valid Wasm module and must execute to the expected value.
     """
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.wasm = Path(INTEGRATION_WASM).read_bytes() if INTEGRATION_WASM else bootstrap.compiler()
+
     def test_real_compiler_compiles_a_source(self) -> None:
-        if INTEGRATION_WASM:
-            wasm = Path(INTEGRATION_WASM).read_bytes()
-        else:
-            wasm = bootstrap.compiler()
         source = "fn f(x: u32) -> u32 { return x + 1 }\n"
-        result = abi.compile(wasm, source)
+        result = abi.compile(self.wasm, source)
         self.assertEqual(result["status"], 0, result)
+        self.assertEqual(result["abi_version"], 2)
+        self.assertEqual(result["memory_before"], result["memory_after"])
         self.assertTrue(result["binary"].startswith(b"\x00asm"))
         self.assertEqual(result["bytes"], len(result["binary"]))
         validate = shutil.which("wasm-validate")
@@ -1011,6 +1499,55 @@ class RealDriverIntegrationTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
         from seed.wasm import run_function
         self.assertEqual(run_function(result["binary"], "f", [41]), 42)
+
+    def test_dirty_scratch_reuse_small_then_small_after_large_matches_fresh_instance(self) -> None:
+        # The first compile leaves its scratch tables behind; the second, much
+        # smaller source must not observe them (regression: Stage2 once trapped
+        # with memory OOB on this sequence when scratch was reused dirty).
+        first = "fn f(x: u32) -> u32 { return 1 + x * 2 }\n"
+        second = "fn one() -> u32 { return 1 }\nfn main(x: u32) -> u32 { return x + one() }\n"
+        large = "fn big(x: u32) -> u32 { let s: u32 = 0 for i in 0..x { s = s + i * 3 + 1 } return s }\n"
+        sources = [first, second, large, second, first]
+        results = abi.compile_many(self.wasm, sources, timeout=600)
+        self.assertEqual([r["status"] for r in results], [0] * len(sources), [r.get("message") for r in results])
+        fresh = [abi.compile(self.wasm, s, timeout=600) for s in sources]
+        for index, (result, one) in enumerate(zip(results, fresh, strict=True)):
+            with self.subTest(index=index):
+                self.assertEqual(result["binary"], one["binary"])
+                self.assertEqual(result["workspace_ptr"], one["workspace_ptr"])
+                self.assertEqual(result["scratch_ptr"], one["scratch_ptr"])
+                self.assertEqual(result["memory_before"], result["memory_after"])
+        from seed.wasm import run_function
+        self.assertEqual(run_function(results[0]["binary"], "f", [41]), 83)
+        self.assertEqual(run_function(results[1]["binary"], "main", [41]), 42)
+        self.assertEqual(run_function(results[3]["binary"], "main", [7]), 8)
+        self.assertEqual(run_function(results[2]["binary"], "big", [10]), sum(i * 3 + 1 for i in range(10)))
+        # Memory stays at the high-water mark of the largest call for the rest.
+        peak = max(r["memory_before"] for r in results)
+        for r in results:
+            self.assertEqual(r["memory_before"], peak)
+            self.assertEqual(r["memory_after"], peak)
+
+    def test_real_over_limit_length_is_rejected_by_the_compiler_and_host(self) -> None:
+        # Exactly over MAX_SOURCE_BYTES: the host refuses before allocating.
+        big = b"a" * (abi.MAX_SOURCE_BYTES + 1)
+        with self.assertRaises(abi.HostError) as caught:
+            abi.compile(self.wasm, big, timeout=600)
+        self.assertIn("size_over_limit", str(caught.exception))
+        # Manual capacity too small reports status 1 with the required length.
+        source = "fn f(x: u32) -> u32 { return x + 1 }\n"
+        full = abi.compile(self.wasm, source, timeout=600)
+        self.assertEqual(full["status"], 0)
+        needed = len(full["binary"])
+        short = abi.compile(self.wasm, source, capacity=32 + needed - 1, timeout=600)
+        self.assertEqual(short["status"], 1)
+        self.assertEqual(short["required_bytes"], needed)
+        self.assertEqual(short["error"], 0xFFFFFFFF)
+        self.assertEqual(short["error_name"], "capacity")
+        exact = abi.compile(self.wasm, source, capacity=32 + needed, timeout=600)
+        self.assertEqual(exact["status"], 0, exact)
+        self.assertEqual(exact["binary"], full["binary"])
+        self.assertEqual(exact["scratch_ptr"], align8(exact["workspace_ptr"] + 32 + needed))
 
 
 if __name__ == "__main__":

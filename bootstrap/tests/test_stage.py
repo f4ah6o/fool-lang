@@ -199,7 +199,7 @@ class StageRunner(unittest.TestCase):
         self.assertEqual(document["failure"]["position"], 1131)
         self._assert_genuine_compile_failure(document["failure"], self.source, stage.LEGACY_ERROR_NAMES)
 
-        # The stage artifact comes from the Draft 10 ABI only.
+        # The stage artifact comes from the ABI v2 (Draft 11) single-module path only.
         self.assertEqual(single["host"], "bootstrap/host10.mjs")
         command = single["command"]
         self.assertEqual(command["argv"], ["node", "bootstrap/host10.mjs"])
@@ -210,6 +210,13 @@ class StageRunner(unittest.TestCase):
         self.assertEqual(single["status"], "ok", single.get("failure"))
         self.assertEqual(single["abi"]["status"], 0)
         self.assertEqual(single["abi"]["input_bytes"], len(self.source_bytes))
+        self.assertEqual(single["abi"]["abi_version"], 2)
+        self.assertEqual(single["abi"]["input_ptr"], 0)
+        self.assertGreaterEqual(single["abi"]["workspace_ptr"], len(self.source_bytes))
+        self.assertGreaterEqual(single["abi"]["scratch_ptr"], single["abi"]["workspace_ptr"] + single["abi"]["capacity"])
+        self.assertGreaterEqual(single["abi"]["scratch_len"], single["abi"]["scratch_required"])
+        self.assertEqual(single["abi"]["memory_before"], single["abi"]["memory_after"])
+        self.assertIn("compile_v2", command["note"])
         artifact = single["artifact"]
         self.assertEqual(artifact["path"], "stage2/stage2.wasm")
         on_disk = (self.out / "stage2" / "stage2.wasm").read_bytes()
@@ -221,7 +228,7 @@ class StageRunner(unittest.TestCase):
         self.assertIsNone(s2["first_failure"])
         self.assertEqual(s2["artifact"], artifact)
         self.assertIn("document probe failed", s2["note"])
-        self.assertIn("Draft 10 ABI", s2["note"])
+        self.assertIn("Draft 11 ABI v2", s2["note"])
         self.assertIs(s2["smoke"]["ok"], True)
         self.assertEqual(s2["smoke"]["values"], [4])
         for partial in s2.get("partial_modules", []):

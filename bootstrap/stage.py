@@ -7,8 +7,11 @@ For one fixed compiler source S = ``bootstrap.compiler_source()``:
 * Stage3 = Stage2(S): the Stage2 Wasm compiles the same S.
 
 Stage1 is produced by C0.  Every later stage is produced by feeding the
-previous stage's Wasm directly to the Draft 10 minimal launcher
-(``bootstrap/host10.mjs`` via ``bootstrap.abi``).  The legacy
+previous stage's Wasm directly to the minimal launcher
+(``bootstrap/host10.mjs`` via ``bootstrap.abi``), which calls the compiler's
+ABI v2 exports ``compile_v2`` / ``scratch_required`` / ``workspace_required``
+with caller-provided, disjoint input, workspace and scratch regions (Draft 11;
+see ``docs/DRAFT11-ABI.md``).  The legacy
 ``bootstrap/host.mjs`` is still used for the *document probe* only: it records
 the known limitation of the old declaration-splitting host and never produces
 the single-module stage artifact.  The CPU frontend and its nested IR are never
@@ -212,7 +215,7 @@ def run_abi(
     host: str | os.PathLike[str] | None = None,
     timeout: float | None = ABI_TIMEOUT,
 ) -> dict[str, Any]:
-    """Compile one source through the Draft 10 launcher ``bootstrap/host10.mjs``.
+    """Compile one source through the launcher ``bootstrap/host10.mjs`` (ABI v2).
 
     This is a thin call into ``bootstrap.abi``; the source is passed as text
     and only the ABI result (status, diagnostics, output bytes) comes back.
@@ -325,9 +328,11 @@ def _abi_command(source_sha256: str) -> dict[str, Any]:
             "cases": [{"source": f"<same S; sha256={source_sha256}>"}],
         },
         "note": (
-            "Draft 10 minimal launcher bootstrap/host10.mjs (via bootstrap.abi): one UTF-8 "
-            "source in, status/header/output bytes out. Only bytes are marshalled; no CPU IR, "
-            "token, AST, operator table or Wasm instruction is passed to or interpreted by the host."
+            "Draft 10 minimal launcher bootstrap/host10.mjs (via bootstrap.abi), now speaking compiler ABI v2 "
+            "(Draft 11): one UTF-8 source in, status/header/output bytes out. The host asks workspace_required "
+            "and scratch_required, lays out disjoint input/workspace/scratch regions and calls "
+            "compile_v2. Only bytes are marshalled; no CPU IR, token, AST, operator table or Wasm "
+            "instruction is passed to or interpreted by the host."
         ),
     }
 
@@ -376,6 +381,7 @@ def _smoke(wasm: bytes, launcher: Path | None = None) -> dict[str, Any]:
             "status": 0,
             "values": [value],
             "binary_bytes": len(binary),
+            "abi_version": answer.get("abi_version"),
         }
     )
     return record
@@ -673,7 +679,7 @@ def _attempt_single(
     out_dir: Path,
     launcher: Path | None,
 ) -> dict[str, Any]:
-    """Single-module compile through the Draft 10 ABI (bootstrap/host10.mjs)."""
+    """Single-module compile through ABI v2 (bootstrap/host10.mjs)."""
     source_sha = _sha256(source.encode("utf-8"))
     attempt: dict[str, Any] = {
         "mode": "single_module",
@@ -742,9 +748,17 @@ def _attempt_single(
             "artifact": artifact,
             "abi": {
                 "status": 0,
+                "abi_version": result.get("abi_version"),
+                "input_ptr": result.get("input_ptr"),
                 "input_bytes": result.get("input_bytes"),
                 "capacity": result.get("capacity"),
                 "workspace_required": result.get("workspace_required"),
+                "workspace_ptr": result.get("workspace_ptr"),
+                "scratch_required": result.get("scratch_required"),
+                "scratch_ptr": result.get("scratch_ptr"),
+                "scratch_len": result.get("scratch_len"),
+                "memory_before": result.get("memory_before"),
+                "memory_after": result.get("memory_after"),
                 "bytes": result.get("bytes"),
             },
         }
@@ -778,7 +792,7 @@ def _run_later_stage(
         record["smoke"] = smoke
     if failure is None and document_attempt["status"] == "failed":
         record["note"] = (
-            "The single-module artifact was produced through the Draft 10 ABI (host10.mjs). "
+            "The single-module artifact was produced through the Draft 11 ABI v2 single-module path (host10.mjs). "
             "The legacy document probe failed because host.mjs document mode compiles each "
             "declaration separately."
         )
@@ -802,7 +816,17 @@ def _static_host10_check() -> dict[str, Any]:
     legacy = "host.mjs" in text
     forbidden_tokens = [
         token
-        for token in ("child_process", "node:http", "node:https", "node:net", "node:dgram", "worker_threads")
+        for token in (
+            "child_process",
+            "node:http",
+            "node:https",
+            "node:net",
+            "node:dgram",
+            "worker_threads",
+            "fetch(",
+            "WebSocket",
+            "require(",
+        )
         if token in text
     ]
     ok = not relative and not forbidden and not dynamic and not legacy and not forbidden_tokens
@@ -904,6 +928,7 @@ def _isolated_host_run(artifact_wasm: bytes | None, launcher: Path | None, out_d
         result={"status": 0, "bytes": len(answer["binary"])},
         value=value,
         expected=SMOKE_EXPECTED[0],
+        abi_version=answer.get("abi_version"),
     )
     if not ok:
         record["reason"] = (

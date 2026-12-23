@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Draft 10 minimal launcher: bytes in, bytes out, nothing else.
+// Minimal launcher: bytes in, bytes out, nothing else (Draft 11 ABI v2).
 //
 // This file is intentionally self-contained (Node built-ins only) so that it
 // can be copied next to a compiler Wasm and an unmodified source into an
@@ -7,15 +7,37 @@
 // checking, scoping, operator lookup, instruction selection, section assembly
 // or linking.  Its whole job is:
 //
-//   1. allocate an input buffer and a workspace in the module's linear memory,
-//   2. copy the UTF-8 source bytes into the input buffer,
-//   3. call workspace_required and compile,
-//   4. copy the status / result_len / result_error / result_position and the
-//      output bytes out of memory,
-//   5. print the result, or an error message.
+//   1. ask the compiler for its workspace and scratch sizes and lay the input,
+//      workspace and scratch out as three disjoint regions of linear memory,
+//   2. grow linear memory BEFORE the call if the high-water mark is not yet
+//      covered, and never while a compile call is running,
+//   3. copy the UTF-8 source bytes into the input region at address 0,
+//   4. call compile_v2(input_ptr, input_len, workspace_ptr, capacity,
+//      scratch_ptr, scratch_len),
+//   5. copy the status / result_len / result_error / result_position and the
+//      output bytes out of memory (re-reading memory.buffer after the call),
+//   6. print the result, or an error message.
 //
-// The only compiler exports it knows are the five functions in
-// docs/DRAFT10-ABI.md plus the exported `memory`.
+// The compiler exports it knows are compile_v2, scratch_required,
+// workspace_required, result_len, result_error, result_position and the
+// exported `memory` (docs/DRAFT11-ABI.md).  The legacy `compile` export is
+// neither required nor called.  A module without the v2 exports is rejected.
+//
+// Region layout (byte addresses in the compiler's linear memory):
+//
+//   input      [0, input_len)                         at INPUT_PTR = 0
+//   workspace  [workspace_ptr, workspace_ptr + capacity)
+//   scratch    [scratch_ptr, scratch_ptr + scratch_len)
+//
+//   workspace_ptr = align8(input_len)
+//   scratch_ptr   = align8(workspace_ptr + capacity)
+//
+// All three are disjoint by construction (align8 never moves a base below the
+// previous region's end).  Bases depend only on the current call's sizes, so a
+// later, larger call simply moves the later regions further up; every address
+// used by the current call is computed before any memory.grow.  The instance
+// keeps its linear memory at the high-water mark of all calls made so far: a
+// call that fits the pages already present does not call memory.grow at all.
 //
 // Protocols
 // ---------
@@ -41,7 +63,7 @@
 //   2 usage / environment / compiler-Wasm error.
 //
 // One instance is created per invocation and reused for every case.  Nothing
-// from a previous compile is read: each case allocates, calls, copies its
+// from a previous compile is read: each case lays out, calls, copies its
 // output out of memory immediately, and only then moves on.
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -56,12 +78,14 @@ const ERROR_NAMES = Object.freeze({
   7: 'read_only_assignment',
 });
 
+// Draft 11 ABI v2.  The legacy `compile` (v1) export is not used.
 const REQUIRED_EXPORTS = Object.freeze([
-  'compile',
+  'compile_v2',
+  'scratch_required',
+  'workspace_required',
   'result_len',
   'result_error',
   'result_position',
-  'workspace_required',
 ]);
 
 const PAGE_SIZE = 65536;
@@ -69,6 +93,8 @@ const ADDRESS_SPACE = 0x100000000; // 2^32 bytes; valid addresses are 0..2^32-1
 const HEADER_BYTES = 32;
 const INPUT_PTR = 0;
 const ALIGN = 8;
+const SENTINEL = 0xffffffff; // size query result for over-limit lengths
+const MAX_SOURCE_BYTES = 4194304; // MAX_SOURCE_BYTES in bootstrap/driver.fool
 
 class LauncherError extends Error {
   constructor(code, message) {
@@ -83,6 +109,10 @@ function messageOf(error) {
 
 function hostFailure(code, message) {
   return { status: null, ok: false, host_error: code, message };
+}
+
+function alignUp(value) {
+  return Math.ceil(value / ALIGN) * ALIGN;
 }
 
 // ---------------------------------------------------------------------------
@@ -100,7 +130,10 @@ function loadCompiler(wasmBytes) {
   const exports = instance.exports;
   for (const name of REQUIRED_EXPORTS) {
     if (typeof exports[name] !== 'function') {
-      throw new LauncherError('missing_export', `compiler Wasm does not export function '${name}'`);
+      throw new LauncherError(
+        'missing_export',
+        `compiler Wasm does not export function '${name}' (ABI v2: compile_v2/scratch_required/workspace_required)`,
+      );
     }
   }
   if (!(exports.memory instanceof WebAssembly.Memory)) {
@@ -109,8 +142,10 @@ function loadCompiler(wasmBytes) {
   return { exports, memory: exports.memory };
 }
 
-// Grow linear memory before the call, never during it.  Returns nothing; the
-// caller re-reads memory.buffer after every compiler call.
+// Grow linear memory before the call, never during it.  A total already
+// covered by the current pages does not call memory.grow at all (the instance
+// keeps its high-water mark across calls).  Returns nothing; the caller
+// re-reads memory.buffer after every compiler call.
 function ensureMemory(memory, totalBytes) {
   const neededPages = Math.ceil(totalBytes / PAGE_SIZE);
   const currentPages = memory.buffer.byteLength / PAGE_SIZE;
@@ -176,6 +211,24 @@ function prepareCase(rawCase) {
   return { bytes, capacity };
 }
 
+// Query an exported size function.  The sentinel 0xffffffff is not a size:
+// it is the compiler's way of reporting that the length is over the limit.
+function querySize(v, name, inputBytes) {
+  let value;
+  try {
+    value = v[name](inputBytes) >>> 0;
+  } catch (error) {
+    throw new LauncherError(`${name}_trapped`, `${name} trapped: ${messageOf(error)}`);
+  }
+  if (value === SENTINEL) {
+    throw new LauncherError(
+      'size_over_limit',
+      `${name}(${inputBytes}) returned the sentinel 0xffffffff: input length ${inputBytes} is over the compiler limit of ${MAX_SOURCE_BYTES} bytes`,
+    );
+  }
+  return value;
+}
+
 function runCase(environment, rawCase) {
   const { exports: v, memory } = environment;
   let prepared;
@@ -188,26 +241,18 @@ function runCase(environment, rawCase) {
   const { bytes, capacity: capacityOverride } = prepared;
   const inputBytes = bytes.length;
 
-  let requested;
-  try {
-    requested = v.workspace_required(inputBytes) >>> 0;
-  } catch (error) {
-    return {
-      capacity: null,
-      input_bytes: inputBytes,
-      ...hostFailure('workspace_required_trapped', `workspace_required trapped: ${messageOf(error)}`),
-    };
-  }
-  const capacity = capacityOverride === null ? requested : capacityOverride;
-  // The input occupies [0, inputBytes); the workspace starts at the next
-  // 8-byte boundary so that it is 4-byte aligned and never overlaps the input.
-  const workspacePtr = Math.ceil(inputBytes / ALIGN) * ALIGN;
-  const total = workspacePtr + capacity;
   const base = {
-    capacity,
-    workspace_required: requested,
-    workspace_ptr: workspacePtr,
+    abi_version: 2,
+    input_ptr: INPUT_PTR,
     input_bytes: inputBytes,
+    capacity: null,
+    workspace_required: null,
+    workspace_ptr: null,
+    scratch_required: null,
+    scratch_ptr: null,
+    scratch_len: null,
+    memory_before: memory.buffer.byteLength,
+    memory_after: memory.buffer.byteLength,
   };
 
   const call = (name, ...args) => {
@@ -219,22 +264,52 @@ function runCase(environment, rawCase) {
   };
 
   try {
-    if (total > ADDRESS_SPACE) {
+    // Ask the compiler for both sizes before touching memory or calling it.
+    const requested = querySize(v, 'workspace_required', inputBytes);
+    const scratchRequired = querySize(v, 'scratch_required', inputBytes);
+    const capacity = capacityOverride === null ? requested : capacityOverride;
+    base.capacity = capacity;
+    base.workspace_required = requested;
+    base.scratch_required = scratchRequired;
+    base.scratch_len = scratchRequired;
+
+    // Disjoint regions in ascending address order: input at 0, then the
+    // workspace, then scratch.  Every base is an 8-byte multiple.
+    const workspacePtr = alignUp(inputBytes);
+    const scratchPtr = alignUp(workspacePtr + capacity);
+    const total = scratchPtr + scratchRequired;
+    base.workspace_ptr = workspacePtr;
+    base.scratch_ptr = scratchPtr;
+    if (total > ADDRESS_SPACE || total >= SENTINEL) {
+      // 0xffffffff is reserved as the "over limit" sentinel in the ABI, so a
+      // layout ending exactly at it is refused as well.
       throw new LauncherError(
-        'workspace_too_large',
-        `workspace at ${workspacePtr} with capacity ${capacity} does not fit the 32-bit address space`,
+        'layout_too_large',
+        `input ${inputBytes} + workspace ${capacity} + scratch ${scratchRequired} bytes do not fit the 32-bit address space`,
       );
     }
+    // Grow BEFORE the call if (and only if) the high-water mark is not yet
+    // covered; never while compile_v2 is running.
     ensureMemory(memory, total);
-    // Re-read memory.buffer after any growth.
+    base.memory_before = memory.buffer.byteLength;
+    // Re-read memory.buffer after any growth before writing the input.
     if (inputBytes > 0) {
       new Uint8Array(memory.buffer, INPUT_PTR, inputBytes).set(bytes);
     }
     let status;
     try {
-      status = v.compile(INPUT_PTR, inputBytes, workspacePtr, capacity) >>> 0;
+      status = v.compile_v2(INPUT_PTR, inputBytes, workspacePtr, capacity, scratchPtr, scratchRequired) >>> 0;
     } catch (error) {
-      throw new LauncherError('compile_trapped', `compile trapped: ${messageOf(error)}`);
+      throw new LauncherError('compile_v2_trapped', `compile_v2 trapped: ${messageOf(error)}`);
+    }
+    // The compiler must not grow memory during a call: its scratch region is
+    // the caller-provided one and the host only grows before the call.
+    base.memory_after = memory.buffer.byteLength;
+    if (base.memory_after !== base.memory_before) {
+      throw new LauncherError(
+        'unexpected_memory_growth',
+        `compile_v2 changed linear memory from ${base.memory_before} to ${base.memory_after} bytes; the host owns memory growth`,
+      );
     }
 
     switch (status) {
@@ -242,7 +317,7 @@ function runCase(environment, rawCase) {
         if (capacity < HEADER_BYTES) {
           throw new LauncherError(
             'result_exceeds_capacity',
-            `compile returned 0 but capacity ${capacity} cannot even hold the ${HEADER_BYTES}-byte header`,
+            `compile_v2 returned 0 but capacity ${capacity} cannot even hold the ${HEADER_BYTES}-byte header`,
           );
         }
         const length = call('result_len', workspacePtr);
@@ -252,16 +327,17 @@ function runCase(environment, rawCase) {
             `result_len ${length} exceeds the workspace payload capacity ${capacity - HEADER_BYTES}`,
           );
         }
+        // Re-read memory.buffer after the call before reading the workspace.
         const buffer = memory.buffer;
         const start = workspacePtr + HEADER_BYTES;
-        if (start + length > buffer.byteLength) {
+        if (start + length > buffer.byteLength || start + length > scratchPtr) {
           throw new LauncherError(
             'result_out_of_memory',
-            `result [${start}, ${start + length}) lies outside linear memory (${buffer.byteLength} bytes)`,
+            `result [${start}, ${start + length}) lies outside the workspace region (${buffer.byteLength} bytes of memory)`,
           );
         }
-        // Copy immediately: the output is only valid until the next compile or
-        // memory growth, and this copy is what the next case cannot disturb.
+        // Copy immediately: the output is only valid until the next compile,
+        // and this copy is what the next case cannot disturb.
         const output = Buffer.from(new Uint8Array(buffer, start, length));
         return {
           ...base,
@@ -326,7 +402,7 @@ function runCase(environment, rawCase) {
       default:
         throw new LauncherError(
           'unexpected_status',
-          `compile returned status ${status}; expected one of 0 (success), 1 (capacity), 2 (rejected), 3 (invalid request)`,
+          `compile_v2 returned status ${status}; expected one of 0 (success), 1 (capacity), 2 (rejected), 3 (invalid request)`,
         );
     }
   } catch (error) {
@@ -411,7 +487,7 @@ const USAGE = [
   '  node host10.mjs --wasm compiler.wasm --source S --json',
   '  node host10.mjs --wasm compiler.wasm --source - > out.wasm',
   '',
-  'options: --wasm FILE  compiler Wasm (Draft 10 ABI)',
+  'options: --wasm FILE  compiler Wasm (Draft 11 ABI v2: compile_v2, scratch_required)',
   '         --source FILE  raw source bytes; "-" reads stdin',
   '         --out FILE     write the compiled binary on success',
   '         --capacity N   override workspace_required(input_len) for this call',

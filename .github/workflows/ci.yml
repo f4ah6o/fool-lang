@@ -110,18 +110,43 @@ jobs:
           python bootstrap/tests/test_host10.py
           python bootstrap/tests/test_draft10_qa.py --require
 
+      - name: Draft 11 ABI v2 (host10 reuse, capacity, purity and compiler-side checks)
+        run: |
+          set -euo pipefail
+          python bootstrap/tests/test_purity.py
+          python bootstrap/tests/test_draft11_abi.py
+          python bootstrap/tests/test_draft11_qa.py
+
+      - name: Build the reproducible compiler distribution (Stage2, S, launcher, manifest)
+        run: |
+          set -euo pipefail
+          python -m bootstrap.dist --out "$RUNNER_TEMP/fool-dist"
+          ls -la "$RUNNER_TEMP/fool-dist"
+
+      - name: Distribution-only rebuild and unseen-program checks (Node only, no dev tree)
+        run: python bootstrap/tests/test_distribution.py -v
+
+      - name: Upload compiler distribution artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fool-dist-draft11
+          path: ${{ runner.temp }}/fool-dist
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Frontend tests
         run: python -m unittest discover -v -s frontend/tests -t .
 
       - name: Tooling CLI and LSP tests
         run: python -m unittest discover -v -s tooling/tests -t .
 
-      - name: Lean proofs (Mul32, RedAt, GeneratedExamples)
+      - name: Lean proofs (Mul32, RedAt, GeneratedExamples, CapacityBounds)
         run: |
           set -euo pipefail
           lean proofs/Mul32.lean
           lean proofs/RedAt.lean
           lean proofs/GeneratedExamples.lean
+          lean proofs/CapacityBounds.lean
 
       - name: "Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)"
         run: |
@@ -200,3 +225,7 @@ jobs:
       - name: Full suite on real GPU (all groups; exit 0 only when all pass)
         shell: bash
         run: python check.py
+
+      - name: GPU control-flow compiler tests (real GPU; Draft 11)
+        shell: bash
+        run: python -m unittest -v gpu.compiler.tests.test_control_wasm

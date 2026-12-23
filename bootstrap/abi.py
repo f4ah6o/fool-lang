@@ -1,9 +1,11 @@
-"""Thin Python binding for the Draft 10 minimal launcher ``bootstrap/host10.mjs``.
+"""Thin Python binding for the minimal launcher ``bootstrap/host10.mjs``.
 
-The Python side only base64-encodes the compiler Wasm and the source bytes and
-decodes the launcher's JSON answer.  It does not inspect the source, the
-workspace header or the output Wasm; the only fields it knows are the status
-codes and error names from ``docs/DRAFT10-ABI.md``.
+The launcher speaks compiler ABI v2 (``compile_v2`` with caller-provided
+scratch; see ``docs/DRAFT11-ABI.md`` and ``docs/DRAFT10-ABI.md``).  The Python
+side only base64-encodes the compiler Wasm and the source bytes and decodes the
+launcher's JSON answer.  It does not inspect the source, the workspace header
+or the output Wasm; the only fields it knows are the status codes and error
+names from the ABI document.
 
 Typical use::
 
@@ -19,7 +21,10 @@ Typical use::
 ``source`` may be ``str`` (sent as JSON text and encoded to UTF-8 by the
 launcher) or ``bytes`` (sent unchanged as base64, so even invalid UTF-8 reaches
 the compiler byte-for-byte).  Compiler results are returned as dictionaries,
-including failures (status 1/2/3).  A launcher-level failure raises
+including failures (status 1/2/3).  Success answers also carry the region
+layout (``input_ptr``, ``workspace_ptr``, ``capacity``, ``scratch_ptr``,
+``scratch_len``) and the memory sizes before and after the call
+(``memory_before`` / ``memory_after``).  A launcher-level failure raises
 :class:`HostError`; it is never confused with a source being rejected.
 """
 from __future__ import annotations
@@ -38,6 +43,9 @@ __all__ = [
     "STATUS_CAPACITY",
     "STATUS_REJECTED",
     "STATUS_INVALID_REQUEST",
+    "ABI_VERSION",
+    "MAX_SOURCE_BYTES",
+    "SIZE_SENTINEL",
     "HostError",
     "run",
     "compile",
@@ -52,7 +60,14 @@ STATUS_CAPACITY = 1
 STATUS_REJECTED = 2
 STATUS_INVALID_REQUEST = 3
 
-# docs/DRAFT10-ABI.md, result_error values 1..7.
+# Draft 11 compiler ABI version implemented by host10.mjs.
+ABI_VERSION = 2
+# MAX_SOURCE_BYTES in bootstrap/driver.fool; longer inputs are over the limit.
+MAX_SOURCE_BYTES = 4194304
+# workspace_required / scratch_required answer for a length over the limit.
+SIZE_SENTINEL = 0xFFFFFFFF
+
+# ABI result_error values 1..7.
 ERROR_NAMES = {
     1: "syntax",
     2: "type",
