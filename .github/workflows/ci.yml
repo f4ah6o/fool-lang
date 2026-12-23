@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      gpu:
+        description: "Also run the optional real-GPU job on a self-hosted runner labelled gpu"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cpu-required:
+    name: CPU required (no GPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Check Markdown relative links and anchors
+        run: python qa/check_links.py
+
+      - name: Check frozen conformance hashes and oracle self-test
+        run: python qa/run_conformance.py --freeze-check-only
+
+      - name: Check original draft hashes
+        run: python -c "from check import original; original()"
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install WABT (wasm-validate)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          wasm-validate --version
+
+      - name: Install MoonBit with the official installer
+        run: |
+          set -euo pipefail
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.moon/bin:$PATH"
+          moon version --all
+
+      - name: Install Lean 4.24.0 with elan
+        run: |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain leanprover/lean4:v4.24.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          lean --version
+
+      - name: Require every CPU dependency (missing dependency fails)
+        run: |
+          set -euo pipefail
+          for tool in python moon moonc node wasm-validate lean; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::missing required CPU dependency: $tool"
+              exit 77
+            fi
+          done
+          python --version
+          moon version --all
+          moonc -v
+          node --version
+          wasm-validate --version
+          lean --version
+
+      - name: Probe original draft experiment
+        run: python fool-probe.py
+
+      - name: Seed C0 tests
+        run: python seed/tests/test_seed.py
+
+      - name: Frontend tests
+        run: python -m unittest discover -v -s frontend/tests -t .
+
+      - name: Tooling CLI and LSP tests
+        run: python -m unittest discover -v -s tooling/tests -t .
+
+      - name: Lean proofs (Mul32, RedAt, GeneratedExamples)
+        run: |
+          set -euo pipefail
+          lean proofs/Mul32.lean
+          lean proofs/RedAt.lean
+          lean proofs/GeneratedExamples.lean
+
+      - name: Integration Bootstrap and Editor
+        run: python -m unittest -v test_integration.Bootstrap test_integration.Editor
+
+      - name: Independent conformance (CPU suites)
+        run: >-
+          python qa/run_conformance.py
+          --suite freeze --suite placement --suite seed
+          --suite frontend --suite cli --suite lsp
+          --json "$RUNNER_TEMP/cpu-conformance.json"
+
+      - name: E04 research tests
+        run: python -m unittest -v research.e04.tests.test_e04
+
+  gpu-optional:
+    name: Optional real GPU hardware
+    if: >-
+      ${{
+        (github.event_name == 'workflow_dispatch' && inputs.gpu) ||
+        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'gpu'))
+      }}
+    runs-on: [self-hosted, gpu]
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Require provisioned tools and a real hardware adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tool in python moon moonc node wasm-validate lean; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::missing GPU-runner dependency: $tool"
+              exit 77
+            fi
+          done
+          python - <<'PY'
+          import sys
+          import numpy
+          import wgpu
+
+          print("python", sys.version.split()[0], "numpy", numpy.__version__, "wgpu", wgpu.__version__)
+          adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+          if adapter is None:
+              raise SystemExit("no WebGPU adapter; the real GPU job cannot run")
+          info = dict(adapter.info)
+          print("adapter:", info)
+          kind = str(info.get("adapter_type", "")).replace("_", "").lower()
+          if kind not in ("integratedgpu", "discretegpu"):
+              raise SystemExit(
+                  "real GPU hardware required; refusing adapter_type=%r device=%r"
+                  % (info.get("adapter_type"), info.get("device"))
+              )
+          adapter.request_device_sync()
+          print("real GPU adapter accepted")
+          PY
+
+      - name: Full suite on real GPU (all groups; exit 0 only when all pass)
+        shell: bash
+        run: python check.py

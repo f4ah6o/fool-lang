@@ -10,6 +10,9 @@
 
 ```sh
 
+# 追跡 Markdown の相対リンクとアンカー（過去証跡 logs/ と original/ は既定で除外）
+.venv/bin/python qa/check_links.py
+
 # 全適合試験（成功 0 / 失敗 1 / 必須の未実行あり 77）
 .venv/bin/python qa/run_conformance.py --json qa/reports/conformance_report.json
 
@@ -28,6 +31,34 @@ wgpu（`targets.run_wgsl`）、Lean 4（`.cache/lean/bin/lean` または `FOOL_L
 任意依存が無い試験は PASS にせず `UNAVAILABLE` とし、終了コード 77 で集計する。
 `--root DIR` は隔離コピーを試験する内部用（変異試験が使用）。
 
+## リンク検査と CI
+
+`qa/check_links.py` は `git ls-files` の追跡 Markdown だけを対象に、相対リンク（画像を含む）の実在と、
+Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複見出しの `-1` 付与を含む）および
+明示 HTML `id`/`name` と照合する。コードフェンス・インラインコード・HTML コメント内のリンクは無視し、
+外部 URL・プロトコル相対 URL・ルート絶対 URL は対象外とする。
+`logs/` と `original/` は過去証跡として既定で除外し、`--include-historical` で含める。
+壊れたリンク・アンカーがあれば終了コード 1、ファイル一覧の取得失敗または対象 0 件なら 2 で終了する。
+`--all-files` は git 管理外のフィクスチャ用、`--root DIR` はリポジトリ基点の指定である。
+
+`.github/workflows/ci.yml` は GPU を必要としない必須群と、実 GPU が必要な任意群を分離する。
+
+- **cpu-required**（push / pull_request / workflow_dispatch、ubuntu-latest）:
+  Python 3.13、Node.js 26、MoonBit（公式インストーラ）、WABT、Lean 4.24.0（elan）を導入し、
+  リンク検査、FREEZE、原本ハッシュ、`probe`、`seed`、`frontend`、`tooling`、Lean 証明3件、
+  `integration`（Bootstrap と Editor）、CPU 適合スイート6群（freeze placement seed frontend cli lsp）、
+  `e04` を実行する。必須ツールが欠けた場合は事前検査が終了コード 77 で失敗し、各試験の終了コード 77・
+  SKIP・未実行も非ゼロ終了として扱う。`continue-on-error` は使わない。
+- **gpu-optional**（workflow_dispatch の `gpu` 入力は既定で有効、または pull_request の `gpu` ラベル）:
+  `[self-hosted, gpu]` ランナーで、依存ツールと wgpu/NumPy が導入済みであることを前提とする。
+  前検査が `adapter_type` を確認し、`IntegratedGPU` または `DiscreteGPU` の実機以外
+  （CPU・ソフトウェアアダプタ・アダプタなし）は失敗させる。そのうえで `python check.py` の全群を実行し、
+  終了コード 0 のときだけ成功とする。
+- CPU 必須ジョブは wgpu/NumPy を導入しない。`gpu.compiler`、`targets`、`test_integration.Hardware`、
+  全スイートの `conformance`、`mutations` は GPU 任意ジョブ側でのみ全体を実行する。
+  `targets` の Wasm/Lean 部分は CPU でも動くが、入口の必須群が WGSL 実行を含むため CPU 必須群からは
+  外している（部分分離は残課題）。
+
 ## ファイル
 
 | ファイル | 役割 |
@@ -35,6 +66,7 @@ wgpu（`targets.run_wgsl`）、Lean 4（`.cache/lean/bin/lean` または `FOOL_L
 | `run_conformance.py` | 独立QAランナー本体。契約APIを実際に import し、CLI/LSP は実サブプロセスで通信する |
 | `mutation_check.py` | 実装を一時ディレクトリへ複製し、13種の変異を1つずつ入れてランナーを実行。期待領域の試験が実際に FAIL するか確認 |
 | `wasm_probe.mjs` | Node の組込み `WebAssembly` だけで v0 Seed 生成 Wasm を実行する独立ドライバ |
+| `check_links.py` | 追跡 Markdown の相対リンク・見出しアンカー・HTML アンカーの検査（`logs/`・`original/` は既定で除外） |
 | `reports/conformance_report.json` | 最新の全適合試験結果（テストID・状態・詳細・集計） |
 | `reports/mutation_report.json` | 最新の変異試験結果（変異内容・終了コード・FAILしたテストID） |
 
