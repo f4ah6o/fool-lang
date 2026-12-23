@@ -1,15 +1,15 @@
-"""Build Draft 11 assets (or full static site) for the fool-lang GitHub Pages demo.
+"""Build Draft 12 assets (or full static site) for the fool-lang GitHub Pages demo.
 
 Generates:
-  - <assets>/stage2.wasm           (self-hosted Draft 11 compiler Wasm, ABI v2)
+  - <assets>/stage2.wasm           (self-hosted Draft 12 compiler Wasm, ABI v2)
   - <assets>/compiler-source.fool  (concatenated compiler source S)
+  - <assets>/v1.fool               (unmodified language/v1.fool for Draft 12 M3 GPU demo)
   - <assets>/launcher.mjs          (standalone Node.js ABI v2 launcher from host10.mjs)
   - <assets>/stage-manifest.json   (build-time Stage1/2/3 verification summary)
-  - <assets>/gpu-shaders.json      (WGSL expression + Draft 11 control-flow shaders)
+  - <assets>/gpu-shaders.json      (WGSL expression + Draft 11 control-flow + Draft 12 program shaders)
 
 No WebGPU adapter or wgpu/numpy package is required to build the assets; the WGSL
-shader strings are pure Python constants in ``gpu.compiler.wgsl`` and
-``gpu.compiler.wasm_wgsl``.
+shader strings are pure Python constants in ``gpu.compiler.*``.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +58,19 @@ def _git_commit(repo_root: Path) -> str | None:
     return None
 
 
-def _load_modules(source_repo: Path) -> tuple[Any, Any, Any, Any]:
+def _ensure_numpy_stub() -> None:
+    """Provide a lightweight numpy stub if numpy is absent (only WGSL strings are read)."""
+    if "numpy" in sys.modules:
+        return
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        stub = types.ModuleType("numpy")
+        stub.uint32 = int  # type: ignore[attr-defined]
+        sys.modules["numpy"] = stub
+
+
+def _load_modules(source_repo: Path) -> tuple[Any, Any, Any, Any, Any, Any]:
     resolved = str(source_repo.resolve())
     if resolved not in sys.path:
         sys.path.insert(0, resolved)
@@ -65,10 +78,28 @@ def _load_modules(source_repo: Path) -> tuple[Any, Any, Any, Any]:
     from bootstrap import stage as bootstrap_stage  # type: ignore[import-not-found]
     from gpu.compiler import wasm_wgsl, wgsl  # type: ignore[import-not-found]
 
-    return bootstrap, bootstrap_stage, wgsl, wasm_wgsl
+    program_ir = None
+    program_wasm = None
+    try:
+        _ensure_numpy_stub()
+        from gpu.compiler import program_ir as _pir  # type: ignore[import-not-found]
+        from gpu.compiler import program_wasm as _pw  # type: ignore[import-not-found]
+
+        program_ir = _pir
+        program_wasm = _pw
+    except ImportError:
+        pass
+
+    return bootstrap, bootstrap_stage, wgsl, wasm_wgsl, program_ir, program_wasm
 
 
-def _export_gpu_shaders(source_repo: Path, wgsl: Any, wasm_wgsl: Any) -> dict[str, Any]:
+def _export_gpu_shaders(
+    source_repo: Path,
+    wgsl: Any,
+    wasm_wgsl: Any,
+    program_ir: Any,
+    program_wasm: Any,
+) -> dict[str, Any]:
     rules_path = source_repo / "frontend" / "fixtures" / "v1_rules.json"
     rules = json.loads(rules_path.read_text(encoding="utf-8"))
 
@@ -148,9 +179,53 @@ def _export_gpu_shaders(source_repo: Path, wgsl: Any, wasm_wgsl: Any) -> dict[st
             }
         )
 
+    # Draft 12 multi-function program IR & Wasm encoder shaders.
+    has_program_ir = (
+        program_ir is not None
+        and program_wasm is not None
+        and hasattr(program_ir, "_WGSL_FRONT")
+        and hasattr(program_wasm, "program_ops_shader")
+    )
+    if has_program_ir:
+        constants.update(
+            {
+                "PIR_MAX_FUNCTIONS": program_ir.MAX_FUNCTIONS,
+                "PIR_MAX_PARAMS": program_ir.MAX_PARAMS,
+                "PIR_ROW_WORDS": program_ir._ROW_WORDS,
+                "PIR_DECL_FIELDS": program_ir._DECL_FIELDS,
+                "PIR_RES_FIELDS": program_ir._RES_FIELDS,
+                "PIR_CALL_FIELDS": program_ir._CALL_FIELDS,
+                "PIR_MAX_OUT": program_ir._MAX_OUT,
+            }
+        )
+        shaders.update(
+            {
+                "pir_decl": program_ir._WGSL_DECL,
+                "pir_dup": program_ir._WGSL_DUP,
+                "pir_graph": program_ir._WGSL_GRAPH,
+                "pir_clo_init": program_ir._WGSL_CLOSURE_INIT,
+                "pir_clo_step": program_ir._WGSL_CLOSURE_STEP,
+                "pir_clo_finish": program_ir._WGSL_CLOSURE_FINISH,
+                "pir_front": program_ir._WGSL_FRONT,
+                "pir_fixup": program_ir._WGSL_FIXUP,
+                "program_ops": program_wasm.program_ops_shader(),
+                "program_offsets": program_wasm.program_offsets_shader(),
+                "program_totals": program_wasm.program_totals_shader(),
+                "program_bytes": program_wasm.program_bytes_shader(),
+                "program_body_entries": program_wasm.program_body_entries_shader(),
+                "program_body_lens": program_wasm.program_body_lens_shader(),
+                "program_frame_sizes": program_wasm.program_frame_sizes_shader(),
+                "program_export_entries": program_wasm.program_export_entries_shader(),
+                "program_frame_bodies": program_wasm.program_frame_bodies_shader(),
+                "program_frame_funcs": program_wasm.program_frame_funcs_shader(),
+                "program_frame_layout": program_wasm.program_frame_layout_shader(),
+            }
+        )
+
     return {
-        "schema": "fool-gpu-shaders/2",
+        "schema": "fool-gpu-shaders/3",
         "has_control_flow": has_control_flow,
+        "has_program_ir": has_program_ir,
         "workgroup_size": wgsl.WORKGROUP_SIZE,
         "constants": constants,
         "rules": rules,
@@ -172,8 +247,8 @@ def _compact_manifest(manifest: dict[str, Any], commit: str | None) -> dict[str,
             "wasm_validate": (art.get("wasm_validate") or {}).get("status"),
         }
     return {
-        "schema": "fool-pages-manifest/2",
-        "draft": "Draft 11",
+        "schema": "fool-pages-manifest/3",
+        "draft": "Draft 12",
         "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git_commit": commit,
         "overall_status": manifest["overall_status"],
@@ -199,12 +274,18 @@ def build_assets(
     assets_dir = assets_dir.resolve()
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    bootstrap, bootstrap_stage, wgsl, wasm_wgsl = _load_modules(source_repo)
+    bootstrap, bootstrap_stage, wgsl, wasm_wgsl, program_ir, program_wasm = _load_modules(
+        source_repo
+    )
 
-    # 1. Export concatenated compiler source S.
+    # 1. Export concatenated compiler source S and unmodified language/v1.fool.
     source_text = bootstrap.compiler_source()
     source_bytes = source_text.encode("utf-8")
     (assets_dir / "compiler-source.fool").write_bytes(source_bytes)
+
+    v1_path = source_repo / "language" / "v1.fool"
+    if v1_path.is_file():
+        shutil.copyfile(v1_path, assets_dir / "v1.fool")
 
     # 2. Export standalone Node.js ABI v2 launcher (host10.mjs -> launcher.mjs).
     host10_path = source_repo / "bootstrap" / "host10.mjs"
@@ -212,7 +293,9 @@ def build_assets(
         shutil.copyfile(host10_path, assets_dir / "launcher.mjs")
 
     # 3. Export WGSL compute shaders directly from gpu/compiler/.
-    shaders_bundle = _export_gpu_shaders(source_repo, wgsl, wasm_wgsl)
+    shaders_bundle = _export_gpu_shaders(
+        source_repo, wgsl, wasm_wgsl, program_ir, program_wasm
+    )
     (assets_dir / "gpu-shaders.json").write_text(
         json.dumps(shaders_bundle, ensure_ascii=False),
         encoding="utf-8",
@@ -223,8 +306,8 @@ def build_assets(
     # 4. Build and verify Stage1/2/3 outside the repository, then copy Stage2 Wasm.
     if skip_wasm:
         placeholder = {
-            "schema": "fool-pages-manifest/2",
-            "draft": "Draft 11",
+            "schema": "fool-pages-manifest/3",
+            "draft": "Draft 12",
             "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "git_commit": commit,
             "overall_status": "skipped",
@@ -242,7 +325,7 @@ def build_assets(
             json.dumps(placeholder, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        print(f"built Draft 11 assets (without stage2.wasm) -> {assets_dir}")
+        print(f"built Draft 12 assets (without stage2.wasm) -> {assets_dir}")
         return
 
     with tempfile.TemporaryDirectory(prefix="fool-pages-stage-") as tmp:
@@ -261,10 +344,11 @@ def build_assets(
             encoding="utf-8",
         )
         print(
-            f"built fool-lang Draft 11 assets -> {assets_dir} "
+            f"built fool-lang Draft 12 assets -> {assets_dir} "
             f"(stage2.wasm={stage2_path.stat().st_size} bytes, "
             f"sha256={compact['stages']['stage2']['sha256'][:16]}..., "
-            f"control_flow={shaders_bundle['has_control_flow']})"
+            f"control_flow={shaders_bundle['has_control_flow']}, "
+            f"program_ir={shaders_bundle['has_program_ir']})"
         )
 
 
@@ -288,7 +372,7 @@ def build_site(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the fool-lang Draft 11 GitHub Pages demo assets.")
+    parser = argparse.ArgumentParser(description="Build the fool-lang Draft 12 GitHub Pages demo assets.")
     parser.add_argument(
         "--out",
         default="assets",
@@ -302,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--assets-only",
         action="store_true",
-        help="generate only assets (stage2.wasm, compiler-source.fool, launcher.mjs, gpu-shaders.json, stage-manifest.json)",
+        help="generate only assets (stage2.wasm, compiler-source.fool, v1.fool, launcher.mjs, gpu-shaders.json, stage-manifest.json)",
     )
     parser.add_argument(
         "--skip-wasm",

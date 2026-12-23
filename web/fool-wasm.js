@@ -1,4 +1,5 @@
-// Browser runtime for fool-lang Draft 11 Stage2 self-hosted compiler (ABI v2).
+// Browser runtime for fool-lang Draft 12 Stage2 self-hosted compiler (ABI v2)
+// + Experimental Capability Purity Inspector (ADR §13: program vs compiler profile).
 // Speaks compile_v2(input_ptr, input_len, workspace_ptr, capacity, scratch_ptr, scratch_len)
 // with zero imports, caller-owned disjoint 8-byte aligned regions, zero memory.grow
 // inside the compiler, and optional dirty-scratch poisoning (0xA5 / 0xFF / random).
@@ -17,6 +18,168 @@ export async function sha256Hex(bytes) {
   return Array.from(new Uint8Array(hash))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+// =========================================================================
+// Draft 12 Experimental Capability Purity Inspector (Wasm opcode + call graph)
+// Decodes emitted Wasm bodies, flags memory opcodes 0x28..0x40 (mload/mstore/
+// memory.size/memory.grow), and propagates taint along `0x10 call` edges.
+// Immune to function-name shadowing (e.g. `fn mload8(...)`).
+// =========================================================================
+const MEM_OPCODE_NAMES = Object.freeze({
+  0x28: 'i32.load',
+  0x2c: 'i32.load8_s',
+  0x2d: 'i32.load8_u',
+  0x36: 'i32.store',
+  0x3a: 'i32.store8',
+  0x3f: 'memory.size',
+  0x40: 'memory.grow',
+});
+
+export function checkWasmPurity(wasmBytes) {
+  const b = wasmBytes instanceof Uint8Array ? wasmBytes : new Uint8Array(wasmBytes);
+  let pos = 8; // skip magic + version
+  const readUleb = () => {
+    let res = 0;
+    let shift = 0;
+    while (pos < b.length) {
+      const byte = b[pos++];
+      res |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) break;
+      shift += 7;
+    }
+    return res >>> 0;
+  };
+  const skipSleb = () => {
+    while (pos < b.length) {
+      const byte = b[pos++];
+      if ((byte & 0x80) === 0) break;
+    }
+  };
+
+  let importedFuncs = 0;
+  const exportsByFunc = new Map();
+  const bodies = [];
+
+  while (pos < b.length) {
+    const sid = b[pos++];
+    const size = readUleb();
+    const end = pos + size;
+    if (sid === 2) {
+      const count = readUleb();
+      for (let i = 0; i < count; i += 1) {
+        pos += readUleb(); // mod
+        pos += readUleb(); // name
+        const kind = b[pos++];
+        if (kind === 0) {
+          importedFuncs += 1;
+          readUleb();
+        } else {
+          pos = end;
+          break;
+        }
+      }
+    } else if (sid === 7) {
+      const count = readUleb();
+      for (let i = 0; i < count; i += 1) {
+        const nlen = readUleb();
+        const name = new TextDecoder().decode(b.slice(pos, pos + nlen));
+        pos += nlen;
+        const kind = b[pos++];
+        const idx = readUleb();
+        if (kind === 0) {
+          exportsByFunc.set(idx, name);
+        }
+      }
+    } else if (sid === 10) {
+      const count = readUleb();
+      for (let i = 0; i < count; i += 1) {
+        const bodyLen = readUleb();
+        const bodyEnd = pos + bodyLen;
+        const localGroups = readUleb();
+        for (let g = 0; g < localGroups; g += 1) {
+          readUleb();
+          pos += 1; // valtype
+        }
+        const directMemOps = [];
+        const callees = [];
+        while (pos < bodyEnd) {
+          const op = b[pos++];
+          if (op === 0x02 || op === 0x03 || op === 0x04) {
+            pos += 1; // blocktype
+          } else if (op === 0x0c || op === 0x0d || op === 0x20 || op === 0x21 || op === 0x22 || op === 0x23 || op === 0x24) {
+            readUleb();
+          } else if (op === 0x0e) {
+            const n = readUleb();
+            for (let t = 0; t <= n; t += 1) readUleb();
+          } else if (op === 0x10) {
+            callees.push(readUleb());
+          } else if (op === 0x11) {
+            readUleb();
+            readUleb();
+          } else if (op >= 0x28 && op <= 0x3e) {
+            directMemOps.push(MEM_OPCODE_NAMES[op] ?? `0x${op.toString(16)}`);
+            readUleb(); // align
+            readUleb(); // offset
+          } else if (op === 0x3f || op === 0x40) {
+            directMemOps.push(MEM_OPCODE_NAMES[op] ?? `0x${op.toString(16)}`);
+            pos += 1; // memidx
+          } else if (op === 0x41 || op === 0x42) {
+            skipSleb();
+          } else if (op === 0x43) {
+            pos += 4;
+          } else if (op === 0x44) {
+            pos += 8;
+          }
+        }
+        bodies.push({
+          funcIndex: importedFuncs + i,
+          name: exportsByFunc.get(importedFuncs + i) ?? `func_${importedFuncs + i}`,
+          exported: exportsByFunc.has(importedFuncs + i),
+          directMemOps: [...new Set(directMemOps)],
+          callees: [...new Set(callees)],
+        });
+        pos = bodyEnd;
+      }
+    }
+    pos = end;
+  }
+
+  // Fixed-point taint propagation across call graph
+  const tainted = new Set();
+  for (const fn of bodies) {
+    if (fn.directMemOps.length > 0) tainted.add(fn.funcIndex);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const fn of bodies) {
+      if (tainted.has(fn.funcIndex)) continue;
+      if (fn.callees.some((c) => tainted.has(c))) {
+        tainted.add(fn.funcIndex);
+        changed = true;
+      }
+    }
+  }
+
+  const annotated = bodies.map((fn) => ({
+    ...fn,
+    tainted: tainted.has(fn.funcIndex),
+    reason:
+      fn.directMemOps.length > 0
+        ? `direct memory ops: ${fn.directMemOps.join(', ')}`
+        : tainted.has(fn.funcIndex)
+          ? `transitive call taint -> ${fn.callees.filter((c) => tainted.has(c)).map((c) => exportsByFunc.get(c) ?? `func_${c}`).join(', ')}`
+          : 'pure',
+  }));
+
+  const taintedExports = annotated.filter((fn) => fn.exported && fn.tainted);
+  return {
+    pure: taintedExports.length === 0,
+    errorCode: taintedExports.length === 0 ? 0 : 8,
+    functions: annotated,
+    taintedExports,
+  };
 }
 
 export class FoolWasmCompiler {
@@ -112,7 +275,6 @@ export class FoolWasmCompiler {
     const L = srcBytes.length;
 
     if (!this.isAbiV2) {
-      // Legacy Draft 10 fallback
       const t0 = performance.now();
       this._ensureMemory(L + 65536);
       new Uint8Array(this.memory.buffer, 0, L).set(srcBytes);
@@ -131,7 +293,7 @@ export class FoolWasmCompiler {
       const len = this.exports.result_len() >>> 0;
       const wasmBytes = new Uint8Array(this.memory.buffer.slice(ptr, ptr + len));
       const hash = await sha256Hex(wasmBytes);
-      return { ok: true, status: 0, abi: 'v1', wasmBytes, sha256: hash, elapsedMs };
+      return { ok: true, status: 0, abi: 'v1', wasmBytes, sha256: hash, elapsedMs, purity: checkWasmPurity(wasmBytes) };
     }
 
     const layout = this.computeLayout(L);
@@ -202,6 +364,7 @@ export class FoolWasmCompiler {
       this.memory.buffer.slice(outStart, outStart + outLen)
     );
     const hash = await sha256Hex(wasmBytes);
+    const purity = checkWasmPurity(wasmBytes);
 
     return {
       ok: true,
@@ -216,6 +379,7 @@ export class FoolWasmCompiler {
       pagesBeforeCall,
       pagesAfterCall,
       compilerGrewPages,
+      purity,
     };
   }
 

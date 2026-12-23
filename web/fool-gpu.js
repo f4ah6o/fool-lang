@@ -1,8 +1,9 @@
-// Browser WebGPU compiler for fool-lang (Draft 11).
-// Executes the exact WGSL compute shaders from gpu/compiler/wgsl.py and
-// gpu/compiler/wasm_wgsl.py directly via navigator.gpu:
-//   1. Draft 11 Control-Flow Pipeline (mul32, for, if/else, let, shifts, // comments -> Wasm 1.0)
-//   2. Expression Pipeline (1-arg u32 expressions with rule-table precedence)
+// Browser WebGPU compiler for fool-lang (Draft 12 + Draft 11 fallback).
+// Executes the exact WGSL compute shaders from gpu/compiler/ directly via navigator.gpu:
+//   1. Draft 12 Multi-Function Program Pipeline (program_ir + program_wasm):
+//      Unmodified language/v1.fool (8 functions, calls, forward refs, recursion closure,
+//      all-paths return analysis, multi-signature canonical Wasm -> 681 bytes)
+//   2. Draft 11 Control-Flow Pipeline (fallback when maxStorageBuffersPerShaderStage < 21)
 
 const STORAGE_USAGE =
   typeof GPUBufferUsage !== 'undefined'
@@ -19,6 +20,7 @@ const OPCODE_NAMES = Object.freeze({
   0x0c: 'br',
   0x0d: 'br_if',
   0x0f: 'return',
+  0x10: 'call',
   0x20: 'local.get',
   0x21: 'local.set',
   0x22: 'local.tee',
@@ -45,6 +47,22 @@ const CF_STATE_LABELS = Object.freeze({
   2: 'UNSUPPORTED_OR_UNDEF',
   3: 'TYPE_ERROR',
 });
+
+const PIR_DIAG_CODES = Object.freeze({
+  1: 'E0001 (Syntax Error)',
+  2: 'E0002 (Type / Arity Error)',
+  3: 'E0003 (Undefined Name / Callee)',
+  4: 'E0004 (Integer Overflow)',
+  5: 'E0005 (Duplicate / Reserved Name)',
+  6: 'E0006 (Recursion / Missing Return / Unreachable / Read-Only Assign)',
+  7: 'E0007 (Unsupported Feature)',
+});
+
+function nextPow2(n) {
+  let p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
 
 function scanU32Wgsl(offset) {
   return `
@@ -101,11 +119,7 @@ function packRuleTables(rules, flipPrecedence = false) {
 
 function adaptControlFlowShaderForBrowser(wgslCode) {
   // Browser WebGPU (Dawn/Tint) enforces an 8,192-byte cap on combined
-  // `var<private>` variables per shader module.
-  // 1) Write `emit()` directly to the `plan` storage buffer (removes 128 KiB `out`).
-  // 2) Shrink per-thread parser stacks so total `var<private>` is 5,316 bytes (< 8,192 B):
-  //    locals(32)=512B + temps(32)=128B + pf(32)=768B + ef(64)=1280B
-  //    + nodes(128)=2048B + val(128)=512B + scalars=68B = 5,316 bytes.
+  // `var<private>` variables per shader module for Draft 11 control_flow.
   let adapted = wgslCode;
   adapted = adapted.replace(
     'var<private> out: array<Out, 16384>;',
@@ -175,12 +189,12 @@ export class FoolGpuCompiler {
       return { compiler: null, bundle, reason: 'WebGPU アダプタを取得できませんでした。' };
     }
     const maxSupported = adapter.limits?.maxStorageBuffersPerShaderStage ?? 8;
-    const targetBuffers = Math.min(15, maxSupported);
+    const targetBuffers = Math.min(24, maxSupported);
     if (targetBuffers < 13) {
       return {
         compiler: null,
         bundle,
-        reason: `WebGPU アダプタの maxStorageBuffersPerShaderStage (${maxSupported}) が Draft 11 Control Flow シェーダの要件 (13) を満たしていません。`,
+        reason: `WebGPU アダプタの maxStorageBuffersPerShaderStage (${maxSupported}) が GPU コンパイラの要件 (13 以上) を満たしていません。`,
       };
     }
     const device = await adapter.requestDevice({
@@ -190,11 +204,19 @@ export class FoolGpuCompiler {
     });
     const info = adapter.info ?? { vendor: 'WebGPU', architecture: '', description: '' };
     const label = [info.vendor, info.architecture, info.description].filter(Boolean).join(' / ') || 'WebGPU Device';
+    const hasControlFlow = Boolean(bundle.has_control_flow && bundle.shaders?.control_flow);
+    const hasProgramIr = Boolean(
+      bundle.has_program_ir &&
+      bundle.shaders?.pir_front &&
+      bundle.shaders?.program_ops &&
+      targetBuffers >= 21
+    );
     return {
       compiler: new FoolGpuCompiler(bundle, device, {
         label,
         maxStorageBuffers: targetBuffers,
-        hasControlFlow: Boolean(bundle.has_control_flow && bundle.shaders?.control_flow),
+        hasControlFlow,
+        hasProgramIr,
       }),
       bundle,
       reason: null,
@@ -230,7 +252,7 @@ export class FoolGpuCompiler {
     return pipe;
   }
 
-  _makeBuffer(typedArrayOrCount, isFloat = false) {
+  _makeBuffer(typedArrayOrCount) {
     if (typeof typedArrayOrCount === 'number') {
       const len = Math.max(1, typedArrayOrCount);
       return this.device.createBuffer({
@@ -313,10 +335,707 @@ export class FoolGpuCompiler {
     return out;
   }
 
+  async compile(sourceText, options = {}) {
+    if (this.adapterInfo.hasProgramIr) {
+      return this.compileProgram(sourceText, options);
+    }
+    return this.compileControlFlow(sourceText, options);
+  }
+
+  // =========================================================================
+  // Draft 12 Multi-Function GPU Program Compiler (program_ir + program_wasm)
+  // =========================================================================
+  async compileProgram(sourceText, { flipPrecedence = false } = {}) {
+    const shaders = this.bundle.shaders;
+    if (!shaders.pir_front || !shaders.program_ops) {
+      return this.compileControlFlow(sourceText, { flipPrecedence });
+    }
+
+    const bytes = new TextEncoder().encode(sourceText);
+    for (let i = 0; i < bytes.length; i += 1) {
+      if (bytes[i] >= 128) {
+        return {
+          ok: false,
+          status: 'rejected',
+          error: `非 ASCII バイト (0x${bytes[i].toString(16)}) が位置 ${i} に含まれています。GPU コンパイラは ASCII ソースのみ対応です。`,
+        };
+      }
+    }
+
+    const t0 = performance.now();
+    const L = bytes.length;
+    const N = Math.max(1, L);
+    const srcArr = new Uint32Array(N);
+    for (let i = 0; i < L; i += 1) srcArr[i] = bytes[i];
+
+    const { opsU32, typesU32 } = packRuleTables(this.bundle.rules, flipPrecedence);
+    const buffersToDestroy = [];
+    const track = (b) => {
+      buffersToDestroy.push(b);
+      return b;
+    };
+
+    const MAX_FUNCTIONS = this.bundle.constants?.PIR_MAX_FUNCTIONS ?? 2048;
+    const MAX_PARAMS = this.bundle.constants?.PIR_MAX_PARAMS ?? 32;
+    const ROW_WORDS = this.bundle.constants?.PIR_ROW_WORDS ?? 64;
+    const MAX_OUT = this.bundle.constants?.PIR_MAX_OUT ?? 4096;
+
+    const phases = [];
+    let totalDispatches = 0;
+
+    this.device.pushErrorScope('validation');
+
+    try {
+      // ---- Phase 1: Tokenize + Prefix Scan + Scatter + Fn Discovery ----
+      const srcBuf = track(this._makeBuffer(srcArr));
+      const opsBuf = track(this._makeBuffer(opsU32));
+      const typesBuf = track(this._makeBuffer(typesU32));
+      const scanA = track(this._makeBuffer(N));
+      const scanB = track(this._makeBuffer(N));
+      const byteKind = track(this._makeBuffer(N));
+      const byteLen = track(this._makeBuffer(N));
+      const tokKind = track(this._makeBuffer(N));
+      const tokStart = track(this._makeBuffer(N));
+      const tokEnd = track(this._makeBuffer(N));
+      const depthA = track(this._makeBuffer(N));
+      const gmeta = track(this._makeBuffer(new Uint32Array([0, 0, L, 0, ROW_WORDS, 0, 0, 0])));
+
+      let enc = this.device.createCommandEncoder();
+      this._dispatch(
+        enc,
+        await this._pipeline('tokenize', shaders.tokenize),
+        [srcBuf, opsBuf, scanA, byteKind, byteLen, gmeta],
+        N
+      );
+      totalDispatches += 1;
+
+      const tokScan = await this._scanU32(enc, scanA, scanB, N);
+      totalDispatches += tokScan.dispatches;
+
+      this._dispatch(
+        enc,
+        await this._pipeline('scatter_tokens', shaders.scatter_tokens),
+        [srcBuf, byteKind, byteLen, tokScan.resultBuf, tokKind, tokStart, tokEnd, depthA, gmeta],
+        N
+      );
+      totalDispatches += 1;
+      this.device.queue.submit([enc.finish()]);
+
+      const gmeta1 = await this._readU32(gmeta, 8);
+      const T = gmeta1[0];
+      if (T === 0) {
+        return {
+          ok: false,
+          status: 'empty',
+          error: 'トークンが 0 個です。関数定義を入力してください。',
+          phases,
+          dispatches: totalDispatches,
+        };
+      }
+
+      const braceA = track(this._makeBuffer(T));
+      const braceB = track(this._makeBuffer(T));
+      const fnA = track(this._makeBuffer(T));
+      const fnB = track(this._makeBuffer(T));
+      const funcStartsBuf = track(this._makeBuffer(T));
+
+      enc = this.device.createCommandEncoder();
+      this._dispatch(
+        enc,
+        await this._pipeline('init_brace', shaders.init_brace),
+        [srcBuf, tokKind, tokStart, tokEnd, braceA, gmeta],
+        T
+      );
+      const braceScan = await this._scanI32(enc, braceA, braceB, T);
+      this._dispatch(
+        enc,
+        await this._pipeline('mark_fn', shaders.mark_fn),
+        [srcBuf, tokKind, tokStart, tokEnd, fnA, gmeta, braceScan.resultBuf],
+        T
+      );
+      const fnScan = await this._scanU32(enc, fnA, fnB, T);
+      this._dispatch(
+        enc,
+        await this._pipeline('scatter_fn', shaders.scatter_fn),
+        [srcBuf, tokKind, tokStart, tokEnd, fnScan.resultBuf, funcStartsBuf, gmeta],
+        T
+      );
+      const p1Dispatches = 5 + tokScan.dispatches + braceScan.dispatches + fnScan.dispatches;
+      totalDispatches += 3 + braceScan.dispatches + fnScan.dispatches;
+      this.device.queue.submit([enc.finish()]);
+
+      const gmeta2 = await this._readU32(gmeta, 8);
+      const F_gpu = gmeta2[1];
+      const tokStartArr = await this._readU32(tokStart, T);
+      const tokEndArr = await this._readU32(tokEnd, T);
+
+      let F = F_gpu;
+      let fStarts;
+      let fEnds;
+      if (F_gpu === 0) {
+        F = 1;
+        fStarts = new Uint32Array([0]);
+        fEnds = new Uint32Array([T]);
+      } else {
+        const rawStarts = await this._readU32(funcStartsBuf, F_gpu);
+        fStarts = new Uint32Array(F_gpu);
+        fEnds = new Uint32Array(F_gpu);
+        for (let i = 0; i < F_gpu; i += 1) {
+          fStarts[i] = rawStarts[i];
+          fEnds[i] = i + 1 < F_gpu ? rawStarts[i + 1] : T;
+        }
+      }
+
+      phases.push({
+        name: 'Tokenize & Fn Scan',
+        dispatches: p1Dispatches,
+        detail: `${T} toks · ${F} fn(s)`,
+      });
+
+      // ---- Phase 2: Decl Table, Duplicate Check, Call Graph & Recursion Closure ----
+      const fStartBuf = track(this._makeBuffer(fStarts));
+      const fEndBuf = track(this._makeBuffer(fEnds));
+      const declBuf = track(this._makeBuffer(MAX_FUNCTIONS * 8));
+      const paramsBuf = track(this._makeBuffer(MAX_FUNCTIONS * MAX_PARAMS));
+      const boundsBuf = track(this._makeBuffer(F * 2));
+      const edgesBuf = track(this._makeBuffer(MAX_FUNCTIONS * MAX_FUNCTIONS));
+      const callsBuf = track(this._makeBuffer(F * 32 * 3));
+      const gresultBuf = track(this._makeBuffer(F * 8));
+      const cycBuf = track(this._makeBuffer(F));
+      const pirMetaBuf = track(this._makeBuffer(new Uint32Array([T, F, L, 0, ROW_WORDS, 0, 0, 0])));
+      const cmBuf = track(this._makeBuffer(new Uint32Array([0, F, 0, 0, ROW_WORDS, 0, 0, 0])));
+
+      const runClosure = async (commandEnc, nSteps = 12) => {
+        const cloA = track(this._makeBuffer(F * ROW_WORDS));
+        const cloB = track(this._makeBuffer(F * ROW_WORDS));
+        const cloC = track(this._makeBuffer(F * ROW_WORDS));
+        this._dispatch(
+          commandEnc,
+          await this._pipeline('pir_clo_init', shaders.pir_clo_init),
+          [edgesBuf, cloA, cloB, cmBuf],
+          F * ROW_WORDS
+        );
+        let cur = cloA;
+        let prev = cloB;
+        let nxt = cloC;
+        const stepPipe = await this._pipeline('pir_clo_step', shaders.pir_clo_step);
+        for (let s = 0; s < nSteps; s += 1) {
+          this._dispatch(commandEnc, stepPipe, [cur, prev, nxt, cmBuf], F * ROW_WORDS);
+          const oldPrev = prev;
+          prev = cur;
+          cur = nxt;
+          nxt = oldPrev;
+        }
+        this._dispatch(
+          commandEnc,
+          await this._pipeline('pir_clo_finish', shaders.pir_clo_finish),
+          [cur, cycBuf, cmBuf],
+          F
+        );
+        return cur;
+      };
+
+      const closureSteps = Math.max(2, Math.min(12, Math.ceil(Math.log2(Math.max(2, F))) + 1));
+
+      enc = this.device.createCommandEncoder();
+      // pir_decl: bindings 4 (ops) and 5 (types) are unused -> pass null for layout: 'auto'
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_decl', shaders.pir_decl),
+        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, fStartBuf, fEndBuf, declBuf, paramsBuf, boundsBuf],
+        F
+      );
+      // pir_dup: bindings 1 (tok_kind), 4 (ops), 5 (types) are unused -> pass null
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_dup', shaders.pir_dup),
+        [srcBuf, null, tokStart, tokEnd, null, null, pirMetaBuf, declBuf],
+        F
+      );
+      // pir_graph: bindings 4 (ops), 5 (types) are unused -> pass null
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_graph', shaders.pir_graph),
+        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, declBuf, boundsBuf, edgesBuf, callsBuf, gresultBuf],
+        F
+      );
+      await runClosure(enc, closureSteps);
+      const p2Dispatches = 3 + 2 + closureSteps;
+      totalDispatches += p2Dispatches;
+      this.device.queue.submit([enc.finish()]);
+
+      phases.push({
+        name: 'Call Graph & Closure',
+        dispatches: p2Dispatches,
+        detail: `${F} decls · ${closureSteps}-step bitset`,
+      });
+
+      // ---- Phase 3: Multi-Function Frontend State Machine (pir_front) ----
+      const planBuf = track(this._makeBuffer(F * MAX_OUT * 2));
+      const resBuf = track(this._makeBuffer(F * 16));
+      const fstateBuf = track(this._makeBuffer(F * 24));
+      const localsBuf = track(this._makeBuffer(F * 128 * 5));
+      const framesBuf = track(this._makeBuffer(F * 64 * 9));
+      const nodesBuf = track(this._makeBuffer(F * 256 * 5));
+      const valBuf = track(this._makeBuffer(F * 256));
+      const efBuf = track(this._makeBuffer(F * 128));
+      const cframesBuf = track(this._makeBuffer(F * 32 * 6));
+      const ebaseBuf = track(this._makeBuffer(F * 12));
+      const activeBuf = track(this._makeBuffer(new Uint32Array(F).fill(1)));
+
+      const frontPipe = await this._pipeline('pir_front', shaders.pir_front);
+      const frontBuffers = [
+        srcBuf,
+        tokKind,
+        tokStart,
+        tokEnd,
+        opsBuf,
+        typesBuf,
+        pirMetaBuf,
+        declBuf,
+        paramsBuf,
+        boundsBuf,
+        planBuf,
+        resBuf,
+        fstateBuf,
+        localsBuf,
+        framesBuf,
+        nodesBuf,
+        valBuf,
+        efBuf,
+        cframesBuf,
+        ebaseBuf,
+        activeBuf,
+      ];
+
+      let frontDispatches = 0;
+      const runFrontKind = (kind, maskArr) => {
+        this.device.queue.writeBuffer(activeBuf, 0, maskArr);
+        this.device.queue.writeBuffer(pirMetaBuf, 12, new Uint32Array([kind]));
+        const ce = this.device.createCommandEncoder();
+        this._dispatch(ce, frontPipe, frontBuffers, F);
+        this.device.queue.submit([ce.finish()]);
+        frontDispatches += 1;
+        totalDispatches += 1;
+      };
+
+      // kind 0: init per-function state
+      runFrontKind(0, new Uint32Array(F).fill(1));
+
+      const stepLimit = 4 * T + 64;
+      let steps = 0;
+      while (steps <= stepLimit) {
+        const resNow = await this._readU32(resBuf, F * 16);
+        const fsNow = await this._readU32(fstateBuf, F * 24);
+        let allDone = true;
+        const maskExpr = new Uint32Array(F);
+        const maskStmt = new Uint32Array(F);
+        let anyExpr = false;
+        let anyStmt = false;
+
+        for (let f = 0; f < F; f += 1) {
+          const alive = resNow[f * 16 + 6] === 0;
+          const fin = fsNow[f * 24 + 21] === 1;
+          if (!alive || fin) continue;
+          allDone = false;
+          const pend = fsNow[f * 24 + 16];
+          if (pend > 0 && pend < 16) {
+            maskExpr[f] = 1;
+            anyExpr = true;
+          } else {
+            maskStmt[f] = 1;
+            anyStmt = true;
+          }
+        }
+        if (allDone) break;
+        if (anyExpr) {
+          runFrontKind(2, maskExpr);
+          steps += 1;
+        }
+        if (anyStmt) {
+          runFrontKind(1, maskStmt);
+          steps += 1;
+        }
+        if (!anyExpr && !anyStmt) break;
+      }
+
+      // Fixup + second closure pass
+      enc = this.device.createCommandEncoder();
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_fixup', shaders.pir_fixup),
+        [callsBuf, edgesBuf, pirMetaBuf],
+        F * 32
+      );
+      const cloFinalBuf = await runClosure(enc, closureSteps);
+      const fixupDispatches = 1 + 2 + closureSteps;
+      totalDispatches += fixupDispatches;
+      this.device.queue.submit([enc.finish()]);
+
+      // Readback frontend + call graph diagnostics
+      const declArr = await this._readU32(declBuf, F * 8);
+      const callsArr = await this._readU32(callsBuf, F * 32 * 3);
+      const gresArr = await this._readU32(gresultBuf, F * 8);
+      const cycArr = await this._readU32(cycBuf, F);
+      const cloRows = await this._readU32(cloFinalBuf, F * ROW_WORDS);
+      const resArr = await this._readU32(resBuf, F * 16);
+
+      const reaches = (a, b) => ((cloRows[a * ROW_WORDS + (b >>> 5)] >>> (b & 31)) & 1) !== 0;
+
+      const diagnostics = [];
+      for (let f = 0; f < F; f += 1) {
+        const dErr = declArr[f * 8 + 4];
+        if (dErr !== 0) {
+          diagnostics.push({ code: dErr, start: declArr[f * 8 + 5], end: declArr[f * 8 + 6] });
+        }
+      }
+      for (let f = 0; f < F; f += 1) {
+        const gc = gresArr[f * 8 + 0];
+        if (gc === 2 || gc === 3 || gc === 7) {
+          diagnostics.push({ code: gc, start: gresArr[f * 8 + 1], end: gresArr[f * 8 + 2] });
+        }
+        if (cycArr[f] !== 0) {
+          let firstTok = -1;
+          for (let k = 0; k < 32; k += 1) {
+            const base = (f * 32 + k) * 3;
+            const tok = callsArr[base];
+            const to = callsArr[base + 2];
+            if (tok === 0 || to === 0xffffffff) continue;
+            if (reaches(to, f) && reaches(f, to)) {
+              firstTok = tok;
+              break;
+            }
+          }
+          if (firstTok >= 0) {
+            diagnostics.push({ code: 6, start: tokStartArr[firstTok], end: tokEndArr[firstTok] });
+          } else {
+            diagnostics.push({ code: 6, start: declArr[f * 8 + 1], end: declArr[f * 8 + 2] });
+          }
+        }
+      }
+      for (let f = 0; f < F; f += 1) {
+        if (resArr[f * 16 + 6] !== 0) {
+          diagnostics.push({
+            code: resArr[f * 16 + 13],
+            start: resArr[f * 16 + 14],
+            end: resArr[f * 16 + 15],
+          });
+        }
+      }
+
+      if (diagnostics.length > 0) {
+        diagnostics.sort((a, b) => a.start - b.start || a.end - b.end || a.code - b.code);
+        const first = diagnostics[0];
+        const snippet = sourceText.slice(first.start, Math.max(first.start + 1, first.end));
+        const label = PIR_DIAG_CODES[first.code] ?? `E000${first.code}`;
+        const validationErr = await this.device.popErrorScope();
+        if (validationErr) {
+          throw new Error(`WebGPU validation error: ${validationErr.message}`);
+        }
+        return {
+          ok: false,
+          status: 'rejected',
+          mode: 'program-ir',
+          diagnostics,
+          error: `GPU Draft 12 Frontend 拒否: ${label} at ${first.start}..${first.end}${snippet ? ` "${snippet}"` : ''} (${diagnostics.length}件の診断)`,
+          phases,
+          dispatches: totalDispatches,
+        };
+      }
+
+      // Extract compiled functions + call graph
+      const planArr = await this._readU32(planBuf, F * MAX_OUT * 2);
+      const compiledFuncs = [];
+      let totalInstrs = 0;
+
+      for (let f = 0; f < F; f += 1) {
+        const ns = declArr[f * 8 + 1];
+        const ne = declArr[f * 8 + 2];
+        const nameBytes = bytes.slice(ns, ne);
+        const name = new TextDecoder().decode(nameBytes);
+        const paramCount = resArr[f * 16 + 1];
+        const localCount = resArr[f * 16 + 2];
+        const instrCount = resArr[f * 16 + 3];
+        const ibase = resArr[f * 16 + 4];
+
+        const instructions = [];
+        for (let k = 0; k < instrCount; k += 1) {
+          const op = planArr[(ibase + k) * 2];
+          const imm = planArr[(ibase + k) * 2 + 1];
+          instructions.push({
+            op,
+            imm,
+            mnemonic: OPCODE_NAMES[op] ?? `0x${op.toString(16).padStart(2, '0')}`,
+          });
+        }
+        const calls = [];
+        for (let k = 0; k < 32; k += 1) {
+          const base = (f * 32 + k) * 3;
+          if (callsArr[base] === 0) break;
+          const to = callsArr[base + 2];
+          if (to !== 0xffffffff) calls.push(to);
+        }
+
+        compiledFuncs.push({
+          id: f,
+          name,
+          nameBytes,
+          paramCount,
+          localCount,
+          ntemps: Math.max(0, localCount - paramCount),
+          instrStart: totalInstrs,
+          instrCount,
+          instructions,
+          calls,
+        });
+        totalInstrs += instrCount;
+      }
+
+      phases.push({
+        name: 'Program Frontend',
+        dispatches: frontDispatches + fixupDispatches,
+        detail: `${F} fns · ${totalInstrs} ops`,
+      });
+
+      // ---- Phase 4: Draft 12 Multi-Signature GPU Wasm Encoder (program_wasm) ----
+      const P = Math.max(1, nextPow2(totalInstrs));
+      const instrFlat = new Uint32Array(P * 4);
+      let cursor = 0;
+      for (const fn of compiledFuncs) {
+        for (const ins of fn.instructions) {
+          instrFlat[cursor * 4] = ins.op;
+          instrFlat[cursor * 4 + 1] = ins.imm >>> 0;
+          cursor += 1;
+        }
+      }
+
+      let totalNameBytes = 0;
+      for (const fn of compiledFuncs) totalNameBytes += fn.nameBytes.length;
+      const namesFlat = new Uint32Array(Math.max(1, totalNameBytes));
+      const funcsFlat = new Uint32Array(F * 8);
+      let nameOff = 0;
+      for (let fi = 0; fi < F; fi += 1) {
+        const fn = compiledFuncs[fi];
+        for (let j = 0; j < fn.nameBytes.length; j += 1) {
+          namesFlat[nameOff + j] = fn.nameBytes[j];
+        }
+        funcsFlat[fi * 8 + 0] = nameOff;
+        funcsFlat[fi * 8 + 1] = fn.nameBytes.length;
+        funcsFlat[fi * 8 + 2] = fn.paramCount;
+        funcsFlat[fi * 8 + 3] = fn.localCount;
+        funcsFlat[fi * 8 + 4] = fn.instrStart;
+        funcsFlat[fi * 8 + 5] = fn.instrCount;
+        nameOff += fn.nameBytes.length;
+      }
+
+      const instrsBuf = track(this._makeBuffer(instrFlat));
+      const funcsBuf = track(this._makeBuffer(funcsFlat));
+      const namesBuf = track(this._makeBuffer(namesFlat));
+      const opsOutBuf = track(this._makeBuffer(P * 4));
+      const lenA = track(this._makeBuffer(P));
+      const lenB = track(this._makeBuffer(P));
+      const lenSrc = track(this._makeBuffer(P));
+      const offsetsBuf = track(this._makeBuffer(P));
+      const totalsBuf = track(this._makeBuffer(F));
+      const basesBuf = track(this._makeBuffer(F));
+      const bodyLensBuf = track(this._makeBuffer(F));
+      const bodyEntriesBuf = track(this._makeBuffer(F));
+      const bodyPrefixA = track(this._makeBuffer(F));
+      const exportEntriesBuf = track(this._makeBuffer(F));
+      const exportPrefixA = track(this._makeBuffer(F));
+      const infoBuf = track(this._makeBuffer(16));
+      const bytesCap = 11 * totalInstrs + totalNameBytes + 40 * F + 512;
+      const bytesBuf = track(this._makeBuffer(bytesCap));
+      const moduleBuf = track(this._makeBuffer(bytesCap));
+
+      enc = this.device.createCommandEncoder();
+      let encDispatches = 0;
+
+      // 4.1 program_ops
+      this._dispatch(
+        enc,
+        await this._pipeline('program_ops', shaders.program_ops),
+        [instrsBuf, funcsBuf, opsOutBuf, lenA, lenSrc],
+        P
+      );
+      encDispatches += 1;
+
+      // 4.2 scan_u32(lengths)
+      const lenScan = await this._scanU32(enc, lenA, lenB, P);
+      encDispatches += lenScan.dispatches;
+
+      // 4.3 program_offsets
+      this._dispatch(
+        enc,
+        await this._pipeline('program_offsets', shaders.program_offsets),
+        [lenSrc, lenScan.resultBuf, offsetsBuf],
+        P
+      );
+      encDispatches += 1;
+
+      // 4.4 program_totals
+      this._dispatch(
+        enc,
+        await this._pipeline('program_totals', shaders.program_totals),
+        [funcsBuf, lenScan.resultBuf, lenSrc, totalsBuf, basesBuf],
+        F
+      );
+      encDispatches += 1;
+
+      // 4.5 program_bytes
+      this._dispatch(
+        enc,
+        await this._pipeline('program_bytes', shaders.program_bytes),
+        [opsOutBuf, lenSrc, offsetsBuf, bytesBuf],
+        P
+      );
+      encDispatches += 1;
+
+      // 4.6 program_body_entries + program_body_lens
+      this._dispatch(
+        enc,
+        await this._pipeline('program_body_entries', shaders.program_body_entries),
+        [funcsBuf, totalsBuf, bodyEntriesBuf],
+        F
+      );
+      this._dispatch(
+        enc,
+        await this._pipeline('program_body_lens', shaders.program_body_lens),
+        [funcsBuf, totalsBuf, bodyLensBuf],
+        F
+      );
+      encDispatches += 2;
+
+      // 4.7 program_frame_sizes (reads bodyEntriesBuf before scan)
+      this._dispatch(
+        enc,
+        await this._pipeline('program_frame_sizes', shaders.program_frame_sizes),
+        [funcsBuf, bodyEntriesBuf, infoBuf],
+        1
+      );
+      encDispatches += 1;
+
+      // 4.8 scan(body_entries), export_entries, scan(export_entries)
+      const bodyScan = await this._scanU32(enc, bodyEntriesBuf, bodyPrefixA, F);
+      encDispatches += bodyScan.dispatches;
+
+      this._dispatch(
+        enc,
+        await this._pipeline('program_export_entries', shaders.program_export_entries),
+        [funcsBuf, bodyScan.resultBuf, exportEntriesBuf],
+        F
+      );
+      encDispatches += 1;
+
+      const exportScan = await this._scanU32(enc, exportEntriesBuf, exportPrefixA, F);
+      encDispatches += exportScan.dispatches;
+
+      // 4.9 program_frame_bodies
+      this._dispatch(
+        enc,
+        await this._pipeline('program_frame_bodies', shaders.program_frame_bodies),
+        [totalsBuf, basesBuf, bodyScan.resultBuf, infoBuf, bytesBuf, bodyLensBuf, funcsBuf, moduleBuf],
+        F
+      );
+      encDispatches += 1;
+
+      // 4.10 program_frame_funcs
+      this._dispatch(
+        enc,
+        await this._pipeline('program_frame_funcs', shaders.program_frame_funcs),
+        [funcsBuf, namesBuf, bodyLensBuf, bodyScan.resultBuf, exportScan.resultBuf, infoBuf, moduleBuf],
+        F
+      );
+      encDispatches += 1;
+
+      // 4.11 program_frame_layout
+      this._dispatch(
+        enc,
+        await this._pipeline('program_frame_layout', shaders.program_frame_layout),
+        [funcsBuf, infoBuf, moduleBuf],
+        1
+      );
+      encDispatches += 1;
+
+      totalDispatches += encDispatches;
+      this.device.queue.submit([enc.finish()]);
+
+      const info = await this._readU32(infoBuf, 16);
+      const moduleSize = info[0];
+      if (moduleSize < 8 || moduleSize > bytesCap) {
+        return {
+          ok: false,
+          status: 'rejected',
+          error: `GPU Wasm モジュール長が異常です (${moduleSize} bytes)`,
+          phases,
+          dispatches: totalDispatches,
+        };
+      }
+
+      const rawModU32 = await this._readU32(moduleBuf, moduleSize);
+      const wasmBytes = new Uint8Array(moduleSize);
+      for (let i = 0; i < moduleSize; i += 1) wasmBytes[i] = rawModU32[i] & 0xff;
+
+      const validationErr = await this.device.popErrorScope();
+      if (validationErr) {
+        throw new Error(`WebGPU validation error: ${validationErr.message}`);
+      }
+
+      phases.push({
+        name: 'Program Wasm Encode',
+        dispatches: encDispatches,
+        detail: `${moduleSize} B module`,
+      });
+
+      const elapsedMs = performance.now() - t0;
+      const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+
+      return {
+        ok: true,
+        status: 'ok',
+        mode: 'program-ir',
+        wasmBytes,
+        instance,
+        elapsedMs,
+        dispatches: totalDispatches,
+        encoderDispatches: encDispatches,
+        phases,
+        functions: compiledFuncs,
+        totalInstructions: totalInstrs,
+        moduleSize,
+        sectionOffsets: {
+          type: info[1],
+          func: info[2],
+          memory: info[3],
+          export: info[4],
+          code: info[5],
+        },
+      };
+    } catch (err) {
+      try {
+        await this.device.popErrorScope();
+      } catch {
+        // ignore secondary pop
+      }
+      throw err;
+    } finally {
+      for (const b of buffersToDestroy) {
+        try {
+          b.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  // =========================================================================
+  // Draft 11 Control-Flow Pipeline (Fallback for < 21 storage buffers)
+  // =========================================================================
   async compileControlFlow(sourceText, { flipPrecedence = false } = {}) {
     const shaders = this.bundle.shaders;
     if (!shaders.control_flow || !shaders.control_ops) {
-      throw new Error('Draft 11 Control-Flow WGSL シェーダがバンドルに含まれていません（CI ビルド待ち）。');
+      throw new Error('Control-Flow WGSL シェーダがバンドルに含まれていません（CI ビルド待ち）。');
     }
 
     const bytes = new TextEncoder().encode(sourceText);
@@ -349,10 +1068,8 @@ export class FoolGpuCompiler {
     this.device.pushErrorScope('validation');
 
     try {
-      // ---- Phase 1A: Tokenize + Prefix Scan + Scatter Tokens ----
       const srcBuf = track(this._makeBuffer(srcArr));
       const opsBuf = track(this._makeBuffer(opsU32));
-      const typesBuf = track(this._makeBuffer(typesU32));
       const scanA = track(this._makeBuffer(N));
       const scanB = track(this._makeBuffer(N));
       const byteKind = track(this._makeBuffer(N));
@@ -392,7 +1109,6 @@ export class FoolGpuCompiler {
         return { ok: false, status: 'empty', error: 'トークンが 0 個です。関数定義を入力してください。', phases, dispatches: totalDispatches };
       }
 
-      // ---- Phase 1B: Brace Depth + Function Discovery ----
       const braceA = track(this._makeBuffer(T));
       const braceB = track(this._makeBuffer(T));
       const fnA = track(this._makeBuffer(T));
@@ -433,8 +1149,6 @@ export class FoolGpuCompiler {
       }
 
       const funcStarts = await this._readU32(funcStartsBuf, F);
-
-      // ---- Phase 2: Draft 11 Control-Flow Frontend Kernel (per function) ----
       const cfPipe = await this._pipeline('control_flow', shaders.control_flow);
       const cfPlanCap = 16384;
       const cfResBuf = track(this._makeBuffer(12));
@@ -463,7 +1177,7 @@ export class FoolGpuCompiler {
             tokStart,
             tokEnd,
             opsBuf,
-            null, // binding 5 (types) is unused in control_flow_shader; omit for layout: 'auto'
+            null,
             fStartOne,
             fEndOne,
             cfResBuf,
@@ -514,6 +1228,7 @@ export class FoolGpuCompiler {
         }
 
         compiledFuncs.push({
+          id: fi,
           name,
           nameBytes,
           paramCount,
@@ -522,27 +1237,26 @@ export class FoolGpuCompiler {
           instrStart: totalInstrs,
           instrCount,
           instructions,
+          calls: [],
         });
         totalInstrs += instrCount;
       }
 
       phases.push({ name: 'Control Frontend', dispatches: cfDispatches, detail: `${totalInstrs} typed ops` });
 
-      // Validate shared param_count constraint of control_frame_plan_shader.
       const sharedParams = compiledFuncs[0].paramCount;
       for (const fn of compiledFuncs) {
         if (fn.paramCount !== sharedParams) {
           return {
             ok: false,
             status: 'rejected',
-            error: `GPU Control Wasm Encoder は同一モジュール内の全関数で同じ引数個数を要求します（${compiledFuncs[0].name}: ${sharedParams}, ${fn.name}: ${fn.paramCount}）。`,
+            error: `Fallback Control Encoder は同一引数個数のみ対応（${compiledFuncs[0].name}: ${sharedParams}, ${fn.name}: ${fn.paramCount}）。複数関数・異シグネチャには maxStorageBuffers >= 21 が必要です。`,
             phases,
             dispatches: totalDispatches,
           };
         }
       }
 
-      // ---- Phase 3: Draft 11 Control Wasm Encoder (all on GPU!) ----
       const I = Math.max(1, totalInstrs);
       const instrFlat = new Uint32Array(I * 4);
       let cursor = 0;
@@ -550,8 +1264,6 @@ export class FoolGpuCompiler {
         for (const ins of fn.instructions) {
           instrFlat[cursor * 4] = ins.op;
           instrFlat[cursor * 4 + 1] = ins.imm >>> 0;
-          instrFlat[cursor * 4 + 2] = 0;
-          instrFlat[cursor * 4 + 3] = 0;
           cursor += 1;
         }
       }
@@ -572,8 +1284,6 @@ export class FoolGpuCompiler {
         funcsFlat[fi * 8 + 3] = fn.localCount;
         funcsFlat[fi * 8 + 4] = fn.instrStart;
         funcsFlat[fi * 8 + 5] = fn.instrCount;
-        funcsFlat[fi * 8 + 6] = 0;
-        funcsFlat[fi * 8 + 7] = 0;
         nameOff += fn.nameBytes.length;
       }
 
@@ -601,7 +1311,6 @@ export class FoolGpuCompiler {
       enc = this.device.createCommandEncoder();
       let encDispatches = 0;
 
-      // 3.1 control_ops (binding 1 funcs is unused in shader; omit for layout: 'auto')
       this._dispatch(
         enc,
         await this._pipeline('control_ops', shaders.control_ops),
@@ -610,11 +1319,9 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.2 scan_u32(lengths)
       const lenScan = await this._scanU32(enc, lenA, lenB, I);
       encDispatches += lenScan.dispatches;
 
-      // 3.3 control_offsets
       this._dispatch(
         enc,
         await this._pipeline('control_offsets', shaders.control_offsets),
@@ -623,7 +1330,6 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.4 control_totals
       this._dispatch(
         enc,
         await this._pipeline('control_totals', shaders.control_totals),
@@ -632,7 +1338,6 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.5 control_bytes
       this._dispatch(
         enc,
         await this._pipeline('control_bytes', shaders.control_bytes),
@@ -641,11 +1346,9 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.6 scan_u32(body_entries)
       const bodyScan = await this._scanU32(enc, bodyEntriesA, bodyEntriesB, F);
       encDispatches += bodyScan.dispatches;
 
-      // 3.7 control_frame_plan
       this._dispatch(
         enc,
         await this._pipeline('control_frame_plan', shaders.control_frame_plan),
@@ -654,11 +1357,9 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.8 scan_u32(export_entries)
       const exportScan = await this._scanU32(enc, exportEntriesA, exportEntriesB, F);
       encDispatches += exportScan.dispatches;
 
-      // 3.9 control_frame_functions
       this._dispatch(
         enc,
         await this._pipeline('control_frame_functions', shaders.control_frame_functions),
@@ -667,7 +1368,6 @@ export class FoolGpuCompiler {
       );
       encDispatches += 1;
 
-      // 3.10 control_frame_bodies
       this._dispatch(
         enc,
         await this._pipeline('control_frame_bodies', shaders.control_frame_bodies),
@@ -745,7 +1445,7 @@ export class FoolGpuCompiler {
   }
 }
 
-export function runRandomMul32Burst(mul32Fn, count = 1200) {
+export function runRandomMul32Burst(mul32Fn, count = 1250) {
   const edgeCases = [
     [0, 0],
     [0, 1],
@@ -758,7 +1458,7 @@ export function runRandomMul32Burst(mul32Fn, count = 1200) {
     [12345, 6789],
     [65535, 65537],
   ];
-  let seed = 0x5eed11f0;
+  let seed = 0x5eed12f0;
   const nextU32 = () => {
     seed ^= seed << 13;
     seed ^= seed >>> 17;
