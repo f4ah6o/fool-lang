@@ -78,23 +78,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 function packRuleTables(rules, flipPrecedence = false) {
   const ops = [];
-  for (const op of rules.operators ?? []) {
-    const ch = op.symbol.charCodeAt(0);
-    let prec = op.precedence;
+  for (const row of rules?.ops ?? []) {
+    const ch = row[0] >>> 0;
+    let prec = row[1] >>> 0;
+    const assoc = row[2] >>> 0;
+    const sem = row[3] >>> 0;
     if (flipPrecedence) {
-      if (op.symbol === '+') prec = 20;
-      else if (op.symbol === '*') prec = 10;
+      if (ch === 43) prec = 20; // '+'
+      else if (ch === 42) prec = 10; // '*'
     }
-    const assoc = op.associativity === 'right' ? 1 : 0;
-    ops.push(ch, prec, assoc, op.semantic_id);
+    ops.push(ch, prec, assoc, sem);
   }
   const types = [];
-  for (const t of rules.types ?? []) {
-    types.push(t.semantic_id, t.lhs, t.rhs, t.result);
+  for (const row of rules?.types ?? []) {
+    types.push(row[0] >>> 0, row[1] >>> 0, row[2] >>> 0, row[3] >>> 0);
   }
   return {
-    opsU32: new Uint32Array(ops.length ? ops : [0, 0, 0, 0]),
-    typesU32: new Uint32Array(types.length ? types : [0, 0, 0, 0]),
+    opsU32: new Uint32Array(ops.length ? ops : [43, 10, 0, 1, 42, 20, 0, 2]),
+    typesU32: new Uint32Array(types.length ? types : [1, 1, 1, 1, 2, 1, 1, 1]),
   };
 }
 
