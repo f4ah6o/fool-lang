@@ -43,6 +43,7 @@ try:  # pragma: no cover - environment dependent
         adapter_summary,
         analyze,
         analyze_detailed,
+        control_ir,
         get_engine,
         wasm_module,
         wasm_plan,
@@ -60,6 +61,7 @@ except Exception as _exc:  # pragma: no cover - only when wgpu/numpy is absent
     adapter_summary = _unavailable  # type: ignore[assignment]
     analyze = _unavailable  # type: ignore[assignment]
     analyze_detailed = _unavailable  # type: ignore[assignment]
+    control_ir = _unavailable  # type: ignore[assignment]
     get_engine = _unavailable  # type: ignore[assignment]
     wasm_plan = _unavailable  # type: ignore[assignment]
     wasm_module = _unavailable  # type: ignore[assignment]
@@ -72,6 +74,7 @@ __all__ = [
     "adapter_summary",
     "analyze",
     "analyze_detailed",
+    "control_ir",
     "get_engine",
     "wasm_plan",
     "wasm_module",

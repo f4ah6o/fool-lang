@@ -1,0 +1,350 @@
+{
+  "generated": "2026-12-23T14:31:53+0900",
+  "task": "Draft 11 task-4 (gpu-wasm): GPU control-flow Wasm encoder + real unmodified mul32 end-to-end",
+  "environment": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.18",
+    "wgpu": "0.33.0",
+    "numpy": "2.5.5",
+    "node": "v26.15.1",
+    "wasm_validate": "1.0.42"
+  },
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "device": "Apple M4",
+    "description": "",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 0,
+    "device_id": 0,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Metal"
+  },
+  "real_gpu": true,
+  "adapter_note": "real integrated Apple M4 Metal GPU (not a software adapter); GPU hardware timestamps not used",
+  "source": {
+    "file": "language/v1.fool",
+    "function": "mul32",
+    "lines": [
+      88,
+      96
+    ],
+    "byte_range": [
+      2106,
+      2259
+    ],
+    "source_bytes": 153,
+    "source_sha256": "1370c01339d141343a61d7b7dc9b687dde91e967cf86fdeafc1930fe716099cc",
+    "source_text": "fn mul32(a: u32, b: u32) -> u32 {\n  let acc: u32 = 0\n  for i in 0..32 {\n    if ((b >> i) & 1) == 1 {\n      acc = acc + (a << i)\n    }\n  }\n  return acc\n}\n",
+    "unmodified": true,
+    "note": "extract exact unmodified mul32 declaration from language/v1.fool; rest of v1 not required/compiled"
+  },
+  "frontend": {
+    "status": "ok",
+    "functions": [
+      {
+        "name": "mul32",
+        "param_count": 2,
+        "local_count": 5,
+        "instruction_count": 38
+      }
+    ],
+    "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "Apple M4",
+      "description": "",
+      "stackgroup_min_size": 4,
+      "stackgroup_max_size": 128,
+      "vendor_id": 0,
+      "device_id": 0,
+      "adapter_type": "IntegratedGPU",
+      "backend_type": "Metal"
+    },
+    "gpu_computed": [
+      "tokenizer incl. // line-comment skipping (tokenize)",
+      "token scatter, function placement (scatter_tokens, scatter_fn)",
+      "statement parse, expression precedence/type check, local numbering and instruction emission (control_flow)"
+    ],
+    "cpu_computed": [
+      "WebGPU host duties only: UTF-8 encode, buffer allocation/upload, dispatch encoding, readback, JSON shaping"
+    ]
+  },
+  "module": {
+    "status": "ok",
+    "bytes": 116,
+    "sha256": "990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2",
+    "ref_equal": true,
+    "ref_sha256": "990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2",
+    "validate_ok": true,
+    "validate_message": "",
+    "hex": "0061736d0100000001070160027f7f017f030201000503010001071202056d756c33320000066d656d6f727902000a44014201037f41002102410021034120210402400340200320044f0d0120012003764101714101460440200220002003746a21020b200341016a21030c000b0b20020f000b",
+    "dispatches": 13,
+    "stage_dispatches": {
+      "control_ops": 1,
+      "scan_u32": 6,
+      "control_offsets": 1,
+      "control_totals": 1,
+      "control_bytes": 1,
+      "scan_body_entries": 0,
+      "control_frame_plan": 1,
+      "scan_export_entries": 0,
+      "control_frame_functions": 1,
+      "control_frame_bodies": 1
+    },
+    "gpu_computed": [
+      "control opcode validation and instruction byte length incl. ULEB/SLEB (control_ops)",
+      "inclusive length prefix scan (scan_u32)",
+      "global exclusive instruction byte offsets (control_offsets)",
+      "per-function instruction byte totals, byte bases, code body lengths incl. locals declaration and ULEB body-entry lengths (control_totals)",
+      "instruction bytes: opcode, block type 0x40, ULEB local/br immediates, SLEB i32.const, single-byte ops (control_bytes)",
+      "module framing: magic/version, type section (shared (i32 x P)->i32), function section header, memory section, export header, code header, memory/$memory export, section payload ULEBs, module size and offsets (control_frame_plan)",
+      "function-section type index, export entries (name length ULEB, raw UTF-8 name bytes, kind, index ULEB), code body length ULEB and locals declaration (control_frame_functions)",
+      "copy of GPU instruction bytes into each code body (control_frame_bodies)",
+      "control frontend: tokenize/parse/typecheck/lowering (gpu.compiler.control_ir)"
+    ],
+    "cpu_computed": [
+      "WebGPU host duties only: buffer allocation and upload of the GPU frontend's plan arrays, dispatch encoding/submission, readback of the GPU-written module buffer",
+      "No CPU instruction encoding, length/offset computation, locals emission or module framing"
+    ],
+    "gpu_computed_work": true,
+    "cpu_computed_work": false,
+    "wat": "(module\n  (type (;0;) (func (param i32 i32) (result i32)))\n  (func (;0;) (type 0) (param i32 i32) (result i32)\n    (local i32 i32 i32)\n    i32.const 0\n    local.set 2\n    i32.const 0\n    local.set 3\n    i32.const 32\n    local.set 4\n    block  ;; label = @1\n      loop  ;; label = @2\n        local.get 3\n        local.get 4\n        i32.ge_u\n        br_if 1 (;@1;)\n        local.get 1\n        local.get 3\n        i32.shr_u\n        i32.const 1\n        i32.and\n        i32.const 1\n        i32.eq\n        if  ;; label = @3\n          local.get 2\n          local.get 0\n          local.get 3\n          i32.shl\n          i32.add\n          local.set 2\n        end\n        local.get 3\n        i32.const 1\n        i32.add\n        local.set 3\n        br 0 (;@2;)\n      end\n    end\n    local.get 2\n    return\n    unreachable)\n  (memory (;0;) 1)\n  (export \"mul32\" (func 0))\n  (export \"memory\" (memory 0)))\n"
+  },
+  "mul32_execution": {
+    "node": true,
+    "pairs": 1200,
+    "mismatches": [],
+    "mismatch_count": 0,
+    "node_wall_ms": 54.96550025418401,
+    "examples": [
+      {
+        "a": 0,
+        "b": 0,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 1,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 2,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 3,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 7,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 2147483647,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 2147483648,
+        "node": 0,
+        "expected": 0
+      },
+      {
+        "a": 0,
+        "b": 4294967294,
+        "node": 0,
+        "expected": 0
+      }
+    ]
+  },
+  "boundary": {
+    "sources": {
+      "if_else": "fn f(x:u32)->u32{if x==0 { return 7 } else { return 9 }}",
+      "for_zero": "fn f(n:u32)->u32{let acc:u32=0 for i in 0..0 { acc = acc + 1 } return acc}",
+      "for_32": "fn f(x:u32)->u32{let acc:u32=0 for i in 0..32 { acc = acc + i } return acc}",
+      "ops": "fn f(a:u32,b:u32,c:u32)->u32{return ((a << c) >> 1) & b}",
+      "cmp": "fn f(a:u32,b:u32)->u32{let n:u32=0 if a==b { n = n + 1 } if a!=b { n = n + 1 } if a<b { n = n + 1 } if a>b { n = n + 1 } if a<=b { n = n + 1 } if a>=b { n = n + 1 } return n}"
+    },
+    "compile": {
+      "if_else": {
+        "status": "ok",
+        "module_size": 63,
+        "validate_ok": true,
+        "validate_msg": ""
+      },
+      "for_zero": {
+        "status": "ok",
+        "module_size": 94,
+        "validate_ok": true,
+        "validate_msg": ""
+      },
+      "for_32": {
+        "status": "ok",
+        "module_size": 94,
+        "validate_ok": true,
+        "validate_msg": ""
+      },
+      "ops": {
+        "status": "ok",
+        "module_size": 62,
+        "validate_ok": true,
+        "validate_msg": ""
+      },
+      "cmp": {
+        "status": "ok",
+        "module_size": 148,
+        "validate_ok": true,
+        "validate_msg": ""
+      }
+    },
+    "execution": {
+      "if_else": [
+        7,
+        9,
+        9
+      ],
+      "for_zero": [
+        0
+      ],
+      "for_32": [
+        496
+      ],
+      "ops": {
+        "cases": [
+          [
+            3,
+            255,
+            1
+          ],
+          [
+            4294967295,
+            255,
+            31
+          ],
+          [
+            305419896,
+            15,
+            4
+          ]
+        ],
+        "got": [
+          3,
+          0,
+          0
+        ],
+        "expected": [
+          3,
+          0,
+          0
+        ]
+      },
+      "cmp": {
+        "cases": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            0,
+            4294967295
+          ]
+        ],
+        "got": [
+          3,
+          3,
+          3,
+          3
+        ],
+        "expected": [
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    }
+  },
+  "timings": {
+    "wall_ms_samples": [
+      6033.998375,
+      40.789292,
+      35.990916,
+      36.13325,
+      37.159333,
+      36.044959,
+      37.605334,
+      34.995083,
+      36.762625,
+      34.342292,
+      34.603666,
+      37.564209
+    ],
+    "cold_first_call_ms": 6033.998375,
+    "warm_median_ms": 36.13325,
+    "warm_min_ms": 34.342292,
+    "warm_max_ms": 40.789292,
+    "encoder_stage_ms_last": {
+      "control_ops": 231.390791,
+      "scan_u32": 0.117166,
+      "control_offsets": 15.174917,
+      "control_totals": 15.30875,
+      "control_bytes": 18.176542,
+      "scan_body_entries": 0.00225,
+      "control_frame_plan": 40.615125,
+      "scan_export_entries": 0.001542,
+      "control_frame_functions": 19.861792,
+      "control_frame_bodies": 16.734375,
+      "submit": 0.203,
+      "total_encode": 357.631542
+    },
+    "frontend_timings_ms_last": {
+      "frontend": 5664.284959,
+      "encoder": 369.675666,
+      "total": 6033.960625
+    },
+    "note": "wall clock host time incl. GPU compile/validation/cache lookup, uploads, dispatches and readback; stage_ms are host-observed dispatch encode times inside the encoder, not GPU hardware timestamps",
+    "encoder_stage_ms_fresh": {
+      "control_ops": 0.049459,
+      "scan_u32": 0.078875,
+      "control_offsets": 0.015416,
+      "control_totals": 0.024208,
+      "control_bytes": 0.01675,
+      "scan_body_entries": 0.0005,
+      "control_frame_plan": 0.023417,
+      "scan_export_entries": 0.000208,
+      "control_frame_functions": 0.022416,
+      "control_frame_bodies": 0.025291,
+      "submit": 0.082625,
+      "total_encode": 0.354708
+    },
+    "encoder_dispatches_fresh": 13
+  },
+  "gpu_vs_software_vs_static": {
+    "real_gpu": true,
+    "software_adapter": "not available in environment (not executed)",
+    "static_validation": "wasm-validate PASS; byte-equality to independent CPU reference PASS",
+    "cpu_reference_role": "test-only independent expected-byte builder; never called on GPU path",
+    "speedup_claim": "none; only host-observed wall-clock timings recorded"
+  }
+}

@@ -51,6 +51,26 @@ fn is_space(c: u32) -> bool { return c == 32u || c == 9u || c == 10u || c == 13u
 fn is_struct_symbol(c: u32) -> bool {
   return c == 40u || c == 41u || c == 123u || c == 125u || c == 58u || c == 44u;
 }
+fn is_rule_op(c: u32) -> bool {
+  for (var k = 0u; k < arrayLength(&ops); k += 4u) {
+    if (ops[k] == c) { return true; }
+  }
+  return false;
+}
+// // line comments: true when byte i lies inside a comment.  The scan is a
+// single backward walk to the start of the line (no CPU preprocessing).
+fn in_line_comment(i: u32) -> bool {
+  var p = i;
+  loop {
+    if (src[p] == 10u || src[p] == 13u) { return false; }
+    if (src[p] == 47u) {
+      if (p + 1u < arrayLength(&src) && src[p + 1u] == 47u) { return true; }
+    }
+    if (p == 0u) { return false; }
+    p -= 1u;
+  }
+  return false;
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -67,6 +87,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var len = 0u;
   if (is_space(c)) {
     // whitespace owns no token
+  } else if (in_line_comment(i)) {
+    // // comment byte: owns no token (comments are skipped on the GPU)
+  } else if (c == 47u && i + 1u < L && src[i + 1u] == 47u) {
+    // opening '//' of a line comment: owns no token
   } else if (is_alpha(c) || c == 95u) {
     // A letter after a *word* (u32x, a1b) is a continuation.  A letter after a
     // *number* (12abc) starts a new word token, as in the CPU lexer.
@@ -98,15 +122,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     own = 1u; kind = 3u; len = 2u;
   } else if (c == 62u && i > 0u && src[i - 1u] == 45u) {
     // The '>' of '->' is a continuation byte: it owns no token.
+  } else if (c == 46u && i + 1u < L && src[i + 1u] == 46u) {
+    own = 1u; kind = 3u; len = 2u;  // '..' range token
+  } else if (c == 46u && i > 0u && src[i - 1u] == 46u) {
+    // second '.' of '..': continuation byte, owns no token
+  } else if ((c == 60u || c == 62u) && i + 1u < L && src[i + 1u] == c) {
+    own = 1u; kind = 3u; len = 2u;  // '<<' and '>>'
+  } else if ((c == 60u || c == 62u) && i > 0u && src[i - 1u] == c) {
+    // second byte of '<<' / '>>': continuation byte
+  } else if ((c == 60u || c == 62u || c == 33u) && i + 1u < L && src[i + 1u] == 61u) {
+    own = 1u; kind = 3u; len = 2u;  // '<=', '>=', '!='
+  } else if (c == 61u && i + 1u < L && src[i + 1u] == 61u) {
+    own = 1u; kind = 3u; len = 2u;  // '=='
+  } else if (c == 61u && i > 0u && (src[i - 1u] == 60u || src[i - 1u] == 62u || src[i - 1u] == 33u || src[i - 1u] == 61u)) {
+    // second byte of a two-byte comparison token: continuation byte
+  } else if (is_struct_symbol(c) || c == 61u || c == 60u || c == 62u || c == 38u || c == 33u) {
+    own = 1u; kind = 3u; len = 1u;
+  } else if (is_rule_op(c)) {
+    own = 1u; kind = 3u; len = 1u;
   } else {
-    var sym = is_struct_symbol(c);
-    if (!sym) {
-      for (var k = 0u; k < arrayLength(&ops); k += 4u) {
-        if (ops[k] == c) { sym = true; }
-      }
-    }
-    if (sym) { own = 1u; kind = 3u; len = 1u; }
-    else { own = 1u; kind = 4u; len = 1u; }
+    own = 1u; kind = 4u; len = 1u;
   }
   byte_kind[i] = kind;
   byte_len[i] = len;
@@ -823,3 +858,774 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 }
 """, reverse)
+
+
+# ===========================================================================
+# Draft 11: control-flow frontend kernel (statements, locals, typed plan)
+# ===========================================================================
+#
+# One invocation per function.  The kernel reads the GPU token stream
+# (tok_kind / tok_start / tok_end / src), the uploaded rule tables and the
+# function regions, parses statements (let / assignment / if / for / return),
+# types expressions (u32 / bool), assigns local indices (params, lets, for
+# vars, then hidden for-bound temporaries) and writes a typed Wasm-style
+# instruction plan (op, imm pairs) into ``plan``.  No bytes, lengths or
+# section framing are produced here.
+
+# Instruction record: op, imm.
+PLAN_FIELDS = 2
+# Per-function record: name_start, name_end, name_end_byte, param_count,
+# local_count, instr_count, instr_base, param_off (into param_names), state,
+# return_seen, diag_count, hidden_temps.
+CF_RESULT_FIELDS = 12
+# Diagnostic record: code, start, end.
+CF_DIAG_FIELDS = 3
+
+# State values written into cf_result[f * 12 + 8].
+CF_STATE_OK = 0
+CF_STATE_SYNTAX = 1
+CF_STATE_UNSUPPORTED = 2
+CF_STATE_TYPE = 3
+
+# Error classes of the parser error path (WGSL literals 1u..5u inline).
+ERR_SYNTAX = 1
+ERR_TYPE = 2
+ERR_UNSUPPORTED = 3
+ERR_UNDEF = 4
+ERR_RANGE = 5
+
+CF_DIAG_CODES = {1: "E0001", 2: "E0002", 3: "E0003", 4: "E0004", 5: "E0005",
+                 6: "E0006", 7: "E0007", 8: "E0008", 9: "E0009"}
+
+_CF_HELPERS = """
+struct Node { ty: u32, is_lit: u32, val: u32, op: u32 };
+struct Local { start: u32, end: u32, ty: u32, ro: u32 };
+struct PFrame { kind: u32, phase: u32, base: u32, else_end: u32, saved_count: u32, iter: u32 };
+struct EF { op: u32, kind: u32, b: u32, c: u32, base: u32 };
+struct Out { op: u32, imm: u32 };
+struct Save { op: u32, a: u32, b: u32, c: u32 };
+
+@group(0) @binding(0) var<storage, read> src: array<u32>;
+@group(0) @binding(1) var<storage, read> tok_kind: array<u32>;
+@group(0) @binding(2) var<storage, read> tok_start: array<u32>;
+@group(0) @binding(3) var<storage, read> tok_end: array<u32>;
+@group(0) @binding(4) var<storage, read> ops: array<u32>;
+@group(0) @binding(5) var<storage, read> types: array<u32>;
+@group(0) @binding(6) var<storage, read> f_start: array<u32>;
+@group(0) @binding(7) var<storage, read> f_end: array<u32>;
+@group(0) @binding(8) var<storage, read_write> cf_result: array<u32>;
+@group(0) @binding(9) var<storage, read_write> param_names: array<u32>;
+@group(0) @binding(10) var<storage, read_write> plan: array<u32>;
+@group(0) @binding(11) var<storage, read_write> cf_diags: array<u32>;
+@group(0) @binding(12) var<storage, read> gmeta: array<u32>;
+
+// ---- per-invocation state (module-scope private variables) ----------------
+var<private> fid: u32;
+var<private> T: u32;
+var<private> L: u32;
+var<private> re: u32;
+var<private> err_code: u32;
+var<private> err_start: u32;
+var<private> err_end: u32;
+var<private> pos: u32;
+var<private> ret_seen: u32;
+
+var<private> locals: array<Local, 128>;
+var<private> nlocals: u32;
+var<private> temps: array<u32, 128>;
+var<private> ntemps: u32;
+var<private> pf: array<PFrame, 128>;
+var<private> ptop: u32;
+var<private> ef: array<EF, 256>;
+var<private> eftop: u32;
+var<private> out: array<Out, 16384>;
+var<private> out_n: u32;
+var<private> nodes: array<Node, 512>;
+var<private> nnodes: u32;
+var<private> val: array<u32, 512>;
+var<private> vtop: u32;
+var<private> xstart: u32;
+
+fn set_err(code: u32, s: u32, e: u32) {
+  if (err_code == 0u) { err_code = code; err_start = s; err_end = e; }
+}
+fn fail(code: u32, s: u32, e: u32) -> bool { set_err(code, s, e); return false; }
+
+fn tstart(i: u32) -> u32 { if (i < T) { return tok_start[i]; } return L; }
+fn tend(i: u32) -> u32 { if (i < T) { return tok_end[i]; } return L; }
+
+fn tok_is(i: u32, a: u32, b: u32, c: u32, d: u32, n: u32) -> bool {
+  if (i >= T || tok_kind[i] != 1u) { return false; }
+  let s = tok_start[i];
+  if (tok_end[i] - s != n) { return false; }
+  if (n >= 1u && src[s] != a) { return false; }
+  if (n >= 2u && src[s + 1u] != b) { return false; }
+  if (n >= 3u && src[s + 2u] != c) { return false; }
+  if (n >= 4u && src[s + 3u] != d) { return false; }
+  return true;
+}
+fn kw(i: u32, k: u32) -> bool {
+  // k: 1 fn, 2 let, 3 if, 4 else, 5 for, 6 in, 7 return, 8 u32, 9 bool,
+  //    10 true, 11 false, 12 while, 13 break, 14 continue, 15 match, 16 struct,
+  //    17 enum, 18 requires, 19 ensures
+  if (k == 1u) { return tok_is(i, 102u, 110u, 0u, 0u, 2u); }
+  if (k == 2u) { return tok_is(i, 108u, 101u, 116u, 0u, 3u); }
+  if (k == 3u) { return tok_is(i, 105u, 102u, 0u, 0u, 2u); }
+  if (k == 4u) { return tok_is(i, 101u, 108u, 115u, 101u, 4u); }
+  if (k == 5u) { return tok_is(i, 102u, 111u, 114u, 0u, 3u); }
+  if (k == 6u) { return tok_is(i, 105u, 110u, 0u, 0u, 2u); }
+  if (k == 7u) { return tok_is(i, 114u, 101u, 116u, 117u, 6u) && src[tok_start[i] + 4u] == 114u && src[tok_start[i] + 5u] == 110u; }
+  if (k == 8u) { return tok_is(i, 117u, 51u, 50u, 0u, 3u); }
+  if (k == 9u) { return tok_is(i, 98u, 111u, 111u, 108u, 4u); }
+  if (k == 10u) { return tok_is(i, 116u, 114u, 117u, 101u, 4u); }
+  if (k == 11u) { return tok_is(i, 102u, 97u, 108u, 115u, 5u); }
+  if (k == 12u) { return tok_is(i, 119u, 104u, 105u, 108u, 5u); }
+  if (k == 13u) { return tok_is(i, 98u, 114u, 101u, 97u, 5u); }
+  if (k == 14u) { return tok_is(i, 99u, 111u, 110u, 116u, 8u); }
+  if (k == 15u) { return tok_is(i, 109u, 97u, 116u, 99u, 5u); }
+  if (k == 16u) { return tok_is(i, 115u, 116u, 114u, 117u, 6u); }
+  if (k == 17u) { return tok_is(i, 101u, 110u, 117u, 109u, 4u); }
+  if (k == 18u) { return tok_is(i, 114u, 101u, 113u, 117u, 8u); }
+  if (k == 19u) { return tok_is(i, 101u, 110u, 115u, 117u, 7u); }
+  return false;
+}
+fn is_reserved(i: u32) -> bool {
+  if (i >= T || tok_kind[i] != 1u) { return false; }
+  return kw(i, 1u) || kw(i, 2u) || kw(i, 3u) || kw(i, 4u) || kw(i, 5u) || kw(i, 6u)
+      || kw(i, 7u) || kw(i, 8u) || kw(i, 9u) || kw(i, 10u) || kw(i, 11u)
+      || kw(i, 12u) || kw(i, 13u) || kw(i, 14u) || kw(i, 15u) || kw(i, 16u)
+      || kw(i, 17u) || kw(i, 18u) || kw(i, 19u);
+}
+fn is_sym(i: u32, c: u32) -> bool {
+  return i < T && tok_kind[i] == 3u && tok_end[i] - tok_start[i] == 1u && src[tok_start[i]] == c;
+}
+fn is_pair(i: u32, a: u32, b: u32) -> bool {
+  if (i >= T || tok_kind[i] != 3u) { return false; }
+  let s = tok_start[i];
+  return tok_end[i] - s == 2u && src[s] == a && src[s + 1u] == b;
+}
+fn is_lbrace(i: u32) -> bool { return is_sym(i, 123u); }
+fn is_rbrace(i: u32) -> bool { return is_sym(i, 125u); }
+fn is_lparen(i: u32) -> bool { return is_sym(i, 40u); }
+fn is_rparen(i: u32) -> bool { return is_sym(i, 41u); }
+fn is_colon(i: u32) -> bool { return is_sym(i, 58u); }
+fn is_comma(i: u32) -> bool { return is_sym(i, 44u); }
+fn is_assign(i: u32) -> bool { return is_sym(i, 61u); }
+fn is_dotdot(i: u32) -> bool { return is_pair(i, 46u, 46u); }
+fn is_arrow(i: u32) -> bool { return is_pair(i, 45u, 62u); }
+fn is_stmt_start(i: u32) -> bool { return kw(i, 2u) || kw(i, 3u) || kw(i, 4u) || kw(i, 5u) || kw(i, 7u); }
+
+fn op_rule(c: u32) -> vec4<u32> {
+  var r = vec4<u32>(0u, 0u, 0u, 0u);
+  for (var k = 0u; k < arrayLength(&ops); k += 4u) {
+    if (ops[k] == c) { r = vec4<u32>(1u, ops[k + 1u], ops[k + 2u], ops[k + 3u]); }
+  }
+  return r;
+}
+
+// Binary operator precedence (larger binds tighter; all left-associative).
+fn bin_prec(i: u32) -> u32 {
+  if (i >= T || tok_kind[i] != 3u) { return 0u; }
+  let c = src[tok_start[i]];
+  if (tok_end[i] - tok_start[i] == 2u) {
+    if (is_pair(i, 60u, 60u) || is_pair(i, 62u, 62u)) { return 8u; }
+    if (is_pair(i, 61u, 61u) || is_pair(i, 33u, 61u) || is_pair(i, 60u, 61u) || is_pair(i, 62u, 61u)) { return 5u; }
+    return 0u;
+  }
+  if (c == 60u || c == 62u) { return 5u; }
+  if (c == 38u) { return 6u; }
+  let r = op_rule(c);
+  if (r.x == 1u) { return r.y; }
+  return 0u;
+}
+
+// Opcode for an operator token (0 = not an operator).
+fn bin_op(i: u32) -> u32 {
+  if (i >= T || tok_kind[i] != 3u) { return 0u; }
+  let c = src[tok_start[i]];
+  if (tok_end[i] - tok_start[i] == 2u) {
+    if (is_pair(i, 60u, 60u)) { return 0x74u; }
+    if (is_pair(i, 62u, 62u)) { return 0x76u; }
+    if (is_pair(i, 61u, 61u)) { return 0x46u; }
+    if (is_pair(i, 33u, 61u)) { return 0x47u; }
+    if (is_pair(i, 60u, 61u)) { return 0x4du; }
+    if (is_pair(i, 62u, 61u)) { return 0x4fu; }
+    return 0u;
+  }
+  if (c == 60u) { return 0x49u; }
+  if (c == 62u) { return 0x4bu; }
+  if (c == 38u) { return 0x71u; }
+  let r = op_rule(c);
+  if (r.x == 1u) {
+    if (r.w == 1u) { return 0x6au; }
+    if (r.w == 2u) { return 0x6cu; }
+  }
+  return 0u;
+}
+
+// Result type of a binary operator (1 u32, 2 bool, 0 ill-typed).
+fn bin_ty(i: u32, lt: u32, rt: u32) -> u32 {
+  let op = bin_op(i);
+  if (op == 0u) { return 0u; }
+  if (op >= 0x46u && op <= 0x4fu) {
+    if (lt == 1u && rt == 1u) { return 2u; }
+    return 0u;
+  }
+  if (lt == 1u && rt == 1u) { return 1u; }
+  return 0u;
+}
+
+fn locals_reset() {
+  nlocals = 0u; ntemps = 0u;
+}
+fn add_local(s: u32, e: u32, ty: u32, ro: u32) -> u32 {
+  if (nlocals >= 128u) { return 4294967295u; }
+  let k = nlocals;
+  locals[k] = Local(s, e, ty, ro);
+  nlocals += 1u;
+  return k;
+}
+fn same_name(a: u32, b: u32) -> bool {
+  if (tok_end[a] - tok_start[a] != tok_end[b] - tok_start[b]) { return false; }
+  for (var q = 0u; q < tok_end[a] - tok_start[a]; q += 1u) {
+    if (src[tok_start[a] + q] != src[tok_start[b] + q]) { return false; }
+  }
+  return true;
+}
+fn find_local(i: u32) -> u32 {
+  var k = nlocals;
+  loop {
+    if (k == 0u) { return 4294967295u; }
+    k -= 1u;
+    let l = locals[k];
+    if (same_name(i, l.start)) { return k; }
+  }
+  return 4294967295u;
+}
+fn local_declared_in(s: u32, e: u32, name_tok: u32) -> bool {
+  for (var k = 0u; k < nlocals; k += 1u) {
+    let l = locals[k];
+    if (l.start >= s && l.end < e) {
+      if (same_name(name_tok, l.start)) { return true; }
+    }
+  }
+  return false;
+}
+fn emit(op: u32, imm: u32) {
+  if (out_n < 16384u) { out[out_n] = Out(op, imm); out_n += 1u; }
+}
+
+// ---- expression parser (shunting-yard, precedence climbing) ----------------
+fn push_node(ty: u32, is_lit: u32, v: u32, op: u32) -> bool {
+  if (nnodes >= 512u || vtop >= 512u) { return fail(1u, tstart(pos), tstart(pos)); }
+  nodes[nnodes] = Node(ty, is_lit, v, op);
+  val[vtop] = nnodes; vtop += 1u; nnodes += 1u;
+  return true;
+}
+fn push_ef(op: u32, kind: u32, b: u32, c: u32) {
+  if (eftop >= 256u) { return; }
+  ef[eftop] = EF(op, kind, b, c, xstart);
+  eftop += 1u;
+}
+fn reduce_top() -> bool {
+  let e = ef[eftop - 1u];
+  eftop -= 1u;
+  if (e.kind == 0u) {  // '('
+    return fail(1u, tstart(e.c), tstart(e.c));
+  }
+  if (vtop < 2u) { return fail(1u, tstart(e.c), tend(e.c)); }
+  let r = nodes[val[vtop - 1u]];
+  let l = nodes[val[vtop - 2u]];
+  let ty = bin_ty(e.c, l.ty, r.ty);
+  if (ty == 0u) { return fail(2u, tstart(e.c), tend(e.c)); }
+  vtop -= 2u;
+  nodes[nnodes] = Node(ty, 0u, 0u, e.op);
+  val[vtop] = nnodes; vtop += 1u; nnodes += 1u;
+  return true;
+}
+
+fn parse_expr() -> bool {
+  xstart = pos;
+  nnodes = 0u; vtop = 0u; eftop = 0u;
+  var expect_operand = true;
+  var running = true;
+  var i = pos;
+  while (running) {
+    var stop = false;
+    if (i >= re) {
+      if (expect_operand) { return fail(1u, tstart(i), tstart(i)); }
+      stop = true;
+    } else if (is_rbrace(i) || is_lbrace(i) || is_dotdot(i)) {
+      if (expect_operand) { return fail(1u, tstart(i), tstart(i)); }
+      stop = true;
+    } else if (!expect_operand && tok_kind[i] == 1u && i + 1u < re && is_assign(i + 1u)) {
+      // A complete expression is followed by the next assignment statement:
+      // `acc = acc + 1 s = s + 2`.  The identifier and '=' are not an
+      // expression continuation.
+      stop = true;
+    } else if (is_stmt_start(i)) {
+      if (expect_operand) { return fail(1u, tstart(i), tstart(i)); }
+      stop = true;
+    } else {
+      let kind = tok_kind[i];
+      let ts = tok_start[i]; let te = tok_end[i];
+      if (kind == 4u) {
+        return fail(1u, ts, te);
+      } else if (kind == 2u) {
+        if (!expect_operand) { return fail(1u, ts, ts); }
+        var v = 0u; var ov = false;
+        for (var q = ts; q < te; q += 1u) {
+          let d = src[q] - 48u;
+          if (v > 429496729u || (v == 429496729u && d > 5u)) { ov = true; v = 4294967295u; }
+          else { v = v * 10u + d; }
+        }
+        if (ov) { return fail(5u, ts, te); }
+        if (!push_node(1u, 1u, v, 0u)) { return false; }
+        expect_operand = false;
+        i += 1u;
+      } else if (kind == 1u) {
+        if (!expect_operand) { return fail(1u, ts, ts); }
+        let li = find_local(i);
+        if (li == 4294967295u) { return fail(4u, ts, te); }
+        if (!push_node(locals[li].ty, 0u, li, 0u)) { return false; }
+        expect_operand = false;
+        i += 1u;
+      } else if (kind == 3u) {
+        let c = src[ts];
+        if (is_lparen(i)) {
+          if (!expect_operand) { return fail(1u, ts, ts); }
+          push_ef(0u, 0u, 0u, i);
+          expect_operand = true;
+          i += 1u;
+        } else if (is_rparen(i)) {
+          if (expect_operand) { return fail(1u, ts, ts); }
+          var found = false;
+          var drain = true;
+          while (drain && eftop > 0u) {
+            if (ef[eftop - 1u].kind == 0u) { found = true; eftop -= 1u; drain = false; }
+            else if (!reduce_top()) { return false; }
+          }
+          if (!found) { return fail(1u, ts, ts); }
+          expect_operand = false;
+          i += 1u;
+        } else {
+          let prec = bin_prec(i);
+          if (prec == 0u) { return fail(3u, ts, te); }
+          if (expect_operand) { return fail(1u, ts, te); }
+          var reduce = true;
+          while (reduce && eftop > 0u) {
+            let top = ef[eftop - 1u];
+            if (top.kind == 0u) { reduce = false; }
+            else {
+              let tp = bin_prec(top.c);
+              if (tp >= prec) { if (!reduce_top()) { return false; } }
+              else { reduce = false; }
+            }
+          }
+          let op = bin_op(i);
+          if (op == 0u) { return fail(3u, ts, te); }
+          push_ef(op, 1u, 0u, i);
+          expect_operand = true;
+          i += 1u;
+        }
+      } else {
+        return fail(1u, ts, ts);
+      }
+    }
+    if (stop) { running = false; }
+  }
+  pos = i;
+  var drain2 = true;
+  while (drain2 && eftop > 0u) {
+    if (ef[eftop - 1u].kind == 0u) { return fail(1u, tstart(ef[eftop - 1u].c), tstart(ef[eftop - 1u].c)); }
+    if (!reduce_top()) { return false; }
+  }
+  if (vtop != 1u) { return fail(1u, tstart(pos), tstart(pos)); }
+  return true;
+}
+
+// Postfix emission for the expression whose node records are nodes[base_n..nnodes).
+// Node creation order is postfix: leaves first, each operator after both operands.
+fn emit_expr_nodes(base_n: u32) {
+  for (var k = base_n; k < nnodes; k += 1u) {
+    let nd = nodes[k];
+    if (nd.op != 0u) {
+      emit(nd.op, 0u);
+    } else if (nd.is_lit == 1u) {
+      emit(0x41u, nd.val);
+    } else {
+      emit(0x20u, nd.val);
+    }
+  }
+}
+
+// Parse one expression, emit it postfix; returns its type (1 u32, 2 bool) or 0.
+fn parse_and_emit() -> u32 {
+  if (!parse_expr()) { return 0u; }
+  emit_expr_nodes(0u);
+  return nodes[nnodes - 1u].ty;
+}
+
+// ---- statement parser (explicit frame stack, no recursion) ----------------
+fn stmt_end(i: u32) -> bool {
+  return i >= re || is_rbrace(i) || is_stmt_start(i)
+    || (i < re && tok_kind[i] == 1u && i + 1u < re && is_assign(i + 1u));
+}
+
+fn finish_for() {
+  // body done: increment the loop variable, jump back, close loop and block
+  let fr = pf[ptop - 1u];
+  let iidx = fr.saved_count;   // saved for-var index
+  emit(0x20u, iidx);
+  emit(0x41u, 1u);
+  emit(0x6au, 0u);
+  emit(0x21u, iidx);
+  emit(0x0cu, 0u);
+  emit(0x0bu, 0u);
+  emit(0x0bu, 0u);
+  ptop -= 1u;
+}
+
+fn parse_stmts() -> bool {
+  loop {
+    if (pos >= re) { return fail(1u, tstart(pos), tstart(pos)); }
+    if (is_rbrace(pos)) { return true; }
+    if (kw(pos, 4u)) { return true; }
+    if (kw(pos, 2u)) {
+      // let name: u32 = expr
+      let let_tok = pos;
+      if (pos + 1u >= re || tok_kind[pos + 1u] != 1u || is_reserved(pos + 1u)) {
+        return fail(1u, tstart(pos + 1u), tstart(pos + 1u));
+      }
+      let name_tok = pos + 1u;
+      if (local_declared_in(pf[ptop - 1u].base, re, name_tok)) {
+        return fail(3u, tok_start[name_tok], tok_end[name_tok]);
+      }
+      if (pos + 2u >= re || !is_colon(pos + 2u)) { return fail(1u, tstart(pos + 2u), tstart(pos + 2u)); }
+      if (pos + 3u >= re || !kw(pos + 3u, 8u)) {
+        if (pos + 3u < re && kw(pos + 3u, 9u)) { return fail(3u, tok_start[pos + 3u], tok_end[pos + 3u]); }
+        return fail(1u, tstart(pos + 3u), tstart(pos + 3u));
+      }
+      if (pos + 4u >= re || !is_assign(pos + 4u)) { return fail(1u, tstart(pos + 4u), tstart(pos + 4u)); }
+      pos += 5u;
+      let ty = parse_and_emit();
+      if (ty == 0u) { return false; }
+      if (ty != 1u) { return fail(2u, tstart(let_tok), tstart(let_tok)); }
+      if (nlocals >= 128u) { return fail(1u, tstart(let_tok), tstart(let_tok)); }
+      let idx = add_local(name_tok, name_tok, 1u, 0u);
+      emit(0x21u, idx);
+      if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+    } else if (kw(pos, 7u)) {
+      // return expr
+      let rtok = pos;
+      pos += 1u;
+      let ty = parse_and_emit();
+      if (ty == 0u) { return false; }
+      if (ty != 1u) { return fail(2u, tstart(rtok), tstart(rtok)); }
+      emit(0x0fu, 0u);
+      ret_seen = 1u;
+      if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+    } else if (kw(pos, 3u)) {
+      // if cond { ... } [else ...]
+      let itok = pos;
+      pos += 1u;
+      let ty = parse_and_emit();
+      if (ty == 0u) { return false; }
+      if (ty != 2u) { return fail(2u, tstart(itok), tend(itok)); }
+      if (pos >= re || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+      emit(0x04u, 0x40u);
+      let base = pos;
+      pos += 1u;
+      if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
+      pf[ptop] = PFrame(2u, 0u, base, 0u, 0u, 0u);
+      ptop += 1u;
+    } else if (kw(pos, 5u)) {
+      // for i in lo..hi { ... }
+      let ftok = pos;
+      if (pos + 1u >= re || tok_kind[pos + 1u] != 1u || is_reserved(pos + 1u)) {
+        return fail(1u, tstart(pos + 1u), tstart(pos + 1u));
+      }
+      let ivar = pos + 1u;
+      if (pos + 2u >= re || !kw(pos + 2u, 6u)) { return fail(1u, tstart(pos + 2u), tstart(pos + 2u)); }
+      if (local_declared_in(pf[ptop - 1u].base, re, ivar)) {
+        return fail(3u, tok_start[ivar], tok_end[ivar]);
+      }
+      if (nlocals + 1u >= 128u) { return fail(1u, tstart(ftok), tstart(ftok)); }
+      pos += 3u;
+      let lo_ty = parse_and_emit();
+      if (lo_ty == 0u) { return false; }
+      if (lo_ty != 1u) { return fail(2u, tstart(ftok), tstart(ftok)); }
+      // The loop variable is initialised from lo before hi is evaluated, so
+      // the Wasm operand stack has lo on top when local.set i executes.
+      let iidx = add_local(ivar, ivar, 1u, 1u);
+      if (iidx == 4294967295u) { return fail(1u, tstart(ftok), tstart(ftok)); }
+      emit(0x21u, iidx);
+      if (pos >= re || !is_dotdot(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+      pos += 1u;
+      let hi_ty = parse_and_emit();
+      if (hi_ty == 0u) { return false; }
+      if (hi_ty != 1u) { return fail(2u, tstart(ftok), tstart(ftok)); }
+      if (pos >= re || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+      // A hidden upper-bound temp receives hi once; its index follows all
+      // user locals (including the loop variable allocated just above).
+      let tidx = nlocals;
+      nlocals += 1u;
+      if (ntemps >= 128u) { return fail(1u, tstart(ftok), tstart(ftok)); }
+      temps[ntemps] = tidx;
+      ntemps += 1u;
+      emit(0x21u, tidx);
+      emit(0x02u, 0x40u);
+      emit(0x03u, 0x40u);
+      emit(0x20u, iidx);
+      emit(0x20u, tidx);
+      emit(0x4fu, 0u);
+      emit(0x0du, 1u);
+      let base = pos;
+      pos += 1u;
+      if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
+      pf[ptop] = PFrame(3u, 0u, base, 0u, iidx, 0u);
+      ptop += 1u;
+    } else if (tok_kind[pos] == 1u && !is_reserved(pos)) {
+      // assignment name = expr
+      let name_tok = pos;
+      let li = find_local(name_tok);
+      if (li == 4294967295u) { return fail(4u, tok_start[name_tok], tok_end[name_tok]); }
+      if (pos + 1u >= re || !is_assign(pos + 1u)) { return fail(1u, tstart(pos + 1u), tstart(pos + 1u)); }
+      if (locals[li].ro != 0u) { return fail(3u, tok_start[name_tok], tok_end[name_tok]); }
+      pos += 2u;
+      let ty = parse_and_emit();
+      if (ty == 0u) { return false; }
+      if (ty != 1u) { return fail(2u, tstart(name_tok), tend(name_tok)); }
+      emit(0x21u, li);
+      if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+    } else {
+      return fail(3u, tok_start[pos], tok_end[pos]);
+    }
+  }
+  return true;
+}
+
+// Execute statement blocks until the function body is finished (pos == re).
+// One flat loop: each pass parses one statement list, then resolves the
+// closing brace / else of the innermost frame.
+fn run_blocks() -> bool {
+  var running = true;
+  var okb = true;
+  while (running && okb) {
+    okb = parse_stmts();
+    if (!okb) { running = false; }
+    else if (ptop == 0u) { running = false; }
+    else {
+      let fr = pf[ptop - 1u];
+      let kind = fr.kind;
+      if (pos < re && is_rbrace(pos)) {
+        if (kind == 3u) {
+          finish_for();
+          pos += 1u;
+        } else if (kind == 2u) {
+          let after = pos + 1u;
+          if (after < re && kw(after, 4u)) {
+            emit(0x05u, 0u);
+            let nxt = after + 1u;
+            if (nxt < re && is_lbrace(nxt)) {
+              pf[ptop - 1u] = PFrame(2u, 1u, nxt, 0u, 0u, 0u);
+              pos = nxt + 1u;
+            } else {
+              okb = else_if_tail(nxt);
+            }
+          } else {
+            emit(0x0bu, 0u);
+            ptop -= 1u;
+            pos += 1u;
+          }
+        } else if (kind == 4u) {
+          emit(0x0bu, 0u);
+          emit(0x0bu, 0u);
+          ptop -= 1u;
+          pos += 1u;
+        }
+      } else if (kw(pos, 4u)) {
+        // 'else' reached with the then-branch ending in a statement: the
+        // else must belong to this if frame.
+        if (kind == 2u) {
+          let after = pos + 1u;
+          if (after < re && is_lbrace(after)) {
+            emit(0x05u, 0u);
+            pf[ptop - 1u] = PFrame(2u, 1u, after, 0u, 0u, 0u);
+            pos = after + 1u;
+          } else {
+            emit(0x05u, 0u);
+            okb = else_if_tail(after);
+          }
+        } else {
+          okb = fail(1u, tstart(pos), tstart(pos));
+        }
+      } else {
+        okb = fail(1u, tstart(pos), tstart(pos));
+      }
+    }
+  }
+  return okb;
+}
+
+// Handle 'else if cond { ... }' after an 'else': emits the nested if opcode,
+// parses the condition expression and opens a frame for the nested branch.
+fn else_if_tail(nxt: u32) -> bool {
+  if (!(nxt < re && kw(nxt, 3u))) { return fail(1u, tstart(nxt), tstart(nxt)); }
+  emit(0x04u, 0x40u);
+  pos = nxt + 1u;
+  let ty = parse_and_emit();
+  if (ty == 0u) { return false; }
+  if (ty != 2u) { return fail(2u, tstart(nxt), tend(nxt)); }
+  if (pos >= re || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
+  if (ptop >= 128u) { return fail(1u, tstart(pos), tstart(pos)); }
+  pf[ptop] = PFrame(4u, 1u, pos, 0u, 0u, 0u);
+  ptop += 1u;
+  pos += 1u;
+  return true;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  if (f >= arrayLength(&f_start)) { return; }
+  fid = f;
+  let s = f * 12u;
+  let rs = f_start[f];
+  re = f_end[f];
+  pos = rs;
+  T = gmeta[0];
+  L = gmeta[2];
+  err_code = 0u; err_start = 0u; err_end = 0u;
+  ret_seen = 0u;
+  out_n = 0u; ptop = 0u; nnodes = 0u; vtop = 0u; eftop = 0u;
+  locals_reset();
+  var name_tok = 0u;
+  var param_off = 0u;
+  var param_count = 0u;
+  var ok = true;
+
+  // ---- header: fn NAME ( NAME : u32 { ... } ) -> u32 { ----
+  if (ok) {
+    if (pos >= re) { ok = fail(1u, tstart(pos), tstart(pos)); }
+    else if (kw(pos, 1u)) { pos += 1u; }
+    else { ok = fail(1u, tok_start[pos], tok_end[pos]); }
+  }
+  if (ok) {
+    if (pos >= re) { ok = fail(1u, tstart(pos), tstart(pos)); }
+    else if (tok_kind[pos] == 1u && !is_reserved(pos)) {
+      name_tok = pos;
+      // E0005: later duplicate function name (compared against earlier functions).
+      for (var g = 0u; g < f; g += 1u) {
+        let cand = f_start[g] + 1u;
+        if (cand < f_end[g] && tok_kind[cand] == 1u && same_name(cand, name_tok)) {
+          ok = fail(5u, tok_start[name_tok], tok_end[name_tok]);
+          break;
+        }
+      }
+      if (ok) { pos += 1u; }
+    } else { ok = fail(1u, tstart(pos), tstart(pos)); }
+  }
+  if (ok) {
+    if (pos >= re || !is_lparen(pos)) { ok = fail(1u, tstart(pos), tstart(pos)); }
+    else { pos += 1u; }
+  }
+  if (ok) {
+    if (pos < re && is_rparen(pos)) {
+      pos += 1u;   // zero parameters
+    } else {
+      loop {
+        if (pos >= re || tok_kind[pos] != 1u || is_reserved(pos)) {
+          ok = fail(1u, tstart(pos), tstart(pos)); break;
+        }
+        let ptok = pos;
+        if (pos + 1u >= re || !is_colon(pos + 1u)) { ok = fail(1u, tstart(pos + 1u), tstart(pos + 1u)); break; }
+        if (pos + 2u >= re || !kw(pos + 2u, 8u)) {
+          if (pos + 2u < re && kw(pos + 2u, 9u)) { ok = fail(3u, tok_start[pos + 2u], tok_end[pos + 2u]); }
+          else { ok = fail(1u, tstart(pos + 2u), tstart(pos + 2u)); }
+          break;
+        }
+        if (nlocals >= 128u) { ok = fail(1u, tok_start[ptok], tok_end[ptok]); break; }
+        let pidx = add_local(ptok, ptok, 1u, 1u);
+        param_names[gmeta[3] + param_off + param_count] = ptok;
+        param_count += 1u;
+        pos += 3u;
+        if (pos < re && is_comma(pos)) { pos += 1u; continue; }
+        if (pos < re && is_rparen(pos)) { pos += 1u; break; }
+        ok = fail(1u, tstart(pos), tstart(pos)); break;
+      }
+    }
+  }
+  if (ok) {
+    if (pos >= re || !is_arrow(pos)) { ok = fail(1u, tstart(pos), tstart(pos)); }
+    else { pos += 1u; }
+  }
+  if (ok) {
+    if (pos >= re || !kw(pos, 8u)) {
+      if (pos < re && kw(pos, 9u)) { ok = fail(3u, tok_start[pos], tok_end[pos]); }
+      else { ok = fail(1u, tstart(pos), tstart(pos)); }
+    } else { pos += 1u; }
+  }
+  if (ok) {
+    if (pos >= re || !is_lbrace(pos)) { ok = fail(1u, tstart(pos), tstart(pos)); }
+    else { pos += 1u; }
+  }
+  // ---- body ----
+  if (ok) {
+    ok = run_blocks();
+    if (ok) {
+      if (pos >= re || !is_rbrace(pos)) { ok = fail(1u, tstart(pos), tstart(pos)); }
+      else {
+        pos += 1u;
+        if (pos < re) { ok = fail(1u, tok_start[pos], tok_end[pos]); }
+        else if (ret_seen == 0u) { ok = fail(1u, tstart(pos), tstart(pos)); }
+      }
+    }
+  }
+  if (ok) {
+    // A function whose return statements are all inside if/else arms still
+    // needs a well-typed fall-through path at its final `end` (the arms have
+    // empty block type).  `unreachable` makes that path polymorphic and is
+    // harmless after an ordinary final return.
+    emit(0x00u, 0u);
+    emit(0x0bu, 0u);
+  }
+
+  // ---- write results ----
+  let ibase = gmeta[4];
+  var st = 0u;
+  var n = 0u;
+  if (ok) {
+    st = 0u;
+    n = out_n;
+    for (var k = 0u; k < out_n; k += 1u) {
+      plan[(ibase + k) * 2u] = out[k].op;
+      plan[(ibase + k) * 2u + 1u] = out[k].imm;
+    }
+  } else {
+    st = 1u;
+    if (err_code == 2u) { st = 3u; }
+    else if (err_code == 3u || err_code == 4u) { st = 2u; }
+    if (err_code != 4u) { err_code = st; }
+    cf_diags[(gmeta[5] + f) * 3u] = err_code;
+    cf_diags[(gmeta[5] + f) * 3u + 1u] = err_start;
+    cf_diags[(gmeta[5] + f) * 3u + 2u] = err_end;
+  }
+  cf_result[s + 0u] = tok_start[name_tok];
+  cf_result[s + 1u] = tok_end[name_tok];
+  cf_result[s + 2u] = param_count;
+  cf_result[s + 3u] = nlocals;
+  cf_result[s + 4u] = n;
+  cf_result[s + 5u] = ibase;
+  cf_result[s + 6u] = param_off;
+  cf_result[s + 7u] = st;
+  cf_result[s + 8u] = ret_seen;
+  cf_result[s + 9u] = ntemps;
+  cf_result[s + 10u] = rs;
+  cf_result[s + 11u] = re;
+}
+"""
+
+
+def control_flow_shader() -> str:
+    return _CF_HELPERS

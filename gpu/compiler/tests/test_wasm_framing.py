@@ -469,22 +469,32 @@ class TestGpuFramingDiagnosticsAndInputRange(unittest.TestCase):
                 self.assertIsNone(rev["module"])
 
     def test_F08_cpu_gpu_valid_input_range_and_diagnostic_differences(self):
-        # 1. Comments: CPU treats them as trivia; GPU byte tokenizer does not.
+        # 1. Comments: Draft 11 moved `//` line comments into the GPU
+        #    tokenizer (skipped on the GPU, no CPU stripping); block comments
+        #    `/* */` remain unsupported and are reported as E0001 tokens.
         for src in (
             "fn f(x:u32)->u32{return x} // tail",
-            "fn f(x:u32)->u32{return x} /* tail */",
             "fn f(x:u32)->u32{ // c\n return x }",
         ):
             with self.subTest(comment=src):
                 gpu = analyze(src, RULES)
-                self.assertEqual(self._errors(gpu), [("E0001", 27, 28)] if "// tail" in src or "/* tail" in src else [("E0001", 18, 18)])
+                self.assertEqual(self._errors(gpu), [])
                 plan = wasm_plan(src, RULES)
-                self.assertEqual(plan["status"], "rejected")
-                self.assertIsNone(plan["module"])
+                self.assertEqual(plan["status"], "ok")
+                self.assertEqual(plan["module"][:4], b"\x00asm")
                 if cpu_analyze is not None:
                     cpu = cpu_analyze(src, RULES)
                     self.assertEqual(self._errors(cpu), [])
                     self.assertTrue(wasm_wgsl.reference_module(src, RULES)[:4] == b"\x00asm")
+        for src in (
+            "fn f(x:u32)->u32{return x} /* tail */",
+        ):
+            with self.subTest(comment=src):
+                gpu = analyze(src, RULES)
+                self.assertEqual(self._errors(gpu), [("E0001", 27, 28)])
+                plan = wasm_plan(src, RULES)
+                self.assertEqual(plan["status"], "rejected")
+                self.assertIsNone(plan["module"])
         # 2. W0001 is a CPU-only warning: the GPU accepts the same document
         #    and frames it, while the CPU diagnostics carry W0001.
         src = "fn f(x:u32)->u32{return x*1}"

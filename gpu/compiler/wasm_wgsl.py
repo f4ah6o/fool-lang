@@ -849,6 +849,711 @@ __INDEX__
 
 
 # ===========================================================================
+# Draft 11: GPU Wasm backend for the typed control-flow instruction plan
+# ===========================================================================
+#
+# The GPU control frontend (``gpu.compiler.control_ir``) returns a typed
+# Wasm-style instruction plan::
+#
+#     {"functions": [{"name": str, "param_count": u32, "param_names": [str],
+#                     "local_count": u32, "instructions": [{"op": u8, "imm": u32}]}]}
+#
+# All parameters and locals are i32 (the plan is a Wasm 1.0 subset where u32
+# values are represented by their i32 bit pattern).  Every function has one
+# result i32 and its instruction list ends with ``end`` (0x0B).  The kernels
+# below turn that plan into a complete Wasm 1.0 module entirely on the GPU:
+#
+#   * ``control_ops``           per instruction: validates the opcode and
+#                               computes the instruction byte length
+#                               (ULEB for local/br immediates, SLEB for
+#                               i32.const, 1 or 2 bytes for the rest);
+#   * ``scan_u32_*`` (existing) inclusive Hillis-Steele prefix sum of lengths;
+#   * ``control_offsets``       per instruction: global exclusive byte offset
+#                               in the flat instruction byte stream;
+#   * ``control_totals``        per function: instruction byte total and byte
+#                               base, plus the full code body length including
+#                               the locals declaration (one i32 local group,
+#                               or zero groups when the function has no
+#                               additional locals);
+#   * ``control_bytes``         per instruction: opcode and immediate bytes;
+#   * ``control_frame_plan``    single invocation: magic/version, type
+#                               section (shared (i32 x P)->(i32) signature),
+#                               function section header, memory section,
+#                               export header, code section header, memory
+#                               export entry, module size and section offsets;
+#   * ``control_frame_functions`` per function: function-section type index,
+#                               export entry (name length ULEB, raw UTF-8 name
+#                               bytes, kind 0x00, index ULEB), code body length
+#                               ULEB and the locals declaration;
+#   * ``control_frame_bodies``  per function: copies the GPU-emitted
+#                               instruction bytes into the module buffer after
+#                               the locals declaration.
+#
+# Host duties: upload the plan arrays (function metadata + instruction arrays
+# produced by the GPU frontend), allocate buffers, dispatch, read back.
+
+# Draft 11 control opcodes (Wasm 1.0).
+CTRL_OP_UNREACHABLE = 0x00
+CTRL_OP_BLOCK = 0x02
+CTRL_OP_LOOP = 0x03
+CTRL_OP_IF = 0x04
+CTRL_OP_ELSE = 0x05
+CTRL_OP_END = 0x0B
+CTRL_OP_BR = 0x0C
+CTRL_OP_BR_IF = 0x0D
+CTRL_OP_RETURN = 0x0F
+CTRL_OP_LOCAL_GET = 0x20
+CTRL_OP_LOCAL_SET = 0x21
+CTRL_OP_LOCAL_TEE = 0x22
+CTRL_OP_I32_CONST = 0x41
+CTRL_OP_I32_EQZ = 0x45
+CTRL_OP_I32_EQ = 0x46
+CTRL_OP_I32_NE = 0x47
+CTRL_OP_I32_LT_U = 0x49
+CTRL_OP_I32_GT_U = 0x4B
+CTRL_OP_I32_LE_U = 0x4D
+CTRL_OP_I32_GE_S = 0x4E
+CTRL_OP_I32_GE_U = 0x4F
+CTRL_OP_I32_ADD = 0x6A
+CTRL_OP_I32_SUB = 0x6B
+CTRL_OP_I32_MUL = 0x6C
+CTRL_OP_I32_AND = 0x71
+CTRL_OP_I32_OR = 0x72
+CTRL_OP_I32_SHL = 0x74
+CTRL_OP_I32_SHR_U = 0x76
+
+#: Opcodes that take no immediate and occupy exactly one byte.
+CTRL_SINGLE_BYTE_OPS = frozenset({
+    CTRL_OP_UNREACHABLE, CTRL_OP_ELSE, CTRL_OP_END, CTRL_OP_RETURN,
+    CTRL_OP_I32_EQZ, CTRL_OP_I32_EQ, CTRL_OP_I32_NE, CTRL_OP_I32_LT_U,
+    CTRL_OP_I32_GT_U, CTRL_OP_I32_LE_U, CTRL_OP_I32_GE_U,
+    CTRL_OP_I32_ADD, CTRL_OP_I32_SUB, CTRL_OP_I32_MUL, CTRL_OP_I32_AND,
+    CTRL_OP_I32_OR, CTRL_OP_I32_SHL, CTRL_OP_I32_SHR_U,
+})
+#: Block-type opcodes: one opcode byte followed by the block type byte 0x40
+#: (empty result type; the typed plan carries no block result types).
+CTRL_BLOCK_OPS = frozenset({CTRL_OP_BLOCK, CTRL_OP_LOOP, CTRL_OP_IF})
+#: Opcodes with a ULEB128 local index immediate.
+CTRL_LOCAL_OPS = frozenset({CTRL_OP_LOCAL_GET, CTRL_OP_LOCAL_SET, CTRL_OP_LOCAL_TEE})
+#: Opcodes with a ULEB128 label depth immediate.
+CTRL_LABEL_OPS = frozenset({CTRL_OP_BR, CTRL_OP_BR_IF})
+#: Every opcode accepted by the Draft 11 control encoder.
+CTRL_KNOWN_OPS = CTRL_SINGLE_BYTE_OPS | CTRL_BLOCK_OPS | CTRL_LOCAL_OPS | CTRL_LABEL_OPS | {CTRL_OP_I32_CONST}
+
+CTRL_WORKGROUP_SIZE = 64
+CTRL_BLOCK_TYPE_EMPTY = 0x40
+#: Wasm 1.0 max function params for our shared type section (and the minimum).
+CTRL_MAX_PARAMS = 32
+
+# Layout of one function metadata row read by the control kernels (u32 each):
+#   [0] name start (byte offset in the concatenated name buffer)
+#   [1] name length (bytes)
+#   [2] param_count
+#   [3] local_count (params + lets/for vars; additional locals = local_count - param_count)
+#   [4] instruction start (index in the flat instruction arrays)
+#   [5] instruction count
+#   [6] code body length (filled by control_totals)
+#   [7] reserved
+CTRL_FUNCTION_FIELDS = 8
+
+# Layout of one instruction row read by the control kernels (u32 each):
+#   [0] opcode (u8 value)
+#   [1] imm (u32 bit pattern; for i32.const the signed i32 is bitcast)
+#   [2] state (0 invalid, 1 ok)
+#   [3] length (filled by control_ops)
+CTRL_INSTRUCTION_FIELDS = 4
+CTRL_STATE_NONE = 0
+CTRL_STATE_OK = 1
+CTRL_STATE_BAD_OPCODE = 2
+CTRL_STATE_BAD_LOCAL = 3
+CTRL_STATE_BAD_DEPTH = 4
+CTRL_STATE_BAD_LIMIT = 5
+
+# Offsets inside the ``control_frame_info`` buffer written by
+# ``control_frame_plan``.
+CFI_MODULE_SIZE = 0
+CFI_TYPE_OFFSET = 1
+CFI_FUNC_OFFSET = 2
+CFI_MEM_OFFSET = 3
+CFI_EXPORT_OFFSET = 4
+CFI_CODE_OFFSET = 5
+CFI_FUNC_ENTRIES_START = 6
+CFI_EXPORT_ENTRIES_START = 7
+CFI_BODY_ENTRIES_START = 8
+CFI_TYPE_PAYLOAD_LEN = 9
+CFI_EXPORT_PAYLOAD_LEN = 10
+CFI_CODE_PAYLOAD_LEN = 11
+CFI_FIELDS = 16
+
+# WGSL helpers shared by the control kernels: ULEB/SLEB length + emission and
+# a bounds-checked byte writer.
+_CONTROL_HELPERS = """
+fn c_uleb_len(v: u32) -> u32 {
+  var x = v >> 7u;
+  var n = 1u;
+  loop {
+    if (x == 0u) { break; }
+    n += 1u;
+    x = x >> 7u;
+  }
+  return n;
+}
+
+fn c_sleb_len(value: i32) -> u32 {
+  var v = value;
+  var n = 1u;
+  loop {
+    let byte = v & 127;
+    v = v >> 7u;
+    let sign_set = (byte & 64) != 0;
+    if ((v == 0 && !sign_set) || (v == -1 && sign_set)) { break; }
+    n += 1u;
+  }
+  return n;
+}
+
+fn c_classify(op: u32) -> u32 {
+  // 1: single byte, 2: block type 0x40, 3: ULEB local, 4: ULEB label,
+  // 5: i32.const SLEB, 0: unknown.
+  if (op == 0u || op == 5u || op == 11u || op == 15u
+      || (op >= 69u && op <= 71u) || (op >= 73u && op <= 79u)
+      || (op >= 106u && op <= 108u) || op == 113u || op == 114u
+      || op == 116u || op == 118u) {
+    return 1u;
+  }
+  if (op == 2u || op == 3u || op == 4u) { return 2u; }
+  if (op >= 32u && op <= 34u) { return 3u; }
+  if (op == 12u || op == 13u) { return 4u; }
+  if (op == 65u) { return 5u; }
+  return 0u;
+}
+
+"""
+
+
+def control_ops_shader() -> str:
+    """Per instruction: validate opcode/immediate and compute its byte length."""
+    return _CONTROL_HELPERS + """
+struct CtrlInstr { op: u32, imm: u32, state: u32, length: u32 };
+
+@group(0) @binding(0) var<storage, read> instrs: array<CtrlInstr>;
+@group(0) @binding(1) var<storage, read> funcs: array<u32>;
+@group(0) @binding(2) var<storage, read_write> ops_out: array<CtrlInstr>;
+@group(0) @binding(3) var<storage, read_write> lengths_a: array<u32>;
+@group(0) @binding(4) var<storage, read_write> lengths_src: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= arrayLength(&lengths_a)) { return; }
+  var out = CtrlInstr(0u, 0u, 0u, 0u);
+  if (i < arrayLength(&instrs)) {
+    let ins = instrs[i];
+    let cls = c_classify(ins.op);
+    if (cls == 0u) {
+      out = CtrlInstr(ins.op, ins.imm, 2u, 0u);
+    } else if (cls == 1u) {
+      out = CtrlInstr(ins.op, ins.imm, 1u, 1u);
+    } else if (cls == 2u) {
+      out = CtrlInstr(ins.op, 64u, 1u, 2u);
+    } else if (cls == 3u) {
+      out = CtrlInstr(ins.op, ins.imm, 1u, 1u + c_uleb_len(ins.imm));
+    } else if (cls == 4u) {
+      out = CtrlInstr(ins.op, ins.imm, 1u, 1u + c_uleb_len(ins.imm));
+    } else {
+      out = CtrlInstr(ins.op, ins.imm, 1u, 1u + c_sleb_len(bitcast<i32>(ins.imm)));
+    }
+  }
+  ops_out[i] = out;
+  lengths_a[i] = out.length;
+  lengths_src[i] = out.length;
+}
+"""
+
+
+def control_offsets_shader() -> str:
+    """Per instruction: global exclusive byte offset from the inclusive scan."""
+    return _CONTROL_HELPERS + """
+@group(0) @binding(0) var<storage, read> lengths_src: array<u32>;
+@group(0) @binding(1) var<storage, read> scan: array<u32>;
+@group(0) @binding(2) var<storage, read_write> offsets: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= arrayLength(&offsets)) { return; }
+  let len = lengths_src[i];
+  if (len == 0u) {
+    offsets[i] = 0u;
+    return;
+  }
+  offsets[i] = scan[i] - len;
+}
+"""
+
+
+def control_totals_shader() -> str:
+    """Per function: instruction byte total, byte base, body length, entry length.
+
+    ``funcs`` is the flat metadata array (CTRL_FUNCTION_FIELDS u32 per
+    function).  ``total`` and ``base`` are the instruction byte total and the
+    global byte base of the first instruction (both from the inclusive scan
+    over the instruction lengths).  ``body_len`` includes the locals
+    declaration: ``1 + 1 + 1 = 3`` bytes for a function with additional
+    locals (one local group: count, i32) or one byte for none; the
+    instruction bytes and the final ``end`` follow.
+    """
+    return _CONTROL_HELPERS + """
+@group(0) @binding(0) var<storage, read> funcs: array<u32>;
+@group(0) @binding(1) var<storage, read> scan: array<u32>;
+@group(0) @binding(2) var<storage, read> lengths_src: array<u32>;
+@group(0) @binding(3) var<storage, read_write> totals: array<u32>;
+@group(0) @binding(4) var<storage, read_write> bases: array<u32>;
+@group(0) @binding(5) var<storage, read_write> body_lens: array<u32>;
+@group(0) @binding(6) var<storage, read_write> body_entries: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  if (f >= arrayLength(&totals)) { return; }
+  let start = funcs[f * 8u + 4u];
+  let count = funcs[f * 8u + 5u];
+  var total = 0u;
+  var base_bytes = 0u;
+  if (count > 0u) {
+    let last = start + count - 1u;
+    let base_prefix = scan[start] - lengths_src[start];
+    total = scan[last] - base_prefix;
+    base_bytes = base_prefix;
+  }
+  let param_count = funcs[f * 8u + 2u];
+  let local_count = funcs[f * 8u + 3u];
+  let extra = local_count - param_count;
+  let locals_decl_len = select(1u, 2u + c_uleb_len(extra), extra > 0u);
+  let body_len = locals_decl_len + total;
+  totals[f] = total;
+  bases[f] = base_bytes;
+  body_lens[f] = body_len;
+  body_entries[f] = c_uleb_len(body_len) + body_len;
+}
+"""
+
+
+def control_bytes_shader() -> str:
+    """Per instruction: write opcode + immediate bytes at the global offset."""
+    return _CONTROL_HELPERS + """
+struct CtrlInstr { op: u32, imm: u32, state: u32, length: u32 };
+
+@group(0) @binding(0) var<storage, read> ops_in: array<CtrlInstr>;
+@group(0) @binding(1) var<storage, read> lengths_src: array<u32>;
+@group(0) @binding(2) var<storage, read> offsets: array<u32>;
+@group(0) @binding(3) var<storage, read_write> bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= arrayLength(&lengths_src)) { return; }
+  let len = lengths_src[i];
+  if (len == 0u) { return; }
+  let op = ops_in[i];
+  if (op.state != 1u) { return; }
+  let off = offsets[i];
+  bytes[off] = op.op;
+  let cls = c_classify(op.op);
+  if (cls == 2u) {
+    bytes[off + 1u] = 64u;
+  } else if (cls == 3u || cls == 4u) {
+    var u = op.imm;
+    var k = 0u;
+    loop {
+      let b = u & 127u;
+      u = u >> 7u;
+      if (u == 0u) { bytes[off + 1u + k] = b; break; }
+      bytes[off + 1u + k] = b | 128u;
+      k += 1u;
+    }
+  } else if (cls == 5u) {
+    var v = bitcast<i32>(op.imm);
+    var k = 0u;
+    loop {
+      let b = bitcast<u32>(v & 127);
+      v = v >> 7u;
+      let sign_set = (b & 64u) != 0u;
+      if ((v == 0 && !sign_set) || (v == -1 && sign_set)) {
+        bytes[off + 1u + k] = b;
+        break;
+      }
+      bytes[off + 1u + k] = b | 128u;
+      k += 1u;
+    }
+  }
+}
+"""
+
+
+def control_frame_plan_shader() -> str:
+    """Single invocation: module layout, headers, type/memory sections, memory export."""
+    return _CONTROL_HELPERS + """
+@group(0) @binding(0) var<storage, read> funcs: array<u32>;
+@group(0) @binding(1) var<storage, read> names: array<u32>;
+@group(0) @binding(2) var<storage, read> body_entries: array<u32>;
+@group(0) @binding(3) var<storage, read_write> export_entries: array<u32>;
+@group(0) @binding(4) var<storage, read_write> module_bytes: array<u32>;
+@group(0) @binding(5) var<storage, read_write> info: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x != 0u) { return; }
+  let F = arrayLength(&body_entries);
+  let param_count = funcs[2u];
+
+  // A function literally named "memory" would collide with the memory export,
+  // so the memory object is exported as "$memory" in that case.
+  var has_memory = false;
+  for (var f = 0u; f < F; f += 1u) {
+    let ns = funcs[f * 8u + 0u];
+    let nl = funcs[f * 8u + 1u];
+    if (nl == 6u) {
+      if (names[ns] == 109u && names[ns + 1u] == 101u && names[ns + 2u] == 109u
+          && names[ns + 3u] == 111u && names[ns + 4u] == 114u && names[ns + 5u] == 121u) {
+        has_memory = true;
+      }
+    }
+  }
+  let mem_len = select(6u, 7u, has_memory);
+  // Memory export entry: ULEB(mem_len) + name + kind 0x02 + ULEB(0).
+  let mem_entry_len = c_uleb_len(mem_len) + mem_len + 2u;
+
+  // Type section: one functype (0x60) with param_count i32 params and one i32 result.
+  //   vec(1) + 0x60 + vec(P) + P*0x7f + vec(1) + 0x7f
+  let type_payload_len = 1u + 1u + 1u + param_count + 1u + 1u;
+
+  // Function section: vec(F) of ULEB(0) = F bytes.
+  let func_payload_len = c_uleb_len(F) + F;
+
+  // Export section: F function exports + memory export.
+  var export_entry_total_bytes = 0u;
+  for (var f = 0u; f < F; f += 1u) {
+    let nl = funcs[f * 8u + 1u];
+    let entry = c_uleb_len(nl) + nl + 1u + c_uleb_len(f);
+    export_entries[f] = entry;
+    export_entry_total_bytes += entry;
+  }
+  let export_payload_len = c_uleb_len(F + 1u) + export_entry_total_bytes + mem_entry_len;
+
+  // Code section: vec(F) of (ULEB(body_len) + body_len).
+  var body_entry_total = 0u;
+  for (var f = 0u; f < F; f += 1u) { body_entry_total += body_entries[f]; }
+  let code_payload_len = c_uleb_len(F) + body_entry_total;
+
+  let type_size = 1u + c_uleb_len(type_payload_len) + type_payload_len;
+  let func_size = 1u + c_uleb_len(func_payload_len) + func_payload_len;
+  let mem_size = 1u + c_uleb_len(3u) + 3u;
+  let export_size = 1u + c_uleb_len(export_payload_len) + export_payload_len;
+  let code_size = 1u + c_uleb_len(code_payload_len) + code_payload_len;
+
+  let type_off = 8u;
+  let func_off = type_off + type_size;
+  let mem_off = func_off + func_size;
+  let export_off = mem_off + mem_size;
+  let code_off = export_off + export_size;
+  let module_size = code_off + code_size;
+
+  // ---- magic + version -------------------------------------------------
+  module_bytes[0] = 0u;
+  module_bytes[1] = 97u;
+  module_bytes[2] = 115u;
+  module_bytes[3] = 109u;
+  module_bytes[4] = 1u;
+  module_bytes[5] = 0u;
+  module_bytes[6] = 0u;
+  module_bytes[7] = 0u;
+
+  // ---- type section ------------------------------------------------------
+  var p = type_off;
+  module_bytes[p] = 1u;
+  p += 1u;
+{
+  var u = type_payload_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+  module_bytes[p] = 1u;
+  module_bytes[p + 1u] = 96u;
+  module_bytes[p + 2u] = param_count;
+  for (var j = 0u; j < param_count; j += 1u) { module_bytes[p + 3u + j] = 127u; }
+  p += 3u + param_count;
+  module_bytes[p] = 1u;
+  module_bytes[p + 1u] = 127u;
+
+  // ---- function section --------------------------------------------------
+  p = func_off;
+  module_bytes[p] = 3u;
+  p += 1u;
+{
+  var u = func_payload_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+{
+  var u = F;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+  let func_entries_start = p;
+
+  // ---- memory section: vec(1) limits(flags 0, min 1) ---------------------
+  module_bytes[mem_off] = 5u;
+  module_bytes[mem_off + 1u] = 3u;
+  module_bytes[mem_off + 2u] = 1u;
+  module_bytes[mem_off + 3u] = 0u;
+  module_bytes[mem_off + 4u] = 1u;
+
+  // ---- export section header ---------------------------------------------
+  p = export_off;
+  module_bytes[p] = 7u;
+  p += 1u;
+{
+  var u = export_payload_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+{
+  var u = F + 1u;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+  let export_entries_start = p;
+
+  // ---- code section header -----------------------------------------------
+  p = code_off;
+  module_bytes[p] = 10u;
+  p += 1u;
+{
+  var u = code_payload_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+{
+  var u = F;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[p] = b; p += 1u; break; }
+    module_bytes[p] = b | 128u;
+    p += 1u;
+  }
+}
+  let body_entries_start = p;
+
+  // ---- memory export entry (after all function exports) ------------------
+  var q = export_entries_start + export_entry_total_bytes;
+{
+  var u = mem_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[q] = b; q += 1u; break; }
+    module_bytes[q] = b | 128u;
+    q += 1u;
+  }
+}
+  if (has_memory) {
+    module_bytes[q] = 36u;
+    module_bytes[q + 1u] = 109u;
+    module_bytes[q + 2u] = 101u;
+    module_bytes[q + 3u] = 109u;
+    module_bytes[q + 4u] = 111u;
+    module_bytes[q + 5u] = 114u;
+    module_bytes[q + 6u] = 121u;
+  } else {
+    module_bytes[q] = 109u;
+    module_bytes[q + 1u] = 101u;
+    module_bytes[q + 2u] = 109u;
+    module_bytes[q + 3u] = 111u;
+    module_bytes[q + 4u] = 114u;
+    module_bytes[q + 5u] = 121u;
+  }
+  q += mem_len;
+  module_bytes[q] = 2u;
+  module_bytes[q + 1u] = 0u;
+
+  info[0] = module_size;
+  info[1] = type_off;
+  info[2] = func_off;
+  info[3] = mem_off;
+  info[4] = export_off;
+  info[5] = code_off;
+  info[6] = func_entries_start;
+  info[7] = export_entries_start;
+  info[8] = body_entries_start;
+  info[9] = type_payload_len;
+  info[10] = export_payload_len;
+  info[11] = code_payload_len;
+}
+"""
+
+
+def control_frame_functions_shader() -> str:
+    """Per function: function-section index, export entry, body length, locals."""
+    return _CONTROL_HELPERS + """
+@group(0) @binding(0) var<storage, read> funcs: array<u32>;
+@group(0) @binding(1) var<storage, read> names: array<u32>;
+@group(0) @binding(2) var<storage, read> body_lens: array<u32>;
+@group(0) @binding(3) var<storage, read> body_prefix: array<u32>;
+@group(0) @binding(4) var<storage, read> export_prefix: array<u32>;
+@group(0) @binding(5) var<storage, read> info: array<u32>;
+@group(0) @binding(6) var<storage, read_write> module_bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  if (f >= arrayLength(&body_lens)) { return; }
+
+  // ---- function section: type index 0 (single byte) ---------------------
+  module_bytes[info[6] + f] = 0u;
+
+  // ---- export entry -----------------------------------------------------
+  var off = info[7];
+  if (f > 0u) { off += export_prefix[f - 1u]; }
+  let ns = funcs[f * 8u + 0u];
+  let name_len = funcs[f * 8u + 1u];
+{
+  var u = name_len;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[off] = b; off += 1u; break; }
+    module_bytes[off] = b | 128u;
+    off += 1u;
+  }
+}
+  for (var j = 0u; j < name_len; j += 1u) {
+    module_bytes[off + j] = names[ns + j];
+  }
+  off += name_len;
+  module_bytes[off] = 0u;
+  off += 1u;
+{
+  var u = f;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[off] = b; off += 1u; break; }
+    module_bytes[off] = b | 128u;
+    off += 1u;
+  }
+}
+
+  // ---- code body entry prefix: length ULEB + locals declaration ----------
+  var boff = info[8];
+  if (f > 0u) { boff += body_prefix[f - 1u]; }
+{
+  var u = body_lens[f];
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[boff] = b; boff += 1u; break; }
+    module_bytes[boff] = b | 128u;
+    boff += 1u;
+  }
+}
+  let param_count = funcs[f * 8u + 2u];
+  let local_count = funcs[f * 8u + 3u];
+  let extra = local_count - param_count;
+  if (extra > 0u) {
+    // one local group: count, type i32
+    module_bytes[boff] = 1u;
+    boff += 1u;
+{
+  var u = extra;
+  loop {
+    let b = u & 127u;
+    u = u >> 7u;
+    if (u == 0u) { module_bytes[boff] = b; boff += 1u; break; }
+    module_bytes[boff] = b | 128u;
+    boff += 1u;
+  }
+}
+    module_bytes[boff] = 127u;
+  } else {
+    module_bytes[boff] = 0u;
+  }
+}
+"""
+
+
+def control_frame_bodies_shader() -> str:
+    """Per function: copy GPU instruction bytes into the module body.
+
+    The destination is ``body_entry_start + ULEB(body_len) + locals_decl_len``.
+    ``body_layout`` (computed by control_totals) holds the per-function
+    instruction destination start inside the module buffer, so this kernel
+    only copies ``total`` bytes.
+    """
+    return _CONTROL_HELPERS + """
+@group(0) @binding(0) var<storage, read> totals: array<u32>;
+@group(0) @binding(1) var<storage, read> bases: array<u32>;
+@group(0) @binding(2) var<storage, read> body_prefix: array<u32>;
+@group(0) @binding(3) var<storage, read> info: array<u32>;
+@group(0) @binding(4) var<storage, read> instr_bytes: array<u32>;
+@group(0) @binding(5) var<storage, read> body_lens: array<u32>;
+@group(0) @binding(6) var<storage, read> funcs: array<u32>;
+@group(0) @binding(7) var<storage, read_write> module_bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  if (f >= arrayLength(&totals)) { return; }
+  var boff = info[8];
+  if (f > 0u) { boff += body_prefix[f - 1u]; }
+  boff += c_uleb_len(body_lens[f]);
+  let param_count = funcs[f * 8u + 2u];
+  let local_count = funcs[f * 8u + 3u];
+  let extra = local_count - param_count;
+  // locals declaration: 1 byte when no additional locals, otherwise
+  // 0x01 + ULEB(extra) + 0x7f (the ULEB count may be 2..5 bytes).
+  boff += select(1u, 2u + c_uleb_len(extra), extra > 0u);
+  let size = totals[f];
+  let gbase = bases[f];
+  for (var j = 0u; j < size; j += 1u) {
+    module_bytes[boff + j] = instr_bytes[gbase + j];
+  }
+}
+"""
+
+
+# ===========================================================================
 # CPU reference path (no wgpu / numpy needed)
 # ===========================================================================
 
@@ -997,6 +1702,72 @@ def reference_instructions(body: Any) -> list[tuple[int, int]]:
 def reference_expr_bytes(body: Any) -> bytes:
     """CPU reference encoding of one expression's Wasm instruction bytes."""
     return b"".join(encode_instruction(opcode, imm) for opcode, imm in reference_instructions(body))
+
+
+def ctrl_encode_instruction(op: int, imm: int = 0) -> bytes:
+    """CPU reference: encode one Draft 11 control instruction (opcode + imm).
+
+    Test-only reference; the GPU path never calls this.  ``i32.const`` takes
+    the u32 bit pattern of the signed i32 immediate (SLEB128); local indices
+    and branch depths are ULEB128; block/loop/if carry the empty block type
+    ``0x40``; every other accepted opcode is a single byte.
+    """
+    if op == CTRL_OP_I32_CONST:
+        return bytes([op]) + sleb32(imm)
+    if op in CTRL_LOCAL_OPS or op in CTRL_LABEL_OPS:
+        return bytes([op]) + uleb32(imm)
+    if op in CTRL_BLOCK_OPS:
+        return bytes([op, CTRL_BLOCK_TYPE_EMPTY])
+    if op in CTRL_SINGLE_BYTE_OPS:
+        return bytes([op])
+    raise ValueError(f"unsupported control opcode: {op!r}")
+
+
+def ctrl_reference_instructions(instructions: list[dict]) -> bytes:
+    """CPU reference: instruction list -> concatenated bytes (tests only)."""
+    return b"".join(ctrl_encode_instruction(ins["op"], ins.get("imm", 0)) for ins in instructions)
+
+
+def ctrl_reference_module(plan: dict) -> bytes:
+    """CPU reference: instruction plan -> complete Wasm module (tests only).
+
+    Independent of the WGSL control kernels.  Each function is
+    ``(i32 x param_count) -> i32``; functions share one type entry per
+    distinct param count in first-declaration order; one page of memory is
+    exported as ``memory`` (``$memory`` if a function is named ``memory``).
+    """
+    functions = plan["functions"]
+    param_counts: list[int] = []
+    type_index: list[int] = []
+    for fn in functions:
+        pc = int(fn["param_count"])
+        if pc not in param_counts:
+            param_counts.append(pc)
+        for k, existing in enumerate(param_counts):
+            if existing == pc:
+                type_index.append(k)
+                break
+    types = [b"\x60" + uleb32(pc) + b"\x7f" * pc + uleb32(1) + b"\x7f" for pc in param_counts]
+    func_sec = _section(3, _vec([uleb32(t) for t in type_index]))
+    mem_sec = _section(5, _vec([b"\x00" + uleb32(1)]))
+    names = [fn["name"] for fn in functions]
+    mem_name = "$memory" if "memory" in names else "memory"
+    exports = [_name(name) + b"\x00" + uleb32(i) for i, name in enumerate(names)]
+    exports.append(_name(mem_name) + b"\x02" + uleb32(0))
+    export_sec = _section(7, _vec(exports))
+    bodies: list[bytes] = []
+    for fn in functions:
+        extra = int(fn["local_count"]) - int(fn["param_count"])
+        locals_decl = (b"\x01" + uleb32(extra) + b"\x7f") if extra > 0 else b"\x00"
+        body = locals_decl + ctrl_reference_instructions(fn["instructions"])
+        bodies.append(uleb32(len(body)) + body)
+    code_sec = _section(10, _vec(bodies))
+    if len(param_counts) != 1:
+        raise ValueError("the shared-type reference encoder supports one parameter count per module")
+    return (
+        b"\x00asm" + b"\x01\x00\x00\x00"
+        + _section(1, _vec(types)) + func_sec + mem_sec + export_sec + code_sec
+    )
 
 
 def reference_module_from_ir(functions: Any) -> bytes:

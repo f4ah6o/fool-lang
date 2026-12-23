@@ -196,6 +196,110 @@ class Engine:
             return b""
         return bytes(self.device.queue.read_buffer(buf, offset, nbytes))
 
+    # ------------------------------------------------------------------ control IR (Draft 11)
+    def control_ir(self, source: str, *, profile: bool = False) -> dict:
+        """GPU control-flow frontend: raw source -> typed Wasm-style plan.
+
+        GPU: tokenizer (``//`` comments skipped on the GPU), token scatter,
+        function placement, per-function statement parse, type check, local
+        numbering and instruction emission.  CPU: upload, dispatch, readback.
+        """
+        detailed = self.analyze_detailed(source, profile=profile, include_details=False)
+        p1 = detailed.pop("_phase1", None)
+        timings = detailed.get("details", {}).get("timings_ms")
+        adapter = self.adapter_info
+        base = {
+            "diagnostics": [], "functions": [], "tokens": detailed["tokens"],
+            "adapter": adapter, "dispatches": detailed["details"]["dispatches"],
+            "gpu_computed": [
+                "tokenizer incl. // line-comment skipping (tokenize)",
+                "token scatter, function placement (scatter_tokens, scatter_fn)",
+                "statement parse, expression precedence/type check, local numbering and instruction emission (control_flow)",
+            ],
+            "cpu_computed": [
+                "WebGPU host duties only: UTF-8 encode, buffer allocation/upload, dispatch encoding, readback, JSON shaping",
+            ],
+        }
+        if p1 is None:
+            return {**base, "status": "empty"}
+        T = p1["T"]
+        F_eff = p1["F_gpu"] if p1["F_gpu"] > 0 else 1
+        starts = p1["starts"]
+        regions = [(0 if f == 0 else starts[f], starts[f + 1] if f + 1 < len(starts) else T) for f in range(F_eff)]
+        raw = p1["raw"]
+        f_start_buf = self._upload(np.array([r[0] for r in regions], dtype=U32).tobytes(), "cf_f_start")
+        f_end_buf = self._upload(np.array([r[1] for r in regions], dtype=U32).tobytes(), "cf_f_end")
+        cap = 4 * T + 64
+        plan_buf = self._storage(cap * 2 * 4, "cf_plan")
+        res_buf = self._storage(F_eff * wgsl.CF_RESULT_FIELDS * 4, "cf_result")
+        pnames_cap = 4 * T + 16
+        pnames_buf = self._storage(pnames_cap * 4, "cf_param_names")
+        diags_buf = self._storage(F_eff * wgsl.CF_DIAG_FIELDS * 4, "cf_diags")
+        meta_buf = self._upload(np.array([T, F_eff, p1["src_len"], 0, 0, 0, 0, 0], dtype=U32).tobytes(), "cf_meta")
+        # run the control kernel until the instruction buffer fits (plan re-dispatch)
+        offset = 0
+        gpu_dispatches = 0
+        while True:
+            meta_words = np.frombuffer(self._read(meta_buf, 0, 32), dtype=U32).copy()
+            meta_words[3] = offset
+            meta_words[4] = 0
+            meta_words[5] = 0
+            self.device.queue.write_buffer(meta_buf, 0, meta_words.tobytes())
+            enc = self.device.create_command_encoder(label="control_flow")
+            cp = enc.begin_compute_pass(label="control_flow")
+            self._encode(
+                cp, "control_flow", wgsl.control_flow_shader(),
+                ["ro", "ro", "ro", "ro", "ro", "ro", "ro", "ro", "rw", "rw", "rw", "rw", "ro"],
+                [p1["src"], p1["tok_kind"], p1["tok_start"], p1["tok_end"], self._ops_buf, self._types_buf,
+                 f_start_buf, f_end_buf, res_buf, pnames_buf, plan_buf, diags_buf, meta_buf],
+                F_eff,
+            )
+            cp.end()
+            self.device.queue.submit([enc.finish()])
+            gpu_dispatches += 1
+            res = np.frombuffer(self._read(res_buf, 0, F_eff * wgsl.CF_RESULT_FIELDS * 4), dtype=U32).reshape(F_eff, wgsl.CF_RESULT_FIELDS)
+            counts = [int(res[f, 4]) for f in range(F_eff)]
+            ok_f = [int(res[f, 7]) == 0 for f in range(F_eff)]
+            need = sum(c for c, k in zip(counts, ok_f) if k)
+            if need <= cap:
+                break
+            cap = need + 64
+            plan_buf = self._storage(cap * 2 * 4, "cf_plan")
+        # readback
+        diagnostics: list[dict] = []
+        functions: list[dict] = []
+        if any(int(res[f, 7]) != 0 for f in range(F_eff)):
+            draw = self._read(diags_buf, 0, F_eff * wgsl.CF_DIAG_FIELDS * 4)
+            darr = np.frombuffer(draw, dtype=U32).reshape(F_eff, wgsl.CF_DIAG_FIELDS)
+            for f in range(F_eff):
+                if int(res[f, 7]) == 0:
+                    continue
+                code_num, ds, de = (int(v) for v in darr[f])
+                diagnostics.append({"code": wgsl.CF_DIAG_CODES.get(code_num, f"E{code_num:04d}"),
+                                    "severity": "error", "start": ds, "end": de, "args": []})
+            diagnostics.sort(key=lambda d: (d["start"], d["end"], d["code"], d["args"]))
+            unsupported = any(int(res[f, 7]) == wgsl.CF_STATE_UNSUPPORTED for f in range(F_eff))
+            return {**base, "status": "unsupported" if unsupported else "rejected",
+                    "diagnostics": diagnostics, "functions": [], "dispatches": base["dispatches"] + gpu_dispatches}
+        plan_raw = self._read(plan_buf, 0, max(1, sum(counts)) * wgsl.PLAN_FIELDS * 4)
+        plan_arr = np.frombuffer(plan_raw, dtype=U32).reshape(-1, wgsl.PLAN_FIELDS)
+        pn_raw = self._read(pnames_buf, 0, max(1, pnames_cap) * 4)
+        pn_arr = np.frombuffer(pn_raw, dtype=U32)
+        for f in range(F_eff):
+            ns, ne = int(res[f, 0]), int(res[f, 1])
+            pcount, lcount, icount, ibase, poff = (int(v) for v in res[f, 2:7])
+            name = raw[ns:ne].decode("utf-8")
+            pranges = [[int(p1["tok_start_arr"][int(pn_arr[poff + k])]), int(p1["tok_end_arr"][int(pn_arr[poff + k])])] for k in range(pcount)]
+            pnames = [raw[s:e].decode("utf-8") for s, e in pranges]
+            instrs = [{"op": int(plan_arr[ibase + k, 0]), "imm": int(plan_arr[ibase + k, 1])} for k in range(icount)]
+            functions.append({
+                "name": name, "param_count": pcount, "param_names": pnames, "local_count": lcount,
+                "instructions": instrs, "instruction_count": icount,
+                "region": [int(res[f, 10]), int(res[f, 11])],
+                "name_range": [ns, ne], "param_ranges": pranges,
+            })
+        return {**base, "status": "ok", "functions": functions, "dispatches": base["dispatches"] + gpu_dispatches}
+
     # ------------------------------------------------------------------ compile
     def analyze_detailed(
         self,
@@ -549,6 +653,12 @@ class Engine:
             "tokens": tokens,
             "ir": ir,
             "diagnostics": diagnostics,
+            "_phase1": {
+                "src": src, "src_len": L, "meta": meta, "tok_kind": tok_kind,
+                "tok_start": tok_start, "tok_end": tok_end, "func_starts": func_starts,
+                "T": T, "F_gpu": F_gpu, "starts": starts, "dispatches": dispatches,
+                "raw": raw, "tok_start_arr": tok_s, "tok_end_arr": tok_e,
+            },
             "details": {
                 "depth": depth,
                 "nodes": nodes_detail,
@@ -1022,6 +1132,11 @@ def wasm_module(source: str, rules: dict, *, reverse_functions: bool = False) ->
     if plan["status"] != "ok" or plan["module"] is None:
         raise ValueError(f"no Wasm module for status {plan['status']!r}")
     return plan["module"]
+
+
+def control_ir(source: str, rules: dict) -> dict:
+    """Draft 11 GPU control-flow frontend (see docs/DRAFT11-GPU-CONTROL-IR.md)."""
+    return get_engine(rules).control_ir(source)
 
 
 def adapter_summary() -> dict:

@@ -1,4 +1,20 @@
-# GPU コンパイラ経路（担当 C）
+# GPU コンパイラ経路
+
+## Draft 11: 制御フロー API と未加工 mul32（実 GPU で確認）
+
+既存の式関数経路 `analyze`・`analyze_detailed`・`wasm_plan`・`wasm_module` は維持する。Draft 11 では、それとは別に GPU の生ソースから型付き Wasm 風命令列を作る `gpu.compiler.control_ir(source, rules)` と、命令長・オフセット・命令バイト・locals・セクション枠を GPU で生成する `gpu.compiler.control_wasm` を追加した。共有 API・命令の形・受理範囲・診断は [docs/DRAFT11-GPU-CONTROL-IR.md](../../docs/DRAFT11-GPU-CONTROL-IR.md) が正本。`encode_plan_gpu(plan, engine)` は GPU フロントが生成した計画を符号化し、`wasm_plan_control(source, rules)` はフロントから符号化まで通す。`wasm_module_control` は完成バイトを返す。CPU 参照の `wasm_wgsl.ctrl_reference_module` は独立比較用で、GPU 経路の代行ではない。
+
+`gpu/compiler/tests/test_control_wasm.py` は 11 tests OK。`TestInjectedPlanEncoder` の 10 件は、GPU フロントの解析を固定したテスト用命令計画を GPU で符号化し、加算、SLEB 境界、if/else と locals、loop/br_if、単バイト演算、比較、複数関数と export、locals・body・export の長さ境界を検査する。`TestControlEndToEnd` の 1 件は `language/v1.fool` の未加工 `mul32` を実 GPU の `control_ir` から完成 Wasm に通し、独立参照・WASM 検証・Node の u32 乗算結果を照合する。`gpu.compiler` 全体は 114 tests OK（既存 94 + 注入・エンドツーエンド 11 + 制御フロー境界 9）。注入試験とエンドツーエンドの成功は別の判定として扱う。
+
+### GPU mul32 の実機エンドツーエンド（Apple M4 / Metal / IntegratedGPU）
+
+実 GPU の `control_ir` は [language/v1.fool](../../language/v1.fool#L88-L96) の未改変 `mul32`（153 bytes、SHA-256 `1370c01339d141343a61d7b7dc9b687dde91e967cf86fdeafc1930fe716099cc`）から **37 命令**を作り、GPU lowering が **116 bytes** の完成 Wasm（SHA-256 `990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2`）を生成した。13 dispatch、独立 CPU 参照とバイト一致、`wasm-validate` VALID、Node/V8 で任意精度の積の下位 32 ビットと 1,200/1,200 組一致（E の証跡）。独立 QA は別に 1,110/1,110 組一致。GPU はトークン・解析・型・命令長・バイト・locals・セクション枠を生成し、CPU はバッファ転送と読み戻しに限定。参照エンコーダは GPU 経路で呼ばない。
+
+転送込みの壁時計は初回 6,034.0 ms（フロント 5,664.3 + エンコーダ 369.7）、ウォーム中央値 36.13 ms（最小 34.34、最大 40.79）。速度向上は主張せず、GPU ハードウェアタイムスタンプは使っていない。証跡は [draft11-e-gpu-control-wasm.md](results/draft11-e-gpu-control-wasm.md)・[JSON](results/draft11-e-gpu-control-wasm.json)・[再現スクリプト](results/draft11-measure-control-wasm.py)、[GPU 生成 Wasm](results/draft11-mul32-gpu.wasm)・[CPU 参照 Wasm](results/draft11-mul32-cpu-reference.wasm)。境界ケースはコメント、複数引数、locals/代入、早期 return を含む if/else、0 回/32 回 for、local を変更しても上限を 1 回だけ評価、演算子・比較で、例は `if_else` [7,9,9]、`for_zero` [0]、`for_32` [496]、`ops` [3,0,0]、`cmp` [3,3,3,3]。詳細は [docs/STATUS.md](../../docs/STATUS.md)。
+
+**Draft 11 の未達・限界**: 実機の対象は抽出した未改変 `mul32` と境界ケースで、呼び出しを含む `language/v1.fool` 全体は未対応。`else if` は検証済み部分集合に含めない。local スロット（引数・let・for 変数・隠れた上限一時を含む）は関数あたり 8 を上限とする。型誤用・重複名は理想の E0002/E0005 ではなく E0003/E0001 に粗く割り当てることがある。ソフトウェア GPU アダプタは未実行、任意の実 GPU CI ランナーは未接続見込みで成功に含めない。S 全体の GPU セルフホストは未達。差分は [GPU 制御 IR](../../docs/DRAFT11-GPU-CONTROL-IR.md)。
+
+## Draft 09〜10 の式関数経路（担当 C）
 
 `gpu.compiler.analyze(source, rules)` は fool の ASCII 部分集合を、**生ソースのバイト列を入力として実 GPU 上の WGSL 計算シェーダで**字句解析・深さ計算・構文検査・親位置決定・正規化 IR 生成・型検査まで処理する。CPU は WebGPU ホストの責務（バッファ確保、転送、dispatch、読み戻し、JSON 表現への符号化）だけを行う。
 
