@@ -4,4 +4,4 @@ $ lean proofs/RedAt.lean
 'Fool.RedAt.machineIdx_toNat' depends on axioms: [propext, Quot.sound]
 'Fool.RedAt.red_at_safe' depends on axioms: [propext, Quot.sound]
 
-RedAt: PASS (exit 0, 0.194s)
+RedAt: PASS (exit 0, 0.191s)

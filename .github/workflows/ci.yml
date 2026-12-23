@@ -106,6 +106,9 @@ jobs:
           python bootstrap/tests/test_multi.py
           python bootstrap/tests/test_ops.py
           python bootstrap/tests/test_locals.py
+          python bootstrap/tests/test_names.py
+          python bootstrap/tests/test_host10.py
+          python bootstrap/tests/test_draft10_qa.py --require
 
       - name: Frontend tests
         run: python -m unittest discover -v -s frontend/tests -t .
@@ -126,7 +129,8 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean
-          LEAN_PATH="$tmp" lean proofs/IrSemantics.lean
+          LEAN_PATH="$tmp" lean -o "$tmp/IrSemantics.olean" proofs/IrSemantics.lean
+          LEAN_PATH="$tmp" lean proofs/FlatIRRoundTrip.lean
 
       - name: E targets on CPU (deep expressions, Wasm execution, WGSL text, Lean)
         run: python -m targets.test_targets --cpu

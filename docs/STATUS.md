@@ -1,80 +1,106 @@
-# 統合記録 ｜ 草案09（2026-12-23）
+# 統合記録 ｜ 草案10（2026-12-23）
 
-実行基点はリポジトリ直下、ブランチは `main`。Draft 08 の基準は `67313354bc37ccc636dd67902ab2b7b33a1b2219`、Draft 09 の作業はこの文書を書いた時点の main に積んでいる。
-全担当は親セッションのモデル（DeepSeek V4.1 Flash 1214）を継承し、別モデルへ切り替えていない。
+実行基点はリポジトリ直下、ブランチは `main`。Draft 10 の基準は `bc865f3e026f6996d63af77a77174f55f7134469` である。この文書は 2026-12-23 の作業ツリーで確認した Draft 10 の記録であり、Draft 09 までの到達点は「Draft 09 までの到達点（過去）」に分けて残す。Draft 10 の変更は本記録の作成時点ではまだコミット・push しておらず、`logs/summary.json` も Draft 09 の最終実行の内容のままである。
 
 ## 最重要の到達点
 
-**同じ fool ソース S から Stage1 = C0(S)、Stage2 = Stage1(S)、Stage3 = Stage2(S) を別々に生成し、Stage2 と Stage3 の生バイトが一致した。両方 wasm-validate とスモークに成功し、Stage2 の Wasm を Node だけで実行して S を再構築したバイトも一致した。** C0 と MoonBit はこの再構築に使っていない。
+**コンパイル全体を fool の [bootstrap/driver.fool](../bootstrap/driver.fool) に移し、バイト入出力と領域確保だけを行う最小ホスト [bootstrap/host10.mjs](../bootstrap/host10.mjs) と ABI v1 で、Stage1 = C0(S)、Stage2 = Stage1(S)、Stage3 = Stage2(S) を別々に生成した。Stage2 と Stage3 は 84,109 bytes で生バイトまで一致し、Stage1・Stage2・Stage3 はすべて `wasm-validate` に成功した。** Stage2/3 の生成には C0・MoonBit・旧 `host.mjs` の言語処理を使っていない。
 
 | 段 | 生成元 | サイズ | SHA-256 |
 |---|---|---:|---|
-| S | `bootstrap.compiler_source()` | 52,842 bytes | `c569cf4f9584311585c655d38b9b9dd0f9ddf196502be9e0e821f58d4fa0a0ea` |
-| Stage1 | C0(S) | 20,267 bytes | `3e46d555679aeea692fb86596e9e6bf9a20cafdf5573319f62845221550ddccd` |
-| Stage2 | Stage1(S) | 29,910 bytes | `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c` |
-| Stage3 | Stage2(S) | 29,910 bytes | `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c` |
+| S | `bootstrap.compiler_source()`（規則表 + lexer + parser + wasm + module + driver、200 関数） | 317,158 bytes | `a35bae58bab39a2598ac72c2947d36e24ea6c8e76f251722a53fbc45e16e8ea4` |
+| Stage1 | C0(S) | 55,677 bytes | `9205049211f4ed33e7c72090078f9434d143165d6aa31ea3cf60393f03db223c` |
+| Stage2 | Stage1(S) | 84,109 bytes | `7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c` |
+| Stage3 | Stage2(S) | 84,109 bytes | `7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c` |
 
-`python -m bootstrap.stage` は終了値 0、`overall_status=success`、`self_hosted=true`、`comparison.status=identical`。生データは `logs/stage.log` と再実行時の manifest に保存する。文書ドライバは宣言ごとに独立モジュールを作るため、S の `meaning_of` が `op_rows()` を呼ぶ byte 1,131 でコード 3 になる。これは単一モジュール経路の失敗ではなく、既存の文書ドライバの制約として残る。
+`python -m bootstrap.stage --json` は終了値 0、`overall_status=success`、`self_hosted=true` で、`fixed_point`・`seed_free`・`semantic_host_free`・`stage_conformance` はすべて `ok` である（schema `fool-stage-manifest/2`）。Stage1 の smoke は `f(3)=4`。数値は実装の進行で変わるため固定期待値にせず、実行ごとの manifest を正とする。判定の定義と出力構造は [bootstrap/README.md](../bootstrap/README.md) を参照。
+
+新しいコンパイル ABI は `compile(input_ptr, input_len, workspace_ptr, capacity)` と `result_len`・`result_error`・`result_position`・`workspace_required` からなり、結果は 32 バイトのヘッダの後ろに置く。`compile` は 0 成功、1 容量不足、2 ソース拒否、3 不正要求を返す。空入力は構文エラー 1・位置 0、`memgrow` の失敗は 3。詳細は [DRAFT10-ABI.md](DRAFT10-ABI.md) と [spec/CONTRACT.md](../spec/CONTRACT.md)、設計判断は [spec/ADR.md](../spec/ADR.md) 第 11 節にある。
+
+## Draft 09 までの到達点（過去）
+
+Draft 09 は S 52,842 bytes（112 関数）から Stage1 20,267 bytes、Stage2/Stage3 29,910 bytes（SHA-256 `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c`）に収束した。当時は `bootstrap/host.mjs` の `runD` が式解析・型判定・スコープ・文と制御の命令生成・リンクの調停の一部を JavaScript で担い、C0 は変更していなかった。Draft 10 ではこれらの言語判断を fool に移し、C0 には汎用の線形メモリプリミティブだけを追加した。29,910 bytes や旧ハッシュは新実装の固定期待値にしない。Draft 09 の文書ドライバの制約（`document=True` は宣言ごとの独立モジュール）は、下記のとおり別契約として現在も残る。
 
 ## 新しく fool 自身がコンパイル・実行できるソース
 
-- 比較 `== != < <= > >=`（符号なし）、bool 型・`true`/`false`、bool 引数・戻り値、`if`/`else`/`else if`、早期 return、複数文、全経路戻り値、到達不能（コード 6）。
-- `let name: u32|bool = expr`、代入、ブロックスコープ、外側変数・仮引数のシャドウ、仮引数と `for` 変数の読み取り専用（コード 7）、同一ブロック重複（5）、未定義（3）、型不一致（2）。
-- 複数宣言、前方参照、呼び出し、0 引数・複数引数、引数個数・型検査、重複名・予約名 `memory`（5）、直接・相互・間接再帰（6）、宣言順の関数番号、単一モジュールの type/function/memory/export/code 結合と `memory` export。
-- `<<`、`>>`、`&`、有界 `for i in a..b`、読み取り専用 `[u32]` 引数、`len(s)`、境界検査付き `s[i]`、0 回反復、上限の開始時評価、シフト量 31/32/33、u32 最大、空バッファ・末尾・境界外 trap。
-- 生成 Wasm は実際に `language/v1.fool` の `mul32` をコンパイルして固定・乱数 369 組で `(a*b) mod 2^32` と照合し、for・シフト・バッファも実行した。
+Draft 10 の S は、規則表・字句・構文と型・Wasm 出力・モジュール結合・ドライバを含む 317,158 bytes・200 関数のソースである。新しいドライバは、Draft 09 で拡張経路が扱っていた範囲を一つのコンパイル処理にまとめ、次を fool 内で行う。
+
+- 字句: ASCII 識別子、十進 u32 リテラル、キーワード、`//` 行コメント、演算子と記号。
+- 宣言・名前: 複数宣言、前方参照、0〜120 引数、`u32`・`bool`・`[u32]` 仮引数、呼び出し、引数個数・型の一致、予約名 `memory` と重複（error 5）、未定義（3）、直接・相互・間接再帰（6）、宣言順の関数番号。
+- 式・型・スコープ: 規則表の `+`・`*`、比較、`&`、`<<`・`>>`、括弧、bool と `true`/`false`、`len(s)`、境界検査付き `s[i]`、呼び出し式。`let name: u32|bool = expr` と代入、ブロックスコープ、シャドウ、仮引数と `for` 変数の読み取り専用（7）、型不一致（2）。
+- 文・制御: 複数文、`if`/`else`/`else if`、早期 `return`、全経路戻り値と到達不能（6）、有界 `for i in a..b`（0 回反復、上限の開始時評価）。
+- Wasm 生成・結合: 命令選択、ローカル割当、関数リンク、type/function/memory/export/code の単一モジュール結合と `memory` export、ABI のヘッダと結果取得関数。
+- 規則表の変更: 優先順位を反転した規則表から作った S' をコンパイラとして使うと生成物の振る舞いが意図どおり変わり、元の規則表で戻ることを独立 QA が確認した。
+
+`while`、`break`、`continue`、`match`、`struct`、`enum`、`requires`/`ensures`、`/`、`%`、単項演算子、`|`、`^`、`&&`、`||`、複合代入、16 進、文字列、型注釈なし `let`、局所配列、独立ブロック、呼び出し文は未対応である。S はこれらを使わない（[DRAFT10-SYNTAX-MATRIX.md](DRAFT10-SYNTAX-MATRIX.md) 7.4）。
 
 ## 担当と成果
 
-| 担当 | モデル | 成果 |
-|---|---|---|
-| lead | 親と同一 | 統合、差分レビュー、I04 更新、仕様・文書同期、最終検証、push、Actions 追跡 |
-| A | 親から継承 | 比較・bool・if/else・早期 return、コード 6、`bootstrap/tests/test_control.py` 27 件 |
-| B | 親から継承 | let・代入・スコープ・local の隔離実装（`d09/b-locals`）、独立レビュー用 `test_locals.py` 39 件。main は D の統一経路を採用し、B のテストを独立回帰として追加 |
-| C | 親から継承 | 宣言表、呼び出し、再帰拒否、`module.fool` のリンカー、単一モジュール経路、`test_multi.py` 25 件 |
-| D | 親から継承 | シフト・`&`・有界 for・`[u32]`・`len`・添字、統一拡張経路、`test_ops.py` 30 件。Stage2/3 成功まで到達 |
-| E | 親から継承 | `targets/flat_ir.py` v2、GPU 後置配置・命令バイト・モジュール組み立て、`gpu.compiler` 86 件 |
-| F | 親から継承 | LSP 不正編集の原子的拒否、stage テストの後退検出、CI CPU 必須群の分離、`qa/check_p1.py` の deep-cpu/deep-gpu 分割 |
-| G | 親から継承 | `proofs/IrSemantics.lean` 583 行、旧式木・生成 Lean 定義・Flat IR の評価一致、23 定理 |
+| 担当 | 成果 |
+|---|---|
+| lead | ABI と役割境界の確定、統合、レビュー、仕様・文書同期の調整、最終検証、push、Actions 追跡 |
+| driver-core | `bootstrap/driver.fool`（約 2,590 行）。字句・宣言・式・型・スコープ・文・Wasm 生成・リンク・ABI を fool に実装 |
+| decl-names | 宣言表と呼び出しグラフの大規模化。`bootstrap/module.fool` の `calls_error`/`reaches` を 2048 関数まで対応、`bootstrap/tests/test_names.py` 7 件 |
+| host-abi | 最小ホスト `bootstrap/host10.mjs`、`bootstrap/abi.py`、Stage ランナーと `test_stage.py` 28 件、`test_host10.py` 43 件、`bootstrap/README.md` の Stage 節 |
+| gpu-advance | GPU のモジュール枠（セクション長・export 名・locals・end）カーネル、`test_wasm_framing.py` 8 件、`gpu.compiler` 94 件、`results/draft10-e-gpu-framing.*` |
+| qa-draft10 | 独立 QA `bootstrap/tests/test_draft10_qa.py` 22 件（未見正例 96、異常系 53、バッファ境界 4、ABI、再利用、規則反転、負の対照）、CI 必須群への追加 |
+| lean-spec | `proofs/FlatIRRoundTrip.lean` 12 定理、`docs/DRAFT10-SYNTAX-MATRIX.md`、`docs/DRAFT10-DOCUMENT-MODULE.md`、`docs/DRAFT10-G-EVIDENCE.md` |
+| docs-sync | `README.md`、`docs/STATUS.md`、`spec/fool-spec.md` 第 21 節、`spec/TRACE.md`、`proofs/README.md` の同期 |
 
 ## 検証結果
 
-| コマンド | 結果 |
+| 対象 | 結果 |
 |---|---|
-| Draft 09 基準 `check.py`（隔離 worktree、6731335） | **23 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** |
-| `bootstrap/tests/test_control.py` + `test_multi.py` + `test_ops.py` + `test_locals.py` | **121 tests OK**（27+25+30+39） |
-| `bootstrap/tests/test_stage.py` | **16 tests OK**（実コンパイラ 7 + ダブル 9） |
-| `test_integration.Bootstrap` | **7 tests OK**（I01〜I04, I08〜I10。I04 は単一モジュール成功と文書ドライバ byte 1,131 を記録） |
-| `python -m bootstrap.stage --json` | **終了値 0、Stage2=Stage3、self_hosted=true** |
-| Stage2 Wasm を Node のみで実行した再構築 | **29,910 bytes、Stage2/Stage3 と完全一致** |
-| `targets.test_targets --cpu` | **41 PASS / 0 FAIL / 0 SKIP**（GPU 探索なし） |
-| `targets.test_targets` 全件（実 GPU） | **49 PASS / 0 FAIL / 0 SKIP** |
-| `qa/check_p1.py` 全件 | **103 PASS / 0 FAIL / 0 UNAVAILABLE**（deep-cpu 27、deep-gpu 8、literal 33、lsp 35） |
-| `gpu.compiler` テスト | **86 tests OK**（既存 60 + Wasm plan 16 + Wasm bytes 10） |
-| `tooling` unittest | **43 tests OK** |
-| `qa/run_conformance.py --freeze-check-only` | **5 PASS / 0 FAIL**、凍結 5 ファイル不変 |
-| Lean `IrSemantics.lean` | 23 定理、依存公理 `propext`/`Quot.sound`、`sorry`/`admit` なし |
-| 最終 `check.py` | **27 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0**。13 変異すべて KILLED。内訳は下の「最終検証」 |
+| S | 317,158 bytes、200 関数、SHA-256 `a35bae58bab39a2598ac72c2947d36e24ea6c8e76f251722a53fbc45e16e8ea4` |
+| Stage1 = C0(S) | 55,677 bytes、SHA-256 `9205049211f4ed33e7c72090078f9434d143165d6aa31ea3cf60393f03db223c`、`wasm-validate` 成功、smoke `f(3)=4` |
+| Stage2 = Stage1(S) | 84,109 bytes、SHA-256 `7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c`、`wasm-validate` 成功、smoke `f(3)=4` |
+| Stage3 = Stage2(S) | 84,109 bytes、同一 SHA-256、Stage2 と生バイト一致 |
+| `python -m bootstrap.stage --json` | 終了値 0、`overall_status=success`、`self_hosted=true`、`fixed_point`/`seed_free`/`semantic_host_free`/`stage_conformance` すべて `ok` |
+| `bootstrap/tests/test_names.py` | **7 tests OK**。63/64/65/112/127/128/129/300/500 関数で、宣言表・前方参照・循環・未定義・引数数・予約名・重複を両経路で比較 |
+| `bootstrap/tests/test_host10.py` | **43 tests OK**（最終 `check.py` の実行では skip なし。WABT がない環境ではモック検証 1 件が skip になる）。ABI、容量境界、エラー表示、インスタンス再利用、CLI、隔離実行 |
+| `bootstrap/tests/test_draft10_qa.py` | **22 tests OK**。Stage1/2/3 で未見正例 96、異常系 53、バッファ境界 4、ABI、インスタンス再利用、規則反転、負の対照 |
+| `bootstrap/tests/test_stage.py` | **28 tests OK** |
+| 既存 bootstrap 回帰 | `test_control` 27 + `test_multi` 25 + `test_ops` 30 + `test_locals` 39 = **121 tests OK** |
+| `gpu.compiler` | **94 tests OK**（既存 86 + `test_wasm_framing` 8）。実 GPU Apple M4 Metal IntegratedGPU |
+| Lean `proofs/FlatIRRoundTrip.lean` | **12 定理**、Lean 4.24.0 の実カーネルで終了値 0、`sorry`/`admit` なし。依存公理は `propext`・`Quot.sound` と、`omega` 由来の `Classical.choice` |
+| 文書 probe（旧 `host.mjs`、`document=True`） | S は error 3、byte 1,131。独立モジュール契約のためで、単一モジュール成果物に影響しない |
+| `check.py`・CI | `bootstrap-names`、`host10`、`draft10-qa`、`FlatIRRoundTrip` を追加済み。Draft 10 統合後の最終 `check.py` は本記録の作成時点で実行中であり、結果は「最終検証」に記す |
 
 ## 未達・境界
 
 | 項目 | 状態 | 次の最小手 |
 |---|---|---|
-| 文書ドライバの複数宣言 | 独立モジュール化のため S の byte 1,131 でコード 3 | 文書ドライバをリンク方式へ変えるかを別の設計判断とし、既存利用者の移行を確認する。 |
-| GPU の完全な Wasm モジュール生成 | 後置配置・命令バイトは実 GPU。セクション枠・長さ・export 名・locals・end は CPU | セクション ULEB 長・export 名 ULEB・locals/end を GPU 化し、CPU 参照との完全一致を追加する。 |
-| CPU/GPU 診断差 | 余剰 `}`、複合エラー時の意味エラー抑制、コメント等 | 回復規則を合意して固定する。 |
-| ソフトウェア GPU アダプタ | 未実行 | 実機と分離して再現ランナーを整備する。 |
-| Lean の実装精緻化 | 数式モデル・式木・生成 Lean 定義・Flat IR の評価一致まで | Python 実装、Wasm/WGSL/GPU 命令、`mul32` ソースとの対応は別証明。 |
-| GitHub Actions | 下の「push と Actions」に記録 | CPU 必須・任意 GPU の実ランナー結果を確認する。 |
+| `module.fool` の大規模宣言 | `calls_error` は 2048 関数まで対応する（2048 bit）。`n > 2048` は error 1 で拒否する。新 driver は明示スタックの DFS で宣言数に依存する固定上限を持たない。S は 200 関数なので自己入力と Stage には影響しない | 旧経路にも同じ反復 DFS を入れるか、旧経路の呼び出し元を driver に一本化する。2049 関数以上の受理・拒否を回帰に追加する |
+| 文書モード（`document=True`） | 1 宣言 = 1 独立モジュールの別契約。他宣言の関数は見えず、S は `meaning_of` の `op_rows()` 呼び出しで error 3（byte 1,131）。位置は S の更新で動く | リンク方式へ変えるなら別契約・ADR・文書テストを同時に更新する。`test_integration.py` は Draft 10 で `I04a_document_independent_modules` と `I04b_self_input_single_module` に分割済みで、文書モードの失敗を自己入力の必須条件にしていない |
+| GPU の受理範囲 | 実 GPU で完全な Wasm モジュールを生成する（94 件成功）。ただし受理するのは ASCII・コメントなし・一引数 u32 の式関数で、S は先頭の `//` で E0001。CPU と受理範囲・診断が一致しない | 行コメント、0〜複数引数、bool、文・制御、配列、呼び出しを順に広げる。差分は [DRAFT10-SYNTAX-MATRIX.md](DRAFT10-SYNTAX-MATRIX.md) |
+| GPU と CPU の診断差 | コメント（GPU は不正文字）、複合エラー時の回復（GPU は関数ごとに最初の 1 件、CPU は回復して追加）、非 ASCII の範囲（UTF-8 バイト対コードポイント）、`W0001` の有無 | 回復規則を合意して固定する |
+| ソフトウェア GPU アダプタ・GPU 不在 | 未実行。実 GPU 実行だけを証跡とする | 実機と分離して再現ランナーを整備する |
+| CPU・LSP・Formatter・Linter | 式関数 1 個の `return` のみ。S は先頭の 0 引数 `op_rows()` で E0001 | 字句、宣言・型、文、式、整形を拡張する。差分は構文対応表 |
+| コンパイラの内部作業領域 | `memgrow` で呼び出しごとに確保し、ページを回収しない。同じインスタンスで多数のソースをコンパイルすると線形メモリが増え続ける | 使用量を抑えるホストはバッチごとに新しいインスタンスを作る。回収を入れるなら ABI の寿命規定と一緒に見直す |
+| Lean | 証明は Lean 内の `Expr`・`FlatNode`・`lowerFrom`・`WF`・`buildTable`・`eval`・`evalFlat` の関係。`lower_wf` と `buildTable_lower` を追加し 12 定理。Python 実装の全入力正しさ、Wasm/WGSL/GPU 生成、bootstrap S、`mul32`/`red_at` は範囲外 | Python の lowering と Lean モデルの一致を固定例・乱数から増やす。範囲は [DRAFT10-G-EVIDENCE.md](DRAFT10-G-EVIDENCE.md) と [proofs/README.md](../proofs/README.md) |
+| 既存文書の数値スナップショット | [DRAFT10-SYNTAX-MATRIX.md](DRAFT10-SYNTAX-MATRIX.md) と [DRAFT10-G-EVIDENCE.md](DRAFT10-G-EVIDENCE.md) の本文に残る S は担当 G の作成時点の 213,556 bytes・116 関数。両文書の冒頭に最終 S 317,158 bytes・200 関数と統合済みの旨を追記した | 構文の種類の結論は変わらないが、数値は固定期待値にしない。再測定時に本文を更新する |
+| GitHub Actions | 本記録の作成時点では Draft 10 の変更は未コミット・未 push で、Draft 10 の SHA に対する Run はまだない | 親が push 後に同じ SHA の Run を追跡し、CPU 必須の結果と任意 GPU の状態を記録する。skipped は成功に含めない |
+
+## 残る最小反例と次の手順
+
+- **宣言数の境界**: `bootstrap.run` の `module.fool` 経路に 2048 関数を超える入力を渡すと error 1 になる。新 driver は同じ入力を宣言数によらず扱う設計だが、2049 関数以上での両経路の実行比較はまだない。まず `test_names.py` に 2048/2049 の境界を追加し、旧経路を反復 DFS に寄せるか、旧経路の利用を終えるかを決める。
+- **文書モードの S**: `bootstrap.run([{'source': S, 'document': True}])` は error 3、byte 1,131 を返す。これは独立モジュール契約の帰結であり、単一モジュール経路の反例ではない。`document=True` をリンク方式にするなら契約版を上げ、I04a/I04b の文書テストを同時に更新する。
+- **GPU に S を渡す**: `gpu.compiler.analyze(S, rules)` は先頭の `//` を不正文字として E0001 にする。GPU の完成モジュール生成は、この受理範囲を広げない限り S には適用できない。
+- **CPU に S を渡す**: `frontend.analyze(S, rules)` は先頭の 0 引数 `op_rows()` で E0001 になる。LSP・Formatter・Linter はこのフロントエンドを共有するため同じ範囲にとどまる。
+- **同じインスタンスでの反復**: 大きなソースを同じインスタンスで繰り返しコンパイルすると、`memgrow` で確保した内部作業領域が回収されず線形メモリが増える。結果の正しさは再利用試験で確認済みであり、資源上限の問題として扱う。
+
+次の手順は、1) 最終 `check.py` と同じ SHA の CI を完了して結果を記録する、2) `module.fool` の 2048 関数超の境界を解消するか旧経路を退役させる、3) `document=True` を維持するか別版でリンク方式にするかを決める、4) GPU・CPU・ツールの受理範囲の差と診断差を順に縮める、5) Lean のモデルと Python 実装の接続を強化し、内部作業領域の回収が要るなら ABI と合わせて設計する、の順である。
 
 ## 最終検証
 
-ルートで `PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH" .venv/bin/python check.py` を実行し、**27 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** を得た。群別の結果は `logs/summary.json`、生ログは `logs/*.log` にある。
+Draft 10 の変更を統合した作業ツリーで、ルートから `PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH" .venv/bin/python check.py` を実行し、**31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** を得た。群別の結果は [logs/summary.json](../logs/summary.json)、生ログは `logs/*.log` にある。
 
-- 追加された bootstrap 群: `bootstrap-control` 3.366 秒、`bootstrap-multi` 1.296 秒、`bootstrap-ops` 3.388 秒、`bootstrap-locals` 2.699 秒、`stage` 1.261 秒。すべて PASS。
-- 既存群: `seed` 8.845 秒、`frontend` 0.833 秒、`tooling` 8.12 秒、`gpu.compiler` 28.505 秒、`targets` 14.32 秒、`Mul32`/`RedAt`/`GeneratedExamples`、`integration` 1.584 秒、`hardware` 2.648 秒、`conformance` 9.039 秒、`p1` 9.432 秒、`e04` 25.037 秒、`mutations` 348.46 秒（13 変異すべて KILLED）。
-- `python -m bootstrap.stage --out /tmp/fool-d09-evidence/stage-final --json` は終了値 0、`overall_status=success`、`self_hosted=true`、Stage2/Stage3 29,910 bytes 一致。
-- Stage2 Wasm を Node のみ（PATH は node のディレクトリだけ）で `bootstrap/host.mjs` に渡して S を再構築した結果も 29,910 bytes、SHA-256 `5ef455c0…cae4c` で Stage2/Stage3 と完全一致した。
-- `qa/check_links.py` は 23 Markdown / 198 相対リンク成功、`qa/run_conformance.py --freeze-check-only` は 5 PASS、`git diff --check` は成功。
+- 追加・更新した群: `bootstrap-names` 7.457 秒、`stage` 23.870 秒、`host10` 2.119 秒、`draft10-qa` 27.218 秒、`FlatIRRoundTrip` 1.249 秒。すべて PASS。
+- 既存群: `seed` 8.893 秒、`bootstrap-control` 3.595 秒、`bootstrap-multi` 1.565 秒、`bootstrap-ops` 3.610 秒、`bootstrap-locals` 2.985 秒、`frontend` 0.855 秒、`tooling` 7.759 秒、`gpu.compiler` 32.879 秒（実 GPU 94 件）、`targets` 14.289 秒、`Mul32`・`RedAt`・`GeneratedExamples`、`integration` 6.101 秒（I04a/I04b を含む）、`hardware` 2.624 秒、`conformance` 8.654 秒、`p1` 9.405 秒、`e04` 24.893 秒、`mutations` 337.843 秒（**13 変異すべて KILLED**）。すべて PASS。
+- `python -m bootstrap.stage --out <new-empty-dir> --json` は終了値 0、`overall_status=success`、`self_hosted=true`、`fixed_point`・`seed_free`・`semantic_host_free`・`stage_conformance` すべて `ok`。Stage1 55,677 bytes、Stage2/Stage3 84,109 bytes 一致、Stage1/2/3 の適合試験は各 16/16、隔離ランチャーは `host10.mjs` 単独で smoke `f(3)=4`。
+- `qa/check_links.py --all-files` は 28 Markdown・283 相対リンク成功、`qa/run_conformance.py --freeze-check-only` は 5 PASS、`git diff --check` は成功。
+- Lean は `Mul32`・`RedAt`・`GeneratedExamples`・`FlatIRRoundTrip` を Lean 4.24.0 の実カーネルで実行し、`FlatIRRoundTrip` は 12 定理・`sorry`/`admit` なし。依存公理は `propext`・`Quot.sound` と `omega` 由来の `Classical.choice`。
 
-GitHub Actions は push 後に同じ SHA の実行を追跡する。初回の `4da1c0347b32b074c2241f225f01992c5a88b6f4` では Run `51224189083` の **CPU required (no GPU) が成功**し、任意の `gpu-optional` は実機ランナー未接続のため skipped だった（成功には含めない）。文書更新後の最終 SHA と Run URL は最終回答に記す。
+## push と Actions
+
+基準の HEAD は `bc865f3e026f6996d63af77a77174f55f7134469` である。Draft 10 の変更は検証後に複数のコミットとしてまとめ、通常の `git push origin HEAD:main` で main へ送る。到達 SHA、同じ SHA に対する GitHub Actions の Run URL、CPU 必須群と任意 GPU 群の実状態は push と追跡の完了後にこの節へ記録する。Draft 09 の最終記録（CPU required の成功と任意 `gpu-optional` の skipped）は過去のものであり、Draft 10 の結果には流用しない。

@@ -14,4 +14,4 @@ $ python qa/mutation_check.py --json logs/mutations.json
 [KILLED] M13 v1 rule source: mul32 uses right shift instead of left shift :: failed=6 first=seed.evaluate.section11_base, seed.evaluate.section11_paren, seed.evaluate.rename_identifier_and_change_literals, seed.evaluate.multiplication_before_addition_in_source, seed.evaluate.left_associative_multiplication
 MUTATION SUMMARY KILLED=13 report=logs/mutations.json
 
-mutations: PASS (exit 0, 348.46s)
+mutations: PASS (exit 0, 337.843s)

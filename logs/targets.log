@@ -68,4 +68,4 @@ PASS test_real_analyzer_ir_when_available
   lean: PASS 9 / FAIL 0 / SKIP 0
   integration: PASS 1 / FAIL 0 / SKIP 0
 
-targets: PASS (exit 0, 14.32s)
+targets: PASS (exit 0, 14.289s)

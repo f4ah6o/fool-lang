@@ -4,6 +4,7 @@ v0.2 草案 08 ｜ 2026-12-23 ｜ リポジトリ正常化と P1 回帰の照合
 
 草案 08 は草案 07 の本文と過去の実測記録を保持したまま、実装と照合した現在の到達点を第 19 節に追加する。
 第 1〜18 節の数値や判断は当時の記録であり、今回の再実行値で上書きしない。
+草案 09 と草案 10 の到達点は第 20 節と第 21 節に追加し、第 1〜19 節の当時の記録は上書きしない。
 
 ## 今回の判断
 
@@ -516,3 +517,102 @@ Stage2 と Stage3 は生バイト一致し、両方 `wasm-validate` とスモー
 - GPU の Wasm 生成は後置配置と命令バイトまでを実 GPU で行うが、type/function/memory/export/code のセクション枠、セクション長、export 名、locals、end は CPU が付ける。完全な GPU モジュール生成ではない。
 - Lean の証明は u32 の式木・生成 Lean 定義・Flat IR の評価一致に限定される。`mul32` の数学モデル、`red_at` の境界論証、具体例のカーネル検査は別の定理であり、Python 実装や Wasm/WGSL への精緻化ではない。
 - CPU と GPU の複合エラー回復差、ソフトウェア GPU アダプタ、GitHub Actions の実ランナー実行は未確認または未実行である。
+
+## 21. 草案 10 の実装照合（2026-12-23）
+
+### 21.1 コンパイル全体を fool に移す
+
+Draft 10 では、次版コンパイラのコンパイル全体を fool で書いた `bootstrap/driver.fool`（約 2,590 行）にまとめた。`bootstrap.compiler_source()` は規則表・`lexer.fool`・`parser.fool`・`wasm.fool`・`module.fool`・`driver.fool` を連結したソース S を返す。字句解析、宣言表と名前解決、式の解析と型・スコープ、文と制御フロー、命令選択、セクション結合、リンクはすべて fool 側で行う。ホストが担うのはバイトの入出力、領域確保、Wasm の起動、結果の転送、エラー表示だけである。
+
+第 20.1 節の「C0 は変更していない」は Draft 09 時点の記録である。Draft 10 では、C0 に言語固有の構文・型規則を足さず、汎用の線形メモリプリミティブだけを追加した（21.3）。
+
+### 21.2 コンパイル ABI（v1 ドラフト）
+
+正本は [docs/DRAFT10-ABI.md](../docs/DRAFT10-ABI.md)。コンパイラ Wasm は `memory` と次の 5 関数を export する。アドレスと長さはすべてバイト単位、線形メモリはリトルエンディアンである。
+
+| Export | 型 | 意味 |
+|---|---|---|
+| `compile` | `(input_ptr, input_len, workspace_ptr, capacity) -> u32` | 完全な UTF-8 ソース 1 個を 1 回でコンパイルする |
+| `result_len` | `(workspace_ptr) -> u32` | 成功時は出力バイト長、容量不足時は必要な出力長、コンパイルエラー時は 0 |
+| `result_error` | `(workspace_ptr) -> u32` | 0 成功、1 構文、2 型、3 名前、4 整数範囲、5 重複、6 制御フロー、7 読み取り専用代入、容量・状態失敗は `0xffffffff` |
+| `result_position` | `(workspace_ptr) -> u32` | 入力先頭からのエラー開始バイト位置。該当なしは 0 |
+| `workspace_required` | `(input_len) -> u32` | その入力長に対して十分なワークスペース容量の上限 |
+
+`compile` の戻り値は 0 成功、1 容量不足、2 ソース拒否、3 不正要求である。成功時は `workspace_ptr + 32` から `result_len` バイトの Wasm が読める。容量不足では `capacity >= 32` のとき `result_len` に必要長、`result_error` に `0xffffffff` を返し、`workspace_ptr + capacity` の外へ書かない。`capacity < 32` ではヘッダを書かず、取得関数の値は規定しない。ソース拒否では `result_error` と `result_position` が有効である。不正要求は入力範囲のオーバーフローや内部 `memgrow` の失敗などで、ヘッダに依存しない。空入力は構文エラー 1・位置 0 である。
+
+ワークスペースの先頭 32 バイトはヘッダで、オフセット 0 に `result_len`、4 に `result_error`、8 に `result_position`、12 に直前の `compile` の状態、16〜31 は予約のゼロを置く。出力はオフセット 32 から始まり、`capacity` はヘッダを含む。呼び出し元は入力範囲を読み取り可能かつワークスペースと重ならないようにし、`compile` の実行中にホストが線形メモリを成長させない。コンパイラが `memgrow` で成長させた場合は、呼び出し後にホストが `memory.buffer` を読み直す。同じインスタンスで複数のソースを順にコンパイルでき、各呼び出しは割り当てとヘッダを初期化する。出力と取得関数の値は次の `compile` またはメモリ成長まで有効である。
+
+### 21.3 汎用線形メモリプリミティブ
+
+C0 と次版コンパイラは次の 5 つを持ち、次版が自分自身をコンパイルするときも同じ意味で生成する。
+
+| プリミティブ | 意味 |
+|---|---|
+| `mload8(addr) -> u32` | バイトを読み、ゼロ拡張する |
+| `mstore8(addr, value) -> u32` | 下位 1 バイトを書き、0 を返す |
+| `mload32(addr) -> u32` | リトルエンディアン 32 ビットを読む。`addr` は 4 バイト整列を要する |
+| `mstore32(addr, value) -> u32` | 32 ビットを書き、0 を返す |
+| `memgrow(pages) -> u32` | 64 KiB ページ単位で線形メモリを成長させ、直前のページ数または失敗時 `0xffffffff` を返す |
+
+これらは言語固有の状態を持たず、観測可能な共有可変状態は線形メモリだけである。トークン表、構文木、コード列、リンク用の一時データは `memgrow` で確保した内部作業領域に置き、呼び出し元のワークスペースにはヘッダと出力だけを置く。現在の実装は呼び出しごとに領域を成長させ、ページを回収しない。長期間同じインスタンスを使い続けるホストは、必要ならバッチごとに新しいインスタンスを作る。
+
+### 21.4 ホスト境界と最小ランナー
+
+`bootstrap/host10.mjs` は `node:fs` だけを import し、旧 `bootstrap/host.mjs` を import しない最小ランナーである。stdin の JSON（`wasm` と `cases`）か、`--wasm`・`--source`・`--out` などの CLI で動き、入力・ワークスペースの確保、入力バイトの配置、`workspace_required` と `compile` の呼び出し、状態・ヘッダ・出力の読み出し、エラー表示だけを行う。`bootstrap/abi.py` はこのランナーを呼ぶ薄い Python ラッパーで、ソースやヘッダを解釈しない。
+
+トークン化、宣言、型、スコープ、構文木、演算子表、呼び出しグラフ、命令選択、セクション構築、リンクをホストは行わない。新経路は旧 `host.mjs` へ暗黙にフォールバックしない。旧 `host.mjs` は比較と文書モードの probe のために残す。
+
+### 21.5 受理範囲
+
+次版コンパイラのソース S が扱う範囲は、Draft 09 で拡張経路が扱っていた範囲を一つのコンパイル処理にまとめたものである。`fn` の複数宣言、0〜120 引数、`u32`・`bool`・`[u32]` 仮引数、前方参照、呼び出し、引数個数・型の一致、重複と予約名 `memory`（5）、未定義（3）、直接・相互・間接再帰（6）、`let name: type = expr` と代入、ブロックスコープ、シャドウ、読み取り専用代入（7）、型不一致（2）、比較 6 種、bool、`if`/`else`/`else if`、早期 `return`、全経路戻り値と到達不能（6）、`<<`・`>>`・`&`、有界 `for i in a..b`、`len(s)`、境界検査付き `s[i]`、規則表の `+`・`*`、十進 u32、`//` 行コメントを受理する。`while`、`break`、`continue`、`match`、`struct`、`enum`、`requires`/`ensures`、`/`、`%`、単項演算子、`|`、`^`、`&&`、`||`、複合代入、16 進、文字列、型注釈なし `let`、局所配列、独立ブロック、呼び出し文は拒否する。
+
+自己入力の S は 200 関数・317,158 bytes で、この範囲だけで書かれている。`module.fool` の `calls_error` は 2048 関数まで対応し、それを超える宣言数は error 1 で拒否する。新 driver は明示スタックの DFS を使い、宣言数に依存する固定上限を持たない。S は 2048 以下なので、この差は自己入力と Stage に影響しない。
+
+ほかの実装の受理範囲は同じではない（[docs/DRAFT10-SYNTAX-MATRIX.md](../docs/DRAFT10-SYNTAX-MATRIX.md)）。CPU フロントエンド、LSP、Formatter、Linter は契約 1.0 の式関数 1 個を対象とし、S は先頭の 0 引数 `op_rows()` で E0001 になる。GPU は ASCII・コメントなし・一引数 u32 の式関数と `+`・`*`・括弧を受理し、S は先頭の `//` で E0001 になる。この対応表の S の数値は作成途中のスナップショットであり、固定期待値にしない。
+
+### 21.6 Stage と固定点
+
+`bootstrap/stage.py` は同じ S から Stage1 = C0(S)、Stage2 = Stage1(S)、Stage3 = Stage2(S) を別々の出力先へ生成する。Stage2/3 の単一モジュール成果物は、最小ランナー `host10.mjs` にコンパイラ Wasm と S を stdin で渡して生成する。旧 `host.mjs` は文書モードの probe にだけ使う。
+
+2026-12-23 の実測は次のとおりである。数値とハッシュは実装の進行で変わるため固定期待値にせず、実行ごとの manifest を正とする。
+
+| 段 | 生成元 | サイズ | SHA-256 |
+|---|---|---:|---|
+| S | `bootstrap.compiler_source()` | 317,158 bytes | `a35bae58bab39a2598ac72c2947d36e24ea6c8e76f251722a53fbc45e16e8ea4` |
+| Stage1 | C0(S) | 55,677 bytes | `9205049211f4ed33e7c72090078f9434d143165d6aa31ea3cf60393f03db223c` |
+| Stage2 | Stage1(S) | 84,109 bytes | `7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c` |
+| Stage3 | Stage2(S) | 84,109 bytes | `7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c` |
+
+`python -m bootstrap.stage --json` は終了値 0、`overall_status=success`、`self_hosted=true` で、次の 4 判定を別々に記録する。全条件が `ok` のときだけ `self_hosted=true` とする。
+
+| 判定 | 条件 |
+|---|---|
+| `fixed_point` | Stage2 と Stage3 の生バイトが一致する |
+| `seed_free` | Stage2/3 の成果物が host10.mjs 経由で生成され、その間 C0/MoonBit を呼んでいない |
+| `semantic_host_free` | host10.mjs と abi.py の import・依存を静的に検査し、`launcher/host10.mjs` だけの隔離ディレクトリで smoke のコンパイルと Node 実行が成功する |
+| `stage_conformance` | Stage1/2/3 の各成果物が固定の適合試験（smoke、未見の演算・ループ・分岐・前方呼び出し・バッファ、エラー種別 1..7 の拒否）を新 ABI で通す |
+
+Stage2/3 は 84,109 bytes で生バイト一致し、Stage1 の smoke は `f(3)=4`。Stage1・Stage2・Stage3 はすべて `wasm-validate` に成功した。Stage2/3 の生成に C0・MoonBit・旧ホストの言語処理は使わない。
+
+### 21.7 文書モードとの区別
+
+`bootstrap.run` の `document=True` は、トップレベル宣言ごとに独立した小さな Wasm モジュールを作る契約である。他宣言の関数は見えず、別宣言への呼び出しは未定義名 error 3 になる。`document` なしの単一モジュール経路は、宣言表・呼び出しグラフ・リンクを含む一つのコンパイラ Wasm を作り、前方参照を解決する。両者は受理する言語も失敗条件も別物であり、片方の失敗をもう片方の言語受容性の証拠にしてはならない。
+
+S は宣言間呼び出しを含むため `document=True` の対象外であり、旧ホストの文書モードでは `meaning_of` の `for row in 0..op_rows()` の位置（byte 1,131、error 3）で止まる。これは単一モジュール経路の失敗ではなく、Draft 10 の Stage 成果物にも影響しない。位置は S の内容で変わるため固定期待値にしない。契約の整理と I04 分割の提案は [docs/DRAFT10-DOCUMENT-MODULE.md](../docs/DRAFT10-DOCUMENT-MODULE.md) にある（`test_integration.py` への適用は未実施）。
+
+### 21.8 GPU と Lean の範囲
+
+**GPU**　実 GPU（Apple M4、Metal、IntegratedGPU）で、生ソースの WGSL 解析に加え、後置配置・lowering・命令バイトに続く Wasm モジュール枠を計算する。Draft 10 ではセクション長、export 名と ULEB 長、export index、locals 宣言、`end`、magic/version と type/memory セクションを含むモジュール全体を GPU カーネルが書き、CPU の `assemble_module` を使わない。`gpu.compiler` は 94 件（既存 86 + モジュール枠 8）が成功した。ただし GPU が受理するのは ASCII・コメントなし・一引数 u32 の式関数と `+`・`*`・括弧であり、CPU の受理範囲と同一ではない。行コメント、複数引数、bool 戻り値、文・制御、配列、呼び出しは未対応である。CPU と GPU の診断は、コメント、複合エラー時の回復、非 ASCII の範囲、`W0001` の有無で一致しない。ソフトウェアアダプタと GPU 不在での GPU 経路は未実行である。
+
+**Lean**　`proofs/FlatIRRoundTrip.lean` が、既存 `proofs/IrSemantics.lean` の Flat IR モデルに 12 定理を追加した。lowering が常に構造検査の前提 `WF` を満たすこと（`lowerFrom_wf`、`lower_wf`）、lowering した表から木を復元すると元の木に戻ること（`buildTable_lowerFrom`、`buildTable_lower`）、汎用の `evalFlat_eq_eval_tree` を lower した表に適用して `evalFlat_lower` と同じ評価一致を再導出すること（`evalFlat_lower_via_tree`）を示す。Lean 4.24.0 の実カーネルで終了値 0、`sorry`・`admit`・`native_decide`・独自公理はない。依存公理は `propext` と `Quot.sound`、`omega` を使う証明に現れる `Classical.choice` である。
+
+証明対象は Lean 内の `Expr`・`FlatNode`・`lowerFrom`・`WF`・`buildTable`・`eval`・`evalFlat` の関係に限る。`targets/flat_ir.py` の Python 実装そのものの全入力正しさ、正準後置順・単一根・到達可能性・版/format/位置/名前の検証、Wasm/WGSL/GPU 生成、bootstrap の S、CPU フロントエンド、`mul32`、`red_at` はこのファイルの証明範囲外である。詳細は [proofs/README.md](../proofs/README.md) と [docs/DRAFT10-G-EVIDENCE.md](../docs/DRAFT10-G-EVIDENCE.md) を参照。
+
+### 21.9 未達・境界
+
+- `module.fool` の `calls_error` は 2048 関数を超える入力を error 1 で拒否する。新 driver は宣言数に依存する固定上限を持たない。S は 200 関数なので自己入力には影響しない。
+- 同じインスタンスでの反復コンパイルは `memgrow` の内部作業領域を回収しないため、線形メモリが増え続ける。バッチごとに新しいインスタンスを作る運用で境界づける。
+- GPU の受理範囲と診断は CPU と一致しない。ソフトウェアアダプタと GPU 不在は未実行である。
+- CPU・LSP・Formatter・Linter は式関数 1 個の契約にとどまり、S を受理しない。
+- Lean の証明は Lean モデルについてのもので、Python 実装・Wasm/WGSL/GPU 生成・bootstrap S の正しさではない。
+- Draft 10 の最終 `check.py` と GitHub Actions の結果は [docs/STATUS.md](../docs/STATUS.md) を参照する。

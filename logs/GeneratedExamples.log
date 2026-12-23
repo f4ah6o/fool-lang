@@ -6,4 +6,4 @@ $ lean proofs/GeneratedExamples.lean
 'Fool.GeneratedChecks.check_deep_right_0' does not depend on any axioms
 'Fool.GeneratedChecks.check_deep_left_0' does not depend on any axioms
 
-GeneratedExamples: PASS (exit 0, 0.17s)
+GeneratedExamples: PASS (exit 0, 0.166s)

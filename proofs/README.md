@@ -1,4 +1,4 @@
-# proofs（Lean 4 による検証。§1–3 は Draft 08 まで、§4 `IrSemantics.lean` は Draft 09 担当 G）
+# proofs（Lean 4 による検証。§1–3 は Draft 08 まで、§4 `IrSemantics.lean` は Draft 09、§5 `FlatIRRoundTrip.lean` は Draft 10 担当 G）
 
 Lean 4.24.0（`.cache/lean/bin/lean`、arm64-apple-darwin）で検査した。
 Mathlib は使わず、Lean コアの `Init.Data.BitVec.Basic` と標準 Nat 補題だけを使う。
@@ -14,10 +14,11 @@ lean proofs/GeneratedExamples.lean  # 終了コード 0
 .venv/bin/python -m targets.test_targets   # 上記 3 ファイルもコンパイルして検査
 .venv/bin/python -m targets.gen_proofs     # GeneratedExamples.lean を再生成
 
-# IrSemantics.lean は GeneratedExamples.lean を import するため olean を作る
+# IrSemantics.lean は GeneratedExamples.lean を、FlatIRRoundTrip.lean は IrSemantics.lean を import するため olean を作る
 mkdir -p /tmp/fool-lean-olean
 lean -o /tmp/fool-lean-olean/GeneratedExamples.olean proofs/GeneratedExamples.lean
-LEAN_PATH=/tmp/fool-lean-olean lean proofs/IrSemantics.lean   # 終了コード 0
+LEAN_PATH=/tmp/fool-lean-olean lean -o /tmp/fool-lean-olean/IrSemantics.olean proofs/IrSemantics.lean
+LEAN_PATH=/tmp/fool-lean-olean lean proofs/FlatIRRoundTrip.lean   # 終了コード 0
 ```
 
 `GeneratedExamples.lean` は `targets.emit_lean` の出力（6 個の定義）と、
@@ -322,3 +323,78 @@ inductive FlatNode where
 - Lean が使った標準公理は `propext`・`Quot.sound`（および既存 Mul32 の
   `Classical.choice`）だけで、`sorryAx`・`Lean.ofReduceBool`・結論を仮定する公理は
   含まれない。`by decide` はカーネル検査で、追加公理に依存しない。
+
+## 5. `FlatIRRoundTrip.lean` — Flat IR の lowering の `WF` と木の復元（Draft 10）
+
+### 対象と強化点
+
+[IrSemantics.lean](IrSemantics.lean) は「旧式木 → Flat IR」の評価一致（`evalFlat_lower`）と
+「任意の `WF` な Flat IR → 旧式木」の評価一致（`evalFlat_eq_eval_tree`）を別々に示していた。
+[FlatIRRoundTrip.lean](FlatIRRoundTrip.lean) はこの二つを接続し、任意の `Expr e` について次を示す。
+
+- **lowering が `WF` を満たす**: `lowerFrom_wf : ∀ base, WF base (lowerFrom base e)`、
+  `lower_wf : WF 0 (lower e)`。lowering が出力するオペランドの添字は、演算子自身の添字より
+  厳密に小さい。これは `targets/flat_ir.py` の `_check_structure` が検査するオペランド規則の
+  Lean 側の写しであり、`e` に仮定を置かずに成立する。
+- **木の復元**: `buildTable_lowerFrom` と `buildTable_lower`。`buildTable` は
+  `_build_typed` の Lean 側の写しで、lowering した表を前進スキャンして根を読むと元の `e` に
+  戻る。初期表は任意でよい。
+- **汎用定理の適用**: `evalFlat_lower_eq_eval_tree` は `evalFlat_eq_eval_tree` を `lower e` に
+  適用した系、`evalFlat_lower_via_tree` はそれと `buildTable_lower` から
+  `evalFlat (lower e) ((lower e).length - 1) x = eval e x` を再導出する。既存の
+  `evalFlat_lower` と同じ結論を、平坦な表の一般定理の側からも得る。
+
+`lowerFrom` は `targets.flat_ir._lower_typed` の、`buildTable` は `_build_typed` の、
+`WF` は `_check_structure` のオペランド規則の Lean 側の写しである。`IrSemantics.lean` の
+既存定理は弱めず、新しい 12 定理を追加した。`Mul32.lean`・`RedAt.lean`・
+`GeneratedExamples.lean`・`IrSemantics.lean` は変更していない。
+
+### 定理と依存公理
+
+`#print axioms` の出力（Lean 4.24.0、[実行ログ](logs/FlatIRRoundTrip.lean.log) と同じ）:
+
+| 定理 | 内容 | 依存公理 |
+|---|---|---|
+| `wf_append` | `WF k (xs ++ ys) ↔ WF k xs ∧ WF (k + xs.length) ys` | `[propext, Quot.sound]` |
+| `wf_singleton` | `WF k [n] ↔ nodeWF k n` | `[propext]` |
+| `lowerFrom_wf` | `∀ base, WF base (lowerFrom base e)`（`e` に仮定なし） | `[propext, Classical.choice, Quot.sound]` |
+| `lower_wf` | `WF 0 (lower e)` | `[propext, Classical.choice, Quot.sound]` |
+| `lower_root_lt` | `(lower e).length - 1 < (lower e).length` | `[propext, Quot.sound]` |
+| `buildTable_append` | `buildTable` の連結準同型 | `[propext, Quot.sound]` |
+| `buildTable_single` | 1 ノードの構築はその添字にノード木を書く | `[propext]` |
+| `buildTable_preserves_below` | `j < k` なら構築は `j` を変えない | `[propext, Quot.sound]` |
+| `buildTable_lowerFrom` | `buildTable tbl base (lowerFrom base e) (base + length - 1) = e`（任意の初期表） | `[propext, Quot.sound]` |
+| `buildTable_lower` | `buildTable (fun _ => .lit 0) 0 (lower e) (length - 1) = e` | `[propext, Quot.sound]` |
+| `evalFlat_lower_eq_eval_tree` | 汎用 `evalFlat_eq_eval_tree` を `lower e` に適用した系 | `[propext, Classical.choice, Quot.sound]` |
+| `evalFlat_lower_via_tree` | `evalFlat (lower e) ((lower e).length - 1) x = eval e x` を汎用定理経由で再導出 | `[propext, Classical.choice, Quot.sound]` |
+
+`sorry`・`admit`・`native_decide`・独自公理は無い。`Classical.choice` は `omega` を使う
+証明に現れる Lean 標準の公理であり、既存 `Mul32.lean` の `mul32_eq_mul` と同じ扱いである。
+結論を仮定する公理は含まれない。ファイル末尾の具体例では、`WF 0 (lower exprF)`、
+`(lower exprF).length = 5`、`evalFlat (lower exprDeepLeft) ((lower exprDeepLeft).length - 1) 3#32 = 42#32`
+を確認している。
+
+### 範囲（証明していないこと）
+
+- 証明対象は Lean 内の `Expr`・`FlatNode`・`lowerFrom`・`WF`・`buildTable`・`eval`・
+  `evalFlat` の関係である。`targets/flat_ir.py` の Python 実装そのものの全入力正しさは
+  証明していない。Lean モデルと Python の一致は、`IrSemantics.lean` の固定 6 例の `decide` と
+  一時的な乱数照合に加え、本ファイルの固定例の sanity check で確認しているだけである。
+- 正準後置順・単一根・到達可能性・版/format/位置/名前の検証は `WF` に含めず、証明範囲外。
+- Wasm/WGSL/GPU 生成、bootstrap の S、CPU フロントエンド、`mul32`、`red_at` は対象外。
+- 実 GPU は本作業環境で利用でき、GPU の受理・拒否は実測した。Lean も実際のカーネルで
+  実行して終了値 0 を確認した。
+
+### 再現コマンド
+
+```sh
+export PATH="$PWD/.cache/lean/bin:$PATH"
+mkdir -p /tmp/fool-lean-olean
+lean -o /tmp/fool-lean-olean/GeneratedExamples.olean proofs/GeneratedExamples.lean
+LEAN_PATH=/tmp/fool-lean-olean lean -o /tmp/fool-lean-olean/IrSemantics.olean proofs/IrSemantics.lean
+LEAN_PATH=/tmp/fool-lean-olean lean proofs/FlatIRRoundTrip.lean   # 終了値 0
+```
+
+出力は [logs/FlatIRRoundTrip.lean.log](logs/FlatIRRoundTrip.lean.log) と同じ。
+`check.py` と CI の `FlatIRRoundTrip` 群は、一時ディレクトリに二つの olean を作ってから
+同じコマンドを実行する。

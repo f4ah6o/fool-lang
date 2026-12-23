@@ -36,13 +36,14 @@ test_buffers_read_only_bounds_and_abi (__main__.TestV0Execution.test_buffers_rea
 test_comparisons_are_unsigned_and_boolean (__main__.TestV0Execution.test_comparisons_are_unsigned_and_boolean) ... ok
 test_empty_program_and_determinism (__main__.TestV0Execution.test_empty_program_and_determinism) ... ok
 test_function_calls_forward_backward_and_multiarg (__main__.TestV0Execution.test_function_calls_forward_backward_and_multiarg) ... ok
+test_generic_linear_memory_primitives (__main__.TestV0Execution.test_generic_linear_memory_primitives) ... ok
 test_if_else_if_else_and_early_return (__main__.TestV0Execution.test_if_else_if_else_and_early_return) ... ok
 test_let_assignment_and_block_scopes (__main__.TestV0Execution.test_let_assignment_and_block_scopes) ... ok
 test_shift_amount_uses_low_five_bits (__main__.TestV0Execution.test_shift_amount_uses_low_five_bits) ... ok
 
 ----------------------------------------------------------------------
-Ran 40 tests in 8.804s
+Ran 41 tests in 8.853s
 
 OK
 
-seed: PASS (exit 0, 8.845s)
+seed: PASS (exit 0, 8.893s)

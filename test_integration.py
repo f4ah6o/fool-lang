@@ -7,9 +7,11 @@ import tempfile
 import unittest
 
 import bootstrap
+from bootstrap import abi
 from conformance.reference import eval_func, parse_v1
 from frontend import analyze, format_source
 from seed import api
+from seed.wasm import run_function
 import targets
 
 
@@ -101,35 +103,44 @@ class Bootstrap(unittest.TestCase):
             row, = bootstrap.run([dict(source=BASE.replace(' f(', ' '+word+'('), xs=[])])
             self.assertEqual(row['position'], 3)
 
-    def test_I04_self_input(self):
-        s = bootstrap.compiler_source()
+    def test_I04a_document_independent_modules(self):
+        # document=True keeps its Draft 09 meaning: one declaration becomes one
+        # independent module.  It is tested with a small self-contained example
+        # rather than by requiring S's cross-declaration calls to fail.
         first = 'fn a()->u32{return 9}'
         second = 'fn b(a:u32,b:u32)->u32{return b+a*2}'
-        multi, zero, pair, dup, document_result, single_result = bootstrap.run([
+        caller = 'fn c(x:u32)->u32{return a()+x}'
+        multi, zero, pair, dup, cross = bootstrap.run([
             dict(source='// test\n'+first+'\n'+second, document=True),
             dict(source=first, xs=[[]]), dict(source=second, xs=[[3, 5]]),
             dict(source=first+'\n'+first, document=True),
-            dict(source=s, document=True), dict(source=s, xs=[])])
+            dict(source=first+'\n'+caller, document=True)])
         self.assertEqual(multi['modules'], dict(a=zero['binary'], b=pair['binary']))
         self.assertEqual(zero['values'] + pair['values'], [9, 11])
         self.assertEqual(dup['error'], 5)
-        for binary in [*multi['modules'].values(), *document_result['modules'].values()]:
+        self.assertEqual(cross['error'], 3)
+        self.assertEqual(list(cross['modules']), ['a'])
+        self.assertEqual(cross['position'], len(first)+1+caller.index('a()'))
+        for binary in [*multi['modules'].values(), *cross['modules'].values()]:
             validate(binary)
-        # Draft 09: the single-module compiler accepts the whole S.  The
-        # document driver still compiles declarations independently, so its
-        # first failure is now the cross-declaration call to op_rows.
-        self.assertEqual(list(document_result['modules']), ['op_rows', 'op_at'])
-        self.assertEqual(document_result['error'], 3)
-        self.assertGreater(document_result['position'], s.index('if col == 0'))
-        self.assertEqual(document_result['position'], s.index('op_rows()', s.index('for row in')))
-        self.assertNotIn('error', single_result)
-        validate(single_result['binary'])
-        names = [item['name'] for item in single_result['functions']]
-        self.assertEqual(names[:3], ['op_rows', 'op_at', 'meaning_of'])
-        self.assertGreaterEqual(len(names), 39)
-        print('I04 SELF-INPUT: single module compiled', len(single_result['binary']), 'bytes,',
-              len(names), 'functions; document driver stops at independent call byte',
-              document_result['position'])
+        print('I04a DOCUMENT: independent modules', list(multi['modules']), 'cross-declaration call error', cross['error'])
+
+    def test_I04b_self_input_single_module(self):
+        # Draft 10: the complete compiler ABI in Stage1 compiles S itself.  The
+        # resulting Stage2 is validated and used to compile and run a fresh
+        # program, so success is behavioural rather than a fixed byte hash.
+        s = bootstrap.compiler_source()
+        stage1 = bootstrap.compiler()
+        result = abi.compile(stage1, s)
+        self.assertEqual(result['status'], 0, result)
+        self.assertGreater(result['bytes'], 0)
+        stage2 = result['binary']
+        validate(stage2)
+        probe = abi.compile(stage2, 'fn f(x:u32)->u32{return x+1}')
+        self.assertEqual(probe['status'], 0, probe)
+        validate(probe['binary'])
+        self.assertEqual(run_function(probe['binary'], 'f', [41]), 42)
+        print('I04b SELF-INPUT: Stage2 compiled', len(stage2), 'bytes via the fool compiler ABI; f(41)=42')
 
     def test_I08_memory_export(self):
         s = 'fn memory(x:u32)->u32{return x}'

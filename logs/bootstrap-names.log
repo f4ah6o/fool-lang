@@ -1,0 +1,8 @@
+$ python bootstrap/tests/test_names.py
+.......
+----------------------------------------------------------------------
+Ran 7 tests in 7.342s
+
+OK
+
+bootstrap-names: PASS (exit 0, 7.457s)

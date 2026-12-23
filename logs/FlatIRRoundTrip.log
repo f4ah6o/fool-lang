@@ -1,0 +1,44 @@
+$ bash -c 'tmp=$(mktemp -d); trap '"'"'rm -rf "$tmp"'"'"' EXIT; lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean && LEAN_PATH="$tmp" lean -o "$tmp/IrSemantics.olean" proofs/IrSemantics.lean && LEAN_PATH="$tmp" lean proofs/FlatIRRoundTrip.lean'
+'Fool.GeneratedChecks.check_f_0' does not depend on any axioms
+'Fool.GeneratedChecks.check_g_0' does not depend on any axioms
+'Fool.GeneratedChecks.check_poly_0' does not depend on any axioms
+'Fool.GeneratedChecks.check_wrap_0' does not depend on any axioms
+'Fool.GeneratedChecks.check_deep_right_0' does not depend on any axioms
+'Fool.GeneratedChecks.check_deep_left_0' does not depend on any axioms
+'Fool.IrSemantics.lowerFrom_length_pos' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.scan_append' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.scan_preserves_below' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.scan_single' depends on axioms: [propext]
+'Fool.IrSemantics.scan_lowerFrom' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.evalFlat_lower' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.lower_length_pos' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.scan_build' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.evalFlat_eq_eval_tree' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.eval_lit_toNat' depends on axioms: [propext]
+'Fool.IrSemantics.eval_arg' does not depend on any axioms
+'Fool.IrSemantics.eval_add_toNat' depends on axioms: [propext]
+'Fool.IrSemantics.eval_mul_toNat' depends on axioms: [propext]
+'Fool.IrSemantics.compile_correct' depends on axioms: [propext]
+'Fool.IrSemantics.compile_correct_ofNat' depends on axioms: [propext]
+'Fool.IrSemantics.compile_toNat' depends on axioms: [propext]
+'Fool.IrSemantics.fool_f_eq_denote' does not depend on any axioms
+'Fool.IrSemantics.fool_f_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.fool_g_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.fool_poly_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.fool_wrap_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.fool_deep_right_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.fool_deep_left_eq_eval' depends on axioms: [propext]
+'Fool.IrSemantics.wf_append' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.wf_singleton' depends on axioms: [propext]
+'Fool.IrSemantics.lowerFrom_wf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Fool.IrSemantics.lower_wf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Fool.IrSemantics.lower_root_lt' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.buildTable_append' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.buildTable_single' depends on axioms: [propext]
+'Fool.IrSemantics.buildTable_preserves_below' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.buildTable_lowerFrom' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.buildTable_lower' depends on axioms: [propext, Quot.sound]
+'Fool.IrSemantics.evalFlat_lower_eq_eval_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Fool.IrSemantics.evalFlat_lower_via_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+
+FlatIRRoundTrip: PASS (exit 0, 1.249s)

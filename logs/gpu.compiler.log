@@ -69,6 +69,14 @@ test_B03_non_commutative_layout_and_exact_byte_streams (gpu.compiler.tests.test_
 test_B04_rules_drive_opcode_bytes_and_semantic_swap (gpu.compiler.tests.test_wasm_bytes.TestGpuOperandOrder.test_B04_rules_drive_opcode_bytes_and_semantic_swap) ... ok
 test_B08_gpu_postorder_equals_flat_ir_and_is_deterministic (gpu.compiler.tests.test_wasm_bytes.TestGpuPostorderAndFlatIr.test_B08_gpu_postorder_equals_flat_ir_and_is_deterministic) ... ok
 test_B09_plan_reports_gpu_and_cpu_split_honestly (gpu.compiler.tests.test_wasm_bytes.TestGpuPostorderAndFlatIr.test_B09_plan_reports_gpu_and_cpu_split_honestly) ... ok
+test_F07_compound_errors_are_rejected_without_framing_and_documented (gpu.compiler.tests.test_wasm_framing.TestGpuFramingDiagnosticsAndInputRange.test_F07_compound_errors_are_rejected_without_framing_and_documented) ... ok
+test_F08_cpu_gpu_valid_input_range_and_diagnostic_differences (gpu.compiler.tests.test_wasm_framing.TestGpuFramingDiagnosticsAndInputRange.test_F08_cpu_gpu_valid_input_range_and_diagnostic_differences) ... ok
+test_F01_complete_module_is_written_on_gpu_without_cpu_assembler (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F01_complete_module_is_written_on_gpu_without_cpu_assembler) ... ok
+test_F02_body_length_and_code_payload_uleb_127_128_boundaries (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F02_body_length_and_code_payload_uleb_127_128_boundaries) ... ok
+test_F03_export_name_length_uleb_and_export_payload_boundaries (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F03_export_name_length_uleb_and_export_payload_boundaries) ... ok
+test_F04_function_section_and_export_index_boundaries_126_to_129 (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F04_function_section_and_export_index_boundaries_126_to_129) ... ok
+test_F05_memory_export_detection_any_position_and_unaligned_names (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F05_memory_export_detection_any_position_and_unaligned_names) ... ok
+test_F06_u32_literal_boundaries_through_framed_module (gpu.compiler.tests.test_wasm_framing.TestGpuModuleFraming.test_F06_u32_literal_boundaries_through_framed_module) ... ok
 test_W03_contract_and_mixed_expressions_match_reference (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W03_contract_and_mixed_expressions_match_reference) ... ok
 test_W04_rules_drive_semantic_to_opcode_lowering (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W04_rules_drive_semantic_to_opcode_lowering) ... ok
 test_W05_multi_function_offsets_restart_per_function (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W05_multi_function_offsets_restart_per_function) ... ok
@@ -87,8 +95,8 @@ test_W15_unsupported_semantic_is_reported_not_silently_lowered (gpu.compiler.tes
 test_W16_analyze_detailed_opt_in_keeps_default_shape (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W16_analyze_detailed_opt_in_keeps_default_shape) ... ok
 
 ----------------------------------------------------------------------
-Ran 86 tests in 28.363s
+Ran 94 tests in 32.729s
 
 OK
 
-gpu.compiler: PASS (exit 0, 28.505s)
+gpu.compiler: PASS (exit 0, 32.879s)
