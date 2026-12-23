@@ -54,7 +54,8 @@
 
 ## CI（GitHub Actions）
 
-- 最終到達 SHA と Run は push 後に記録する。CPU 必須ジョブは Draft 12 独立 QA の D 群、ReturnPaths.lean、既存の全 CPU 回帰・Stage・配布・適合・変異を含む。任意の GPU ジョブは A/M2/M3/R を実行するが、GitHub 上では self-hosted GPU runner 未接続のため skipped であり成功に含めない。実 GPU の PASS は上記ローカル実測を正とする。
+- 実装到達 SHA `a05215583c6dff71cd2602537f81a87d6dca41fd` を `git push origin HEAD:main` で main に送り、`git ls-remote origin refs/heads/main` で一致を確認した。Run [51357544581](https://github.com/f4ah6o/fool-lang/actions/runs/51357544581) を `gh run watch` で完了まで追跡し、**CPU required (no GPU): success**、任意の **Optional real GPU hardware: skipped** を確認した。CPU 必須ジョブは Draft 12 独立 QA の D 群、ReturnPaths.lean、既存の全 CPU 回帰・Stage・配布・適合・変異を含んで成功した。skipped は成功に含めない。実 GPU の A/M2/M3/R PASS は上記ローカル実測（Apple M4 / Metal）を正とする。
+- 本 STATUS の CI 節を更新する文書のみの後続コミットの Run も完了まで追跡する。
 
 
 ---
