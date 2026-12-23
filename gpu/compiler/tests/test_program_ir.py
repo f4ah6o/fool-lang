@@ -491,5 +491,178 @@ class ProgramIrGpu(unittest.TestCase):
         self.assert_stage2_agrees(src, plan)
 
 
+    # ------------------------------------------------------------------ Draft 13: scopes / binding stack
+    def test_draft13_six_counterexamples(self) -> None:
+        # (source, expected status, expected code/byte, expected value of f(0/1/4))
+        cases = [
+            ("fn f(x:u32)->u32 { if x == 1 { let y:u32 = 42 } return y }", "rejected", ("E0003", 55), None),
+            ("fn f(x:u32)->u32 { let y:u32 = 10 if x == 1 { let y:u32 = 20 } return y }", "ok", None, (10, 10, 10)),
+            ("fn f(x:u32)->u32 { for i in 0..x { } return i }", "rejected", ("E0003", 44), None),
+            ("fn f(x:u32)->u32 { for i in 0..x { } for i in 0..x { } return x }", "ok", None, (0, 1, 4)),
+            ("fn f(x:u32)->u32 { if x == 0 { let t:u32 = 1 } else { let t:u32 = 2 } return x }", "ok", None, (0, 1, 4)),
+            ("fn f(x:u32)->u32 { let n:u32 = 0 for i in 0..x { let t:u32 = i n = n + t } return n }", "ok", None, (0, 0, 6)),
+        ]
+        import importlib as _il
+        pw = _il.import_module("gpu.compiler.program_wasm")
+        from seed.wasm import run_calls
+        for src, status, err, values in cases:
+            with self.subTest(src=src):
+                plan = program_ir(src, self.rules)
+                self.assertEqual(plan["status"], status, (src, plan.get("diagnostics")))
+                ref = stage2(src)
+                if ref is not None and ref["status"] == 2:
+                    self.assertEqual(status, "rejected", src)
+                if status == "rejected":
+                    self.assertEqual(plan["functions"], [])
+                    code, pos = err
+                    d = [d for d in plan["diagnostics"] if d["code"] == code]
+                    self.assertTrue(d, plan["diagnostics"])
+                    self.assertEqual(d[0]["start"], pos, plan["diagnostics"])
+                else:
+                    self.assertEqual(plan["diagnostics"], [])
+                    enc = pw.encode_program_gpu(plan, engine=self.engine)
+                    self.assertEqual(enc["status"], "ok", enc.get("unsupported_instructions"))
+                    got = run_calls(enc["module"], [{"export": "f", "args": [x]} for x in (0, 1, 4)])
+                    self.assertEqual(tuple(got), values)
+
+    def test_draft13_scope_lifetimes_and_duplicates(self) -> None:
+        # inner let is dead after the arm; shadowing in the same scope is E0005;
+        # consecutive loops and an outer variable in the loop bounds work.
+        src = ("fn f(x:u32)->u32 { let n:u32 = 0 }" if False else
+               "fn f(x:u32)->u32 { let y:u32 = 5 for i in 0..y { let t:u32 = i } "
+               "for i in 0..y { let t:u32 = i } return y }")
+        plan = self.ok(src)
+        f = plan["functions"][0]
+        # all emitted local indices stay below local_count
+        for ins in f["instructions"]:
+            if ins["op"] in (0x20, 0x21, 0x22):
+                self.assertLess(ins["imm"], f["local_count"], ins)
+        self.assertGreaterEqual(f["local_count"], 1 + 1 + 1 + 1)  # x, y, i, hidden temp
+        # duplicate let in the same scope is E0005 at the second name
+        dup = "fn f() -> u32 { let x: u32 = 1 let x: u32 = 2 return x }\n"
+        p = self.rejected(dup, "E0005")
+        d = [d for d in p["diagnostics"] if d["code"] == "E0005"][0]
+        self.assertEqual(dup.encode()[d["start"]:d["end"]], b"x")
+        # an inner for may shadow an outer loop variable (CPU Stage2 accepts it)
+        self.ok("fn f(x:u32)->u32 { for i in 0..x { for i in 0..x { } } return 0 }\n")
+        # a loop variable is not visible in the loop bounds (bounds evaluate in the enclosing env)
+        p = program_ir("fn f(x:u32)->u32 { let i:u32 = 3 for i in 0..i { } return i }\n", self.rules)
+        self.assertEqual(p["status"], "ok", p.get("diagnostics"))
+
+    # ------------------------------------------------------------------ Draft 13: bool types / ABI
+    def test_draft13_bool_params_returns_calls(self) -> None:
+        src = ("fn g(c:u32)->bool{ return c<48 }\n"
+               "fn h(b:bool, a:u32)->bool { return b == (a == 1) }\n"
+               "fn f(x:u32)->u32 { if g(x) { return 1 } return 2 }\n")
+        plan = self.ok(src)
+        g, h, f = plan["functions"]
+        self.assertEqual((g["return_type"], h["return_type"], f["return_type"]), ("bool", "bool", "u32"))
+        self.assertEqual((g["param_count"], g["logical_param_count"], g["param_types"]), (1, 1, ["u32"]))
+        self.assertEqual((h["param_count"], h["logical_param_count"], h["param_types"]), (2, 2, ["bool", "u32"]))
+        self.assertEqual(f["calls"], [0])
+        self.assertEqual(h["calls"], [])
+        import importlib as _il
+        pw = _il.import_module("gpu.compiler.program_wasm")
+        from seed.wasm import run_calls
+        enc = pw.encode_program_gpu(plan, engine=self.engine)
+        self.assertEqual(enc["status"], "ok", enc.get("unsupported_instructions"))
+        mod = enc["module"]
+        self.assertEqual(run_calls(mod, [{"export": "g", "args": [47]}, {"export": "g", "args": [48]}]), [1, 0])
+        self.assertEqual(run_calls(mod, [{"export": "f", "args": [0]}, {"export": "f", "args": [100]}]), [1, 2])
+        self.assertEqual(run_calls(mod, [{"export": "h", "args": [1, 1]}, {"export": "h", "args": [0, 1]}]), [1, 0])
+        # type mismatches: bool used as u32 and vice versa
+        self.rejected("fn f(b:bool)->u32 { return b + 1 }\n", "E0002")
+        self.rejected("fn f(x:u32)->bool { return x }\n", "E0002")
+        self.rejected("fn g(c:u32)->bool{return c<48} fn f(x:u32)->u32{ return g(x) }\n", "E0002")
+        self.rejected("fn f(x:u32)->bool{ if x { return true } return false }\n", "E0002")
+
+    # ------------------------------------------------------------------ Draft 13: [u32] arrays, len, index
+    def test_draft13_array_params_len_and_index(self) -> None:
+        src = ("fn at(s:[u32], i:u32)->u32 { return s[i] }\n"
+               "fn n(s:[u32])->u32 { return len(s) }\n"
+               "fn pick(s:[u32], i:u32, f:bool)->u32 { if f { return s[i] } return len(s) }\n")
+        plan = self.ok(src)
+        at, n, pick = plan["functions"]
+        self.assertEqual((at["param_count"], at["logical_param_count"], at["param_types"]),
+                         (3, 2, ["[u32]", "u32"]))
+        self.assertEqual((n["param_count"], n["logical_param_count"], n["param_types"]), (2, 1, ["[u32]"]))
+        self.assertEqual((pick["param_count"], pick["logical_param_count"], pick["param_types"]),
+                         (4, 3, ["[u32]", "u32", "bool"]))
+        self.assertEqual(at["param_names"], ["s", "i"])
+        self.assertEqual(pick["param_names"], ["s", "i", "f"])
+        for fn in (at, n, pick):
+            for ins in fn["instructions"]:
+                if ins["op"] in (0x20, 0x21, 0x22):
+                    self.assertLess(ins["imm"], fn["local_count"], ins)
+        # at emits: bounds check (local.get i, local.get len, i32.ge_u, if, unreachable, end) then load
+        ins = at["instructions"]
+        ops_ = ops(ins)
+        self.assertIn(0x4F, ops_)  # unsigned >=
+        self.assertIn(0x04, ops_)
+        self.assertIn(0x28, ops_)  # i32.load
+        k = ops_.index(0x28)
+        self.assertEqual((ins[k]["op"], ins[k]["imm"]), (0x28, 0))
+        import importlib as _il
+        pw = _il.import_module("gpu.compiler.program_wasm")
+        from seed.wasm import run_calls
+        enc = pw.encode_program_gpu(plan, engine=self.engine)
+        self.assertEqual(enc["status"], "ok", enc.get("unsupported_instructions"))
+        mod = enc["module"]
+        data = [10, 20, 30, 40, 50]
+        mem = {"offset": 256, "u32": data}
+        self.assertEqual(run_calls(mod, [{"export": "at", "args": [256, 5, 0]}, {"export": "at", "args": [256, 5, 4]}], memory=mem), [10, 50])
+        self.assertEqual(run_calls(mod, [{"export": "n", "args": [256, 5]}], memory=mem), [5])
+        self.assertEqual(run_calls(mod, [{"export": "pick", "args": [256, 5, 1, 1]}], memory=mem), [20])
+        self.assertEqual(run_calls(mod, [{"export": "pick", "args": [256, 5, 0, 0]}], memory=mem), [5])
+        # out-of-bounds index traps (unreachable) in Node
+        from seed.wasm import WasmTrap
+        for bad in (5, 0xFFFFFFFF):
+            with self.assertRaises(WasmTrap):
+                run_calls(mod, [{"export": "at", "args": [256, 5, bad]}], memory=mem)
+        # empty array: any index traps
+        with self.assertRaises(WasmTrap):
+            run_calls(mod, [{"export": "at", "args": [256, 0, 0]}], memory=mem)
+
+    def test_draft13_mixed_calls_and_forward_refs(self) -> None:
+        src = ("fn use(a:u32, s:[u32], b:bool, i:u32)->u32 { if b { return s[i] + a } return a }\n"
+               "fn top(s:[u32], i:u32)->u32 { return use(7, s, i < len(s), i) }\n")
+        plan = self.ok(src)
+        use, top = plan["functions"]
+        self.assertEqual((use["param_count"], use["logical_param_count"]), (5, 4))
+        self.assertEqual(top["calls"], [0])
+        import importlib as _il
+        pw = _il.import_module("gpu.compiler.program_wasm") if False else _il.import_module("gpu.compiler.program_wasm")
+        from seed.wasm import run_calls
+        enc = pw.encode_program_gpu(plan, engine=self.engine)
+        self.assertEqual(enc["status"], "ok", enc.get("unsupported_instructions"))
+        mod = enc["module"]
+        mem = {"offset": 512, "u32": [1, 2, 3]}
+        self.assertEqual(run_calls(mod, [{"export": "top", "args": [512, 3, 0]}, {"export": "top", "args": [512, 3, 2]}], memory=mem), [8, 10])
+        # array passed as scalar arg is rejected
+        self.rejected("fn g(s:[u32])->u32 { return len(s) }\nfn f(s:[u32])->u32 { return g(1) }\n", "E0002")
+        # u32 passed where [u32] is expected
+        self.rejected("fn g(s:[u32])->u32 { return len(s) }\nfn f(x:u32)->u32 { return g(x) }\n", "E0002")
+
+    def test_draft13_v1_lexer_concatenation(self) -> None:
+        lex = (ROOT / "bootstrap" / "lexer.fool").read_text(encoding="utf-8")
+        src = V1 + "\n" + lex
+        plan = self.ok(src)
+        names = [f["name"] for f in plan["functions"]]
+        self.assertEqual(len(names), 16)
+        self.assertEqual(names[:8], ["op_rows", "op_at", "meaning_of", "type_rows", "type_at", "type_of", "mul32", "eval_ref"])
+        self.assertEqual(names[8:], ["digit", "letter", "word", "resume_at", "token_end", "op_index", "token_kind", "decimal"])
+        by = {f["name"]: f for f in plan["functions"]}
+        self.assertEqual(by["resume_at"]["param_count"], 3)
+        self.assertEqual(by["resume_at"]["logical_param_count"], 2)
+        self.assertEqual(by["resume_at"]["param_types"], ["[u32]", "u32"])
+        self.assertEqual(by["resume_at"]["param_names"], ["s", "i"])
+        self.assertEqual(by["decimal"]["param_types"], ["[u32]", "u32", "u32", "bool"])
+        self.assertEqual(by["decimal"]["return_type"], "u32")
+        self.assertEqual(by["digit"]["return_type"], "bool")
+        self.assertEqual(by["op_index"]["calls"], [0, 1])
+        # reserved words used as parameter names are rejected
+        self.rejected("fn f(len:u32)->u32 { return len }\n", "E0001")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

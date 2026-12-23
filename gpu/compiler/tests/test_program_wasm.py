@@ -83,6 +83,11 @@ def run_node(module: bytes, name: str, pairs: list[list[int]]) -> list[int]:
         "const [modPath,name,pairsPath]=process.argv.slice(2);"
         "const mod=new WebAssembly.Module(fs.readFileSync(modPath));"
         "const inst=new WebAssembly.Instance(mod,{});"
+        "const mem=new Uint8Array(inst.exports.memory.buffer);"
+        "new DataView(mem.buffer).setUint32(0,0x11223344,true);"
+        "new DataView(mem.buffer).setUint32(4,0x55667788,true);"
+        "new DataView(mem.buffer).setUint32(8,0x55667788,true);"
+        "new DataView(mem.buffer).setUint32(12,0x99aabbcc,true);"
         "const f=inst.exports[name];"
         "if(typeof f!=='function')throw new Error('missing export '+name);"
         "const pairs=JSON.parse(fs.readFileSync(pairsPath,'utf8'));"
@@ -111,6 +116,8 @@ def run_calls(module: bytes, calls: list[tuple[str, list[int]]]) -> list[int]:
         "const [modPath,callsPath]=process.argv.slice(2);"
         "const mod=new WebAssembly.Module(fs.readFileSync(modPath));"
         "const inst=new WebAssembly.Instance(mod,{});"
+        "const dv=new DataView(inst.exports.memory.buffer);"
+        "dv.setUint32(0,0x11223344,true);dv.setUint32(4,0x55667788,true);dv.setUint32(8,0x55667788,true);"
         "const calls=JSON.parse(fs.readFileSync(callsPath,'utf8'));"
         "const out=calls.map(([name,args])=>{const f=inst.exports[name];"
         "if(typeof f!=='function')throw new Error('missing export '+name);"
@@ -248,6 +255,48 @@ def injected_plans() -> dict[str, dict]:
                 _I(0x0B),
             ],
         }]},
+        # Draft 13: array ABI.  Five physical params: array (base, len) in
+        # slots 0/1, then idx, bias, extra: read_at = memory[base + 4*idx] +
+        # bias + extra, with an unsigned bounds check before the i32.load.
+        "load_bounds": {"functions": [{
+            "name": "read_at", "param_count": 5, "local_count": 5,
+            "instructions": [
+                _I(0x20, 2), _I(0x20, 1), _I(0x4F),      # idx >= len (unsigned)?
+                _I(0x04, 0x40), _I(0x00), _I(0x0B),      #   then trap (unreachable)
+                _I(0x20, 0),                             # base
+                _I(0x20, 2), _I(0x41, 2), _I(0x74),      # idx << 2
+                _I(0x6A),                                # addr = base + 4*idx
+                _I(0x28, 0),                             # i32.load align=2 offset=0
+                _I(0x20, 3), _I(0x6A),                   # + bias
+                _I(0x20, 4), _I(0x6A),                   # + 5th param (unused by bounds)
+                _I(0x0B),
+            ],
+        }]},
+        # Draft 13: bool ABI.  both(bool, bool) = b1 && b2 lowered with
+        # if/else to i32 0/1 (bool and u32 are both Wasm i32).
+        "bool_if": {"functions": [{
+            "name": "both", "param_count": 2, "local_count": 2,
+            "instructions": [
+                _I(0x20, 0), _I(0x04, 0x40),
+                _I(0x20, 1), _I(0x04, 0x40), _I(0x41, 1), _I(0x0F), _I(0x0B),
+                _I(0x0B), _I(0x41, 0), _I(0x0B),
+            ],
+        }]},
+        # array call ABI: caller passes (p, n) as the physical pair for [u32];
+        # callee checks idx >= len (trap with unreachable) and loads memory[p+4*idx].
+        "array_call": {"functions": [
+            {"name": "get_checked", "param_count": 3, "local_count": 3,
+             "instructions": [
+                 _I(0x20, 2), _I(0x20, 1), _I(0x4F),
+                 _I(0x04, 0x40), _I(0x00), _I(0x0B),
+                 _I(0x20, 0), _I(0x20, 2), _I(0x41, 2), _I(0x74), _I(0x6A),
+                 _I(0x28, 0), _I(0x0B),
+             ]},
+            {"name": "caller", "param_count": 3, "local_count": 3,
+             "instructions": [
+                 _I(0x20, 0), _I(0x20, 1), _I(0x20, 2), _I(0x10, 0), _I(0x0B),
+             ]},
+        ]},
     }
 
 
@@ -430,6 +479,73 @@ class TestInjectedProgramEncoder(unittest.TestCase):
         self.assertGreater(res["total_buffer_bytes"], 0)
         self.assertEqual(res["private_arrays"], {})
         self.assertTrue(any(b["label"] == "program.module" for b in res["buffers"]))
+
+    def test_i32_load_fixed_memarg(self):
+        # Draft 13: i32.load 0x28 with imm=0 encodes 28 02 00 and is a 3-byte
+        # instruction for the GPU length/offset scans.  The frontend's last
+        # opcode before this test was i32.and (0x71); the new one is checked
+        # by comparing the whole module with the independent reference.
+        plan = injected_plans()["load_bounds"]
+        result, expected = self._encode(plan)
+        self.assertIn(b"\x28\x02\x00", result["module"])
+        load_idx = next(i for i, ins in enumerate(plan["functions"][0]["instructions"])
+                        if ins["op"] == 0x28)
+        self.assertEqual(result["instructions"][load_idx],
+                         {"op": 0x28, "imm": 0, "state": 1, "length": 3})
+        self.assertEqual(result["instruction_lengths"][load_idx], 3)
+        code = [s for s in _parse_sections(result["module"]) if s[0] == 10][0]
+        # single function: code section = count(1) size locals(00) instructions
+        body_start = code[1] + 1  # after vec(F) count
+        body_start += 1 if result["module"][body_start] < 0x80 else 2  # size ULEB
+        off = body_start + 1 + result["instruction_offsets"][load_idx]  # locals 00
+        self.assertEqual(result["module"][off:off + 3], b"\x28\x02\x00")
+        # instruction byte total: 15 instructions + 2 bytes for the 3-byte load
+        # byte total is 2 per control op + 3 for the load, not the instruction count
+        self.assertEqual(result["body_totals"], [27])
+        # bounds: index < len -> load; index >= len -> WebAssembly trap.
+        self.assertEqual(
+            run_node(result["module"], "read_at",
+                     [[0, 2, 0, 7, 0], [0, 2, 1, 7, 0], [8, 3, 2, 100, 5], [8, 3, 0, 0, 0xFFFFFFFF]]),
+            # read_at(base=8, len=3, idx=2, ...) loads memory[8 + 4*2 = 16] = 0 (word 3 at
+            # offset 12 is not reached); idx 0 loads memory[8] = 0x55667788.
+            [0x11223344 + 7, 0x55667788 + 7, 100 + 5, (0x55667788 + 0xFFFFFFFF) & 0xFFFFFFFF],
+        )
+        # each out-of-range index traps in its own Node process
+        for trap_args in ([0, 0, 0, 0, 0], [0, 2, 2, 0, 0], [0, 2, 0xFFFFFFFF, 0, 0], [8, 3, 3, 0, 0]):
+            with self.subTest(trap=trap_args):
+                with self.assertRaises(RuntimeError):
+                    run_node(result["module"], "read_at", [trap_args])
+        # array call ABI: caller(p, len, idx) -> get_checked(p, len, idx).
+        plan2 = injected_plans()["array_call"]
+        r2, _ = self._encode(plan2)
+        self.assertEqual(run_calls(r2["module"], [("caller", [0, 2, 1]), ("get_checked", [8, 3, 0])]),
+                         [0x55667788, 0x55667788])
+        # i32.load with a non-zero u32 immediate is unsupported, never
+        # silently rewritten to memarg 0.  A negative immediate is rejected
+        # earlier by the host's u32 plan packing (ValueError).
+        eng = get_engine(RULES)
+        for bad_imm in (1, 0xFFFFFFFF):
+            with self.subTest(imm=bad_imm):
+                bad = {"functions": [{"name": "b", "param_count": 1, "local_count": 1,
+                                      "instructions": [_I(0x41, 0), _I(0x28, bad_imm), _I(0x0B)]}]}
+                r = pw.encode_program_gpu(bad, engine=eng)
+                self.assertEqual(r["status"], "unsupported")
+                self.assertIsNone(r["module"])
+                self.assertEqual(r["unsupported_instructions"],
+                                 [{"function": 0, "index": 1, "op": 0x28, "imm": bad_imm, "state": pw.ST_BAD_MEMARG}])
+                self.assertEqual(r["instructions"][1]["length"], 0)
+                with self.assertRaises(ValueError):
+                    pw.program_reference_module(bad)
+        with self.assertRaises(ValueError):
+            pw.encode_program_gpu(
+                {"functions": [{"name": "b", "param_count": 1, "local_count": 1,
+                                "instructions": [_I(0x41, 0), _I(0x28, -1), _I(0x0B)]}]},
+                engine=eng,
+            )
+
+    def test_bool_if_abi(self):
+        result, _ = self._encode(injected_plans()["bool_if"])
+        self.assertEqual(run_node(result["module"], "both", [[1, 1], [1, 0], [0, 1], [0, 0]]), [1, 0, 0, 0])
 
 
 def _uleb(value: int) -> bytes:

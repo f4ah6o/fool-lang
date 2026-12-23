@@ -65,7 +65,7 @@ MAX_FUNCTIONS = 2048          # declarations per document (over-limit -> E0005)
 MAX_PARAMS = 32               # u32 parameters per function
 MAX_NAME_BYTES = 255          # function / parameter name bytes
 INITIAL_INSTR_CAP = 16384     # instruction pairs per function before re-dispatch
-_MAX_INSTRUCTIONS = 16384     # per-function emission capacity of the kernel
+_MAX_INSTRUCTIONS = 4096      # per-function emission capacity (matches WGSL MAX_OUT)
 _MAX_LOCALS = 128            # per-function private local table (kernel private array)
 _MAX_FRAMES = 64             # block/frame stack depth (kernel private array)
 _MAX_NODES = 256              # expression nodes per parsed expression (private array)
@@ -76,6 +76,8 @@ _ROW_WORDS = (MAX_FUNCTIONS + 31) // 32
 # Diagnostic codes as numbers on the GPU, strings in the JSON plan.
 _DIAG_CODES = {1: "E0001", 2: "E0002", 3: "E0003", 4: "E0004", 5: "E0005",
                6: "E0006", 7: "E0007"}
+# Source type IDs (bool=1, u32=2; both are Wasm i32 physically).
+_TYPE_NAMES = {1: "bool", 2: "u32", 3: "[u32]"}
 
 # Declaration record: MAX_FUNCTIONS x 8 words.
 #   0 name_tok  1 name_start  2 name_end  3 param_count
@@ -169,6 +171,9 @@ fn is_colon(i: u32) -> bool { return is_sym(i, 58u); }
 fn is_comma(i: u32) -> bool { return is_sym(i, 44u); }
 fn is_assign(i: u32) -> bool { return is_sym(i, 61u); }
 fn is_dotdot(i: u32) -> bool { return is_pair(i, 46u, 46u); }
+// '[' and ']' are tokenizer "unknown" bytes (kind 4), not kind 3 symbols.
+fn is_lbrack(i: u32) -> bool { return i < T && (tok_kind[i] == 3u || tok_kind[i] == 4u) && tok_end[i] - tok_start[i] == 1u && src[tok_start[i]] == 91u; }
+fn is_rbrack(i: u32) -> bool { return i < T && (tok_kind[i] == 3u || tok_kind[i] == 4u) && tok_end[i] - tok_start[i] == 1u && src[tok_start[i]] == 93u; }
 fn is_arrow(i: u32) -> bool { return is_pair(i, 45u, 62u); }
 fn is_stmt_start(i: u32) -> bool { return kw(i, 2u) || kw(i, 3u) || kw(i, 4u) || kw(i, 5u) || kw(i, 7u); }
 fn tstart(i: u32) -> u32 { if (i < T) { return tok_start[i]; } return L; }
@@ -212,8 +217,30 @@ _WGSL_DECL = _WGSL_COMMON + r"""
 @group(0) @binding(7) var<storage, read> f_start: array<u32>;
 @group(0) @binding(8) var<storage, read> f_end: array<u32>;
 @group(0) @binding(9) var<storage, read_write> decl: array<u32>;       // MAX_FUNCTIONS x 8
-@group(0) @binding(10) var<storage, read_write> params: array<u32>;   // MAX_FUNCTIONS x 32 token ids
+@group(0) @binding(10) var<storage, read_write> params: array<u32>;   // MAX_FUNCTIONS x 32 logical parameter name tokens
 @group(0) @binding(11) var<storage, read_write> body_bounds: array<u32>; // F x 2 token ids
+@group(0) @binding(12) var<storage, read_write> dsig: array<u32>;     // MAX_FUNCTIONS x 8: 0..31 phys/array bits, 32..63 logical types, 64 return type
+
+// Header type of a logical parameter starting at token p (after its name):
+// u32 | bool | [u32].  Returns 1 u32, 2 bool, 3 array, 0 syntax error;
+// *end receives the next token after the type.
+fn parse_ptype(p: u32, re: u32, endp: ptr<function, u32>) -> u32 {
+  if (p >= re) { return 0u; }
+  // Type IDs match the frontend TY_* constants: 1 bool, 2 u32, 3 array.
+  if (kw(p, 8u)) { *endp = p + 1u; return 2u; }
+  if (kw(p, 9u)) { *endp = p + 1u; return 1u; }
+  if (is_lbrack(p) && p + 3u < re && kw(p + 1u, 8u) && is_rbrack(p + 2u)) {
+    *endp = p + 3u;
+    return 3u;
+  }
+  return 0u;
+}
+fn parse_rtype(p: u32, re: u32, endp: ptr<function, u32>) -> u32 {
+  if (p >= re) { return 0u; }
+  if (kw(p, 8u)) { *endp = p + 1u; return 2u; }
+  if (kw(p, 9u)) { *endp = p + 1u; return 1u; }
+  return 0u;
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -224,6 +251,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let rs = f_start[f];
   let re = f_end[f];
   let d = f * 8u;
+  let sb = f * 8u;
   var name_tok = 0xffffffffu;
   var nparams = 0u;
   var body_l = 0xffffffffu;
@@ -231,7 +259,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var err = 0u;
   var es = tstart(rs);
   var ee = es;
-  // fn NAME ( params ) -> u32 {
+  var phys = 0u;
+  var arrbits = 0u;
+  var logty = 0u;
+  var logty_hi = 0u;
+  var retty = 0u;
+  // fn NAME ( params ) -> type {
   var p = rs;
   if (p >= re || !kw(p, 1u)) {
     err = 1u; es = tstart(p); ee = es;
@@ -256,16 +289,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (!(p < re && is_ident(p))) { err = 1u; es = tstart(p); ee = es; break; }
         if (tok_end[p] - tok_start[p] > 255u) { err = 1u; es = tok_start[p]; ee = tok_end[p]; break; }
         if (p + 1u >= re || !is_colon(p + 1u)) { err = 1u; es = tstart(p + 1u); ee = es; break; }
-        if (p + 2u >= re || !kw(p + 2u, 8u)) {
-          if (p + 2u < re && kw(p + 2u, 9u)) { err = 7u; es = tok_start[p + 2u]; ee = tok_end[p + 2u]; }
-          else { err = 1u; es = tstart(p + 2u); ee = es; }
-          break;
-        }
+        var tend = p;
+        let pty = parse_ptype(p + 2u, re, &tend);
+        if (pty == 0u) { err = 1u; es = tstart(p + 2u); ee = es; break; }
         if (nparams >= 32u) { err = 1u; es = tok_start[p]; ee = tok_end[p]; break; }
-        // parameter k of function f lives at params[f * 32 + k]
         params[f * 32u + nparams] = p;
+        if (pty == 3u) {
+          arrbits |= (1u << nparams);
+          if (nparams < 16u) { logty |= (3u << (nparams * 2u)); }
+          else { logty_hi |= (3u << ((nparams - 16u) * 2u)); }
+          phys += 2u;
+        } else {
+          if (nparams < 16u) { logty |= (pty << (nparams * 2u)); }
+          else { logty_hi |= (pty << ((nparams - 16u) * 2u)); }
+          phys += 1u;
+        }
         nparams += 1u;
-        p += 3u;
+        p = tend;
         if (p < re && is_comma(p)) { p += 1u; continue; }
         if (p < re && is_rparen(p)) { p += 1u; break; }
         err = 1u; es = tstart(p); ee = es; break;
@@ -277,9 +317,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     else { err = 1u; es = tstart(p); ee = es; }
   }
   if (err == 0u) {
-    if (p < re && kw(p, 8u)) { p += 1u; }
-    else if (p < re && kw(p, 9u)) { err = 7u; es = tok_start[p]; ee = tok_end[p]; }
-    else { err = 1u; es = tstart(p); ee = es; }
+    var tend = p;
+    retty = parse_rtype(p, re, &tend);
+    if (retty == 0u) { err = 1u; es = tstart(p); ee = es; }
+    else { p = tend; }
   }
   if (err == 0u) {
     if (p < re && is_lbrace(p)) { body_l = p; p += 1u; }
@@ -301,11 +342,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     decl[d + 1u] = 0u;
     decl[d + 2u] = 0u;
   }
-  decl[d + 3u] = nparams;
+  decl[d + 3u] = phys;      // physical Wasm i32 parameter count
   decl[d + 4u] = err;
   decl[d + 5u] = es;
   decl[d + 6u] = ee;
-  decl[d + 7u] = 0u;
+  decl[d + 7u] = nparams;   // logical parameter count
+  dsig[sb + 0u] = arrbits;
+  dsig[sb + 1u] = logty;
+  dsig[sb + 2u] = retty;
+  dsig[sb + 3u] = logty_hi;
   body_bounds[f * 2u] = body_l;
   body_bounds[f * 2u + 1u] = body_r;
 }
@@ -331,14 +376,19 @@ fn call_arity(lp: u32, lim: u32) -> u32 {
   if (lp + 1u >= lim) { return 0u; }
   if (is_rparen(lp + 1u)) { return 0u; }
   var depth = 0u;
+  var bdepth = 0u;
   var n = 1u;
-  for (var j = lp + 1u; j < lim; j += 1u) {
+  var j = lp + 1u;
+  var done = false;
+  while (!done && j < lim) {
     if (is_lparen(j)) { depth += 1u; }
+    if (is_lbrack(j)) { bdepth += 1u; }
+    if (is_rbrack(j)) { if (bdepth > 0u) { bdepth -= 1u; } }
     if (is_rparen(j)) {
-      if (depth == 0u) { return n; }
-      depth -= 1u;
+      if (depth == 0u) { done = true; } else { depth -= 1u; }
     }
-    if (is_comma(j) && depth == 0u) { n += 1u; }
+    if (!done && is_comma(j) && depth == 0u && bdepth == 0u) { n += 1u; }
+    j += 1u;
   }
   return n;
 }
@@ -360,11 +410,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bs = body_bounds[f * 2u];
   let be = body_bounds[f * 2u + 1u];
   if (bs == 0xffffffffu || be == 0xffffffffu || bs >= be) { return; }
-  let base = f * 32u;
+  let base = f * 128u;
   var cc = 0u;
-  for (var i = bs + 1u; i < be; i += 1u) {
-    if (tok_kind[i] == 1u && !is_reserved(i) && i + 1u < be && is_lparen(i + 1u)) {
-      if (cc >= 32u) {
+  for (var i = bs + 1u; i < body_bounds[f * 2u + 1u]; i += 1u) {
+    let be = body_bounds[f * 2u + 1u];
+    let is_len_builtin = (tok_end[i] - tok_start[i] == 3u) && src[tok_start[i]] == 108u && src[tok_start[i] + 1u] == 101u && src[tok_start[i] + 2u] == 110u;
+    if (tok_kind[i] == 1u && !is_reserved(i) && !is_len_builtin && i + 1u < be && is_lparen(i + 1u)) {
+      if (cc >= 128u) {
         if (gresult[r + 0u] == 0u) {
           gresult[r + 0u] = 7u; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
         }
@@ -382,7 +434,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         continue;
       }
       let gd = g * 8u;
-      let want = decl[gd + 3u];
+      let want = decl[gd + 7u];
       let have = call_arity(i + 1u, be);
       if (have != want) {
         if (gresult[r + 0u] == 0u) {
@@ -397,6 +449,26 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   gresult[r + 3u] = cc;
+}
+"""
+
+# --------------------------------------------------------------------------- parameter type token kernel
+# Per token: 1 bool, 2 u32, 3 [u32] (array base), 4 array length, 0 other
+# (1/2 match the frontend TY_BOOL/TY_U32 constants).
+_WGSL_PTOK = _WGSL_COMMON + r"""
+@group(0) @binding(7) var<storage, read_write> ptok: array<u32>;  // T
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  T = gmeta[0];
+  L = gmeta[2];
+  if (i >= T) { return; }
+  var r = 0u;
+  if (kw(i, 8u)) { r = 2u; }
+  else if (kw(i, 9u)) { r = 1u; }
+  else if (is_lbrack(i) && i + 2u < T && kw(i + 1u, 8u) && is_rbrack(i + 2u)) { r = 3u; }
+  ptok[i] = r;
 }
 """
 
@@ -484,6 +556,8 @@ _WGSL_FRONT = _WGSL_COMMON + r"""
 @group(0) @binding(18) var<storage, read_write> cframes: array<u32>; // F x MAX_CF x 6
 @group(0) @binding(19) var<storage, read_write> ebase: array<u32>;  // F x 12
 @group(0) @binding(20) var<storage, read> fact: array<u32>;        // F: 1 = this kernel handles f
+@group(0) @binding(21) var<storage, read> ptok: array<u32>;        // T: 1 u32, 2 bool, 3 array base, 4 array length
+@group(0) @binding(22) var<storage, read> dsig: array<u32>;        // MAX_FUNCTIONS x 8: 0..31 phys/array bits, 32..63 logical types, 64 return
 
 const MAX_LOCALS: u32 = 128u;
 const MAX_FRAMES: u32 = 64u;
@@ -499,12 +573,21 @@ const ERRC: u32 = 0u;
 const ERRS: u32 = 1u;
 const ERRE: u32 = 2u;
 const TY: u32 = 3u;
+const TY_BOOL: u32 = 1u;
+const TY_U32: u32 = 2u;
+const TY_ARRAY: u32 = 3u;
 
 // fstate per function:
 //  0 pos, 1 re, 2 err_code, 3 err_start, 4 err_end, 5 ret_seen, 6 hidden_max,
 //  7 out_n, 8 nlocals, 9 scope_depth, 10 depth_now, 11 eftop, 12 cf_top,
 // 13 nnodes, 14 vtop, 15 xstart, 16 pending, 17 tok, 18 ivar, 19 li,
 // 20 ftok, 21 done, 22 iidx, 23 name_tok
+// locals[k] (5 words): 0 name token, 1 kind (0 = named binding, 1 = hidden
+// loop bound temp), 2 type (1 bool, 2 u32, 3 [u32] base, 4 [u32] length),
+// 3 read-only flag, 4 scope depth.  Named bindings are active only while
+// their scope depth is <= the current scope depth (scopes close by restoring
+// the depth, so a closed binding is never found again); hidden temps are
+// never returned by a name lookup.  Physical Wasm local index == k.
 var<private> FS: u32;
 var<private> EB: u32;
 var<private> fid: u32;
@@ -602,15 +685,26 @@ fn bin_ty(i: u32, lt: u32, rt: u32) -> u32 {
   if (op == 0u) { return 0u; }
   let m = meaning_of(i);
   if (m == 3u || m == 4u) {
-    if ((lt == 1u || lt == 2u) && lt == rt) { return 2u; }
+    // == / != : both operands same type (u32 or bool), result bool
+    if ((lt == TY_U32 || lt == TY_BOOL) && lt == rt) { return TY_BOOL; }
     return 0u;
   }
-  if ((m >= 5u && m <= 8u) || (m >= 11u && m <= 13u)) {
-    if (lt == 1u && rt == 1u) { return 1u; }
+  if (m >= 5u && m <= 8u) {
+    // ordered comparisons (< <= > >=) take u32 and return bool
+    if (lt == TY_U32 && rt == TY_U32) { return TY_BOOL; }
     return 0u;
   }
-  if (lt != 1u || rt != 1u) { return 0u; }
-  return type_lookup(m, lt, rt);
+  if (m >= 11u && m <= 13u) {
+    // bit ops (&, |, ^) take u32 and return u32
+    if (lt == TY_U32 && rt == TY_U32) { return TY_U32; }
+    return 0u;
+  }
+  if (lt != TY_U32 || rt != TY_U32) { return 0u; }
+  // The uploaded rules type table uses legacy IDs 1=u32, 2=bool.
+  let tr = type_lookup(m, 1u, 1u);
+  if (tr == 1u) { return TY_U32; }
+  if (tr == 2u) { return TY_BOOL; }
+  return 0u;
 }
 
 // ---- storage accessors ------------------------------------------------------
@@ -620,43 +714,57 @@ fn node_base() -> u32 { return fid * MAX_NODES * 5u; }
 fn val_base() -> u32 { return fid * MAX_VAL; }
 fn ef_base_arr() -> u32 { return fid * MAX_EF; }
 fn cf_base() -> u32 { return fid * MAX_CF * 6u; }
-fn add_local(s: u32, e: u32, ty: u32, ro: u32) -> u32 {
+fn add_local(s: u32, ty: u32, ro: u32, hidden: u32) -> u32 {
   let n = fstate[FS + 8u];
   if (n >= MAX_LOCALS) { return SENT; }
   let lb = local_base() + n * 5u;
-  locals[lb + 0u] = s; locals[lb + 1u] = e; locals[lb + 2u] = ty;
+  locals[lb + 0u] = s; locals[lb + 1u] = hidden; locals[lb + 2u] = ty;
   locals[lb + 3u] = ro; locals[lb + 4u] = fstate[FS + 9u];
   fstate[FS + 8u] = n + 1u;
   return n;
 }
 fn local_start(k: u32) -> u32 { return locals[local_base() + k * 5u]; }
+fn local_hidden(k: u32) -> u32 { return locals[local_base() + k * 5u + 1u]; }
 fn local_ty(k: u32) -> u32 { return locals[local_base() + k * 5u + 2u]; }
 fn local_ro(k: u32) -> u32 { return locals[local_base() + k * 5u + 3u]; }
 fn local_scope(k: u32) -> u32 { return locals[local_base() + k * 5u + 4u]; }
+// Innermost active named binding (physical slot).  Parameters (depth 0) are
+// active at every scope depth; an inner binding of the same name shadows an
+// outer one.  Hidden temps are never name-addressable.
 fn find_local(i: u32) -> u32 {
-  var k = fstate[FS + 8u];
-  loop {
-    if (k == 0u) { return SENT; }
+  let n = fstate[FS + 8u];
+  let sd = fstate[FS + 9u];
+  var k = n;
+  var found = SENT;
+  var done = false;
+  while (!done && k > 0u) {
     k -= 1u;
-    if (same_name(i, local_start(k))) { return k; }
+    if (local_hidden(k) == 0u) {
+      if (local_scope(k) <= sd) {
+        if (same_name(i, local_start(k))) { found = k; done = true; }
+      }
+    }
   }
-  return SENT;
+  return found;
 }
+// Duplicate binding in the current scope (params and the function body are
+// both depth 0).
 fn current_has(name_tok: u32) -> bool {
   let n = fstate[FS + 8u];
+  let sd = fstate[FS + 9u];
   for (var k = 0u; k < n; k += 1u) {
-    if (local_scope(k) == fstate[FS + 9u] && same_name(name_tok, local_start(k))) { return true; }
+    if (local_hidden(k) == 0u && local_scope(k) == sd && same_name(name_tok, local_start(k))) { return true; }
   }
   return false;
 }
-fn pop_scope() {
-  loop {
-    let n = fstate[FS + 8u];
-    if (n == 0u) { break; }
-    if (local_scope(n - 1u) != fstate[FS + 9u]) { break; }
-    fstate[FS + 8u] = n - 1u;
-  }
-  if (fstate[FS + 9u] > 0u) { fstate[FS + 9u] -= 1u; }
+// Allocate a hidden, never name-addressable loop bound temp; returns SENT on
+// overflow.  It stays out of the binding lookup but is counted in nlocals so
+// every emitted local index stays below the final local_count.
+fn alloc_temp() -> u32 {
+  let t = add_local(0u, TY_U32, 1u, 1u);
+  if (t == SENT) { return SENT; }
+  if (t > fstate[FS + 6u]) { fstate[FS + 6u] = t; }
+  return t;
 }
 fn push_frame(kind: u32, base: u32) -> bool {
   let d = fstate[FS + 10u];
@@ -679,18 +787,20 @@ fn find_decl(name_tok: u32) -> u32 {
   return SENT;
 }
 
-// ---- expression parser (kind 2) ---------------------------------------------
-// ---- expression parser (kind 2) ---------------------------------------------
+// ---- expression parser --------------------------------------------------------
 // A small single-pass parser: operands are values on a stack, binary
 // operators are applied with the rules-driven precedence via a compact
 // operator stack.  Calls are primary expressions; arguments are parsed as
 // full expressions on the same stacks, bounded by the call frame's bases.
-fn push_node(ty: u32, is_lit: u32, v: u32, op: u32, imm: u32) -> bool {
+// nodes[n] (5 words): 0 type (1 bool, 2 u32), 1 kind (0 local.get, 1 const,
+// 2 binary op, 3 call, 4 len, 5 index), 2 value (slot / literal / imm),
+// 3 op (binary opcode, or 0), 4 extra (base local slot for len/index).
+fn push_node(ty: u32, kind: u32, v: u32, op: u32, imm: u32) -> bool {
   let nn = fstate[FS + 13u];
   let vt = fstate[FS + 14u];
   if (nn >= MAX_NODES || vt >= MAX_VAL) { return fail(1u, tstart(fpos()), tstart(fpos())); }
   let nb = node_base() + nn * 5u;
-  nodes[nb + 0u] = ty; nodes[nb + 1u] = is_lit; nodes[nb + 2u] = v;
+  nodes[nb + 0u] = ty; nodes[nb + 1u] = kind; nodes[nb + 2u] = v;
   nodes[nb + 3u] = op; nodes[nb + 4u] = imm;
   val[val_base() + vt] = nn;
   fstate[FS + 14u] = vt + 1u;
@@ -705,7 +815,8 @@ fn push_ef(entry: u32) -> bool {
   return true;
 }
 fn ef_top() -> u32 { let t = fstate[FS + 11u]; if (t == 0u) { return 0u; } return ef[ef_base_arr() + t - 1u]; }
-fn is_paren_entry(e: u32) -> bool { return (e & 0x80000000u) != 0u; }
+fn is_paren_entry(e: u32) -> bool { return (e & 0xc0000000u) == 0x80000000u; }
+fn is_brack_entry(e: u32) -> bool { return (e & 0x40000000u) != 0u; }
 fn reduce_top() -> bool {
   let t = fstate[FS + 11u];
   let e = ef[ef_base_arr() + t - 1u];
@@ -719,17 +830,28 @@ fn reduce_top() -> bool {
   let ty = bin_ty(op_tok, lty, rty);
   if (ty == 0u) { return fail(2u, tstart(op_tok), tend(op_tok)); }
   fstate[FS + 14u] = vt - 2u;
-  return push_node(ty, 0u, 0u, bin_op(op_tok), 0u);
+  return push_node(ty, 2u, 0u, bin_op(op_tok), 0u);
 }
 fn expr_start(i: u32) -> bool {
   let r = fre();
-  return i < r && (tok_kind[i] == 2u || (tok_kind[i] == 1u && !is_reserved(i)) || is_lparen(i));
+  if (i >= r) { return false; }
+  if (tok_kind[i] == 2u || is_lparen(i)) { return true; }
+  if (tok_kind[i] == 1u) {
+    if (kw(i, 10u) || kw(i, 11u)) { return true; }   // true / false literals
+    if (!is_reserved(i)) { return true; }
+  }
+  return false;
 }
 
 fn tk(i: u32) -> u32 { return tok_kind[i]; }
 fn ts_(i: u32) -> u32 { return tok_start[i]; }
 fn te_(i: u32) -> u32 { return tok_end[i]; }
-
+fn is_len_call(i: u32) -> bool { return tok_is(i, 108u, 101u, 110u, 0u, 3u); }
+// An array parameter occupies two consecutive physical locals: the base
+// pointer at slot li (the named TY_ARRAY binding) and its element length in
+// the immediately following hidden slot.
+fn arr_base(li: u32) -> u32 { return li; }
+fn arr_len(li: u32) -> u32 { return li + 1u; }
 fn after_operand(i0: u32) -> u32 {
   let r = fre();
   var i = i0;
@@ -738,6 +860,51 @@ fn after_operand(i0: u32) -> u32 {
   if (is_rbrace(i) || is_lbrace(i) || is_dotdot(i) || is_stmt_start(i)
       || (k == 1u && i + 1u < r && is_assign(i + 1u))) {
     return 0xffffffffu;
+  }
+  if (tok_kind[i] == 4u && src[tok_start[i]] == 93u) {
+    // A ']' closes an index expression only when the innermost pending open
+    // construct is a '[' entry; otherwise it is an unexpected token.
+    var has_brack = false;
+    for (var q = fstate[FS + 11u]; q > 0u; q -= 1u) {
+      if (is_brack_entry(ef[ef_base_arr() + q - 1u])) { has_brack = true; break; }
+    }
+    if (!has_brack) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    loop {
+      if (fstate[FS + 11u] == 0u) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+      if (is_brack_entry(ef_top())) { fstate[FS + 11u] -= 1u; break; }
+      if (!reduce_top()) { return 0xfffffffeu; }
+    }
+    // Build the index load node: base array local (kind 0) + u32 index expr.
+    let vt = fstate[FS + 14u];
+    if (vt < 2u) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    let bn = val[val_base() + vt - 2u];
+    let inode = val[val_base() + vt - 1u];
+    let bnb = node_base() + bn * 5u;
+    if (nodes[bnb + 1u] != 0u) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    let bslot = nodes[bnb + 2u];
+    if (local_ty(bslot) != TY_ARRAY) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    if (nodes[node_base() + inode * 5u + 0u] != TY_U32) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    let hidx = add_local(0u, TY_U32, 0u, 1u);
+    if (hidx == SENT) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    fstate[FS + 14u] = vt - 2u;
+    if (!push_node(TY_U32, 5u, hidx, 0u, bslot)) { return 0xfffffffeu; }
+    return i + 1u;
+  }
+  if (tok_kind[i] == 4u && src[tok_start[i]] == 91u) {
+    // postfix index on the last operand: needs a u32 value (a u32 array
+    // parameter or another u32 expression) on top of the value stack.
+    let vt = fstate[FS + 14u];
+    if (vt < 1u) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+    let top_node = val[val_base() + vt - 1u];
+    let nb = node_base() + top_node * 5u;
+    let nty = nodes[nb + 0u];
+    let nkind = nodes[nb + 1u];
+    if (nkind != 0u) { if (nty != TY_U32) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; } }
+    else { if (local_ty(nodes[nb + 2u]) != TY_ARRAY) { if (nty != TY_U32) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; } } }
+    // bracket entry: high bit + kind 0x40000000 (0x80000000 is a paren).
+    if (!push_ef(0xc0000000u)) { return 0xfffffffeu; }
+    expect_operand = true;
+    return i + 1u;
   }
   if (k == 3u && is_rparen(i)) {
     // If an open call frame exists above the innermost paren entry, this ')'
@@ -797,30 +964,46 @@ fn parse_expr() -> bool {
           else { v = v * 10u + d; }
         }
         if (ov) { return fail(4u, tok_start[i], tok_end[i]); }
-        if (!push_node(1u, 1u, v, 0u, 0u)) { return false; }
+        if (!push_node(TY_U32, 1u, v, 0u, 0u)) { return false; }
         expect_operand = false;
         i += 1u;
+      } else if (k == 1u && (kw(i, 10u) || kw(i, 11u))) {
+        // true / false: bool literals
+        if (!push_node(TY_BOOL, 1u, select(0u, 1u, kw(i, 10u)), 0u, 0u)) { return false; }
+        expect_operand = false;
+        i += 1u;
+      } else if (k == 1u && tok_is(i, 108u, 101u, 110u, 0u, 3u)) {
+        // len(s): logical array argument, result u32
+        if (i + 2u >= r || !is_lparen(i + 1u)) { return fail(1u, tstart(i), tstart(i)); }
+        let a = i + 2u;
+        if (a >= r || tok_kind[a] != 1u || is_reserved(a)) { return fail(1u, tstart(a), tstart(a)); }
+        let li = find_local(a);
+        if (li == SENT) { return fail(3u, tok_start[a], tok_end[a]); }
+        if (local_ty(li) != TY_ARRAY) { return fail(2u, tok_start[a], tok_end[a]); }
+        if (a + 2u >= r || !is_rparen(a + 1u)) { return fail(1u, tstart(a + 1u), tstart(a + 1u)); }
+        if (!push_node(TY_U32, 4u, arr_len(li), 0u, 0u)) { return false; }
+        expect_operand = false;
+        i = a + 2u;
       } else if (k == 1u && !is_reserved(i)) {
         if (i + 1u < r && is_lparen(i + 1u)) {
           let g = find_decl(i);
           if (g == SENT) { return fail(3u, tok_start[i], tok_end[i]); }
-          let want = decl[g * 8u + 3u];
+          let want = decl[g * 8u + 7u];   // logical arity
           let ct = fstate[FS + 12u];
           if (ct >= MAX_CF) { return fail(1u, tok_start[i], tok_end[i]); }
           let cb = cf_base() + ct * 6u;
           cframes[cb + 0u] = i; cframes[cb + 1u] = g; cframes[cb + 2u] = want;
           cframes[cb + 3u] = 0u; cframes[cb + 4u] = fstate[FS + 14u];
-          var base_ef = fstate[FS + 11u];
-          for (var q = fstate[FS + 11u]; q > 0u; q -= 1u) {
-            if (is_paren_entry(ef[ef_base_arr() + q - 1u])) { base_ef = q - 1u; break; }
-          }
-          cframes[cb + 5u] = base_ef;
+          // Arguments may contain operators, but must not consume operators
+          // that were already on the stack before the call started.
+          cframes[cb + 5u] = fstate[FS + 11u];
           fstate[FS + 12u] = ct + 1u;
           i += 2u;
           if (i < r && is_rparen(i)) {
             fstate[FS + 12u] = ct;
             i += 1u;
-            if (!push_node(1u, 0u, 0u, 0x10u, g)) { return false; }
+            // zero-argument call: no argument value to pop
+            if (!push_node(dsig[g * 8u + 2u], 3u, g, 0u, 0u)) { return false; }
             expect_operand = false;
           } else {
             if (!expr_start(i)) { return fail(1u, tstart(i), tstart(i)); }
@@ -862,19 +1045,24 @@ fn parse_expr() -> bool {
           if (fstate[FS + 11u] <= fr_ef) { break; }
           if (!reduce_top()) { return false; }
         }
-        if (fstate[FS + 14u] != fr_base + fr_want) {
+        if (fr_argc + 1u != fr_want) {
           return fail(2u, tstart(fr_name), tend(fr_name));
         }
+        if (!expand_arg(fr_g, fr_argc, fr_name)) { return false; }
+        var phys = 0u;
         for (var ak = 0u; ak < fr_want; ak += 1u) {
-          let an = val[val_base() + fr_base + ak];
-          if (nodes[node_base() + an * 5u + 0u] != 1u) {
-            return fail(2u, tstart(fr_name), tend(fr_name));
-          }
+          if (logical_type(fr_g, ak) == TY_ARRAY) { phys += 2u; } else { phys += 1u; }
+        }
+        if (fstate[FS + 14u] != fr_base + phys) {
+          return fail(2u, tstart(fr_name), tend(fr_name));
         }
         fstate[FS + 12u] = ct - 1u;
         i += 1u;
-        fstate[FS + 14u] = fr_base;
-        if (!push_node(1u, 0u, 0u, 0x10u, fr_g)) { return false; }
+        // Keep the last physical argument value on top for finish_call (which
+        // pops it and pushes the call result at fr_base); earlier values are discarded.
+        val[val_base() + fr_base] = val[val_base() + fr_base + phys - 1u];
+        fstate[FS + 14u] = fr_base + 1u;
+        if (!finish_call(fr_g, tstart(fr_name), tend(fr_name))) { return false; }
         expect_operand = false;
         closing = fstate[FS + 12u] > 0u;
       } else if (i < r && is_comma(i)) {
@@ -882,10 +1070,10 @@ fn parse_expr() -> bool {
           if (fstate[FS + 11u] <= fr_ef) { break; }
           if (!reduce_top()) { return false; }
         }
-        if (fstate[FS + 14u] != fr_base + fr_argc + 1u) { return fail(1u, tstart(i), tstart(i)); }
         if (fr_argc + 1u >= fr_want) {
           return fail(2u, tstart(fr_name), tend(fr_name));
         }
+        if (!expand_arg(fr_g, fr_argc, fr_name)) { return false; }
         cframes[cb + 3u] = fr_argc + 1u;
         let ni = i + 1u;
         if (!expr_start(ni)) { return fail(1u, tstart(ni), tstart(ni)); }
@@ -908,13 +1096,37 @@ fn parse_expr() -> bool {
   let nn = fstate[FS + 13u];
   for (var k2 = 0u; k2 < nn; k2 += 1u) {
     let nb = node_base() + k2 * 5u;
-    let op = nodes[nb + 3u];
-    if (op != 0u) {
-      emit(op, nodes[nb + 4u]);
-    } else if (nodes[nb + 1u] == 1u) {
-      emit(0x41u, nodes[nb + 2u]);
-    } else {
-      emit(0x20u, nodes[nb + 2u]);
+    let nkind = nodes[nb + 1u];
+    let nv = nodes[nb + 2u];
+    if (nkind == 2u) {
+      emit(nodes[nb + 3u], 0u);
+    } else if (nkind == 1u) {
+      emit(0x41u, nv);
+    } else if (nkind == 0u) {
+      emit(0x20u, nv);
+    } else if (nkind == 3u) {
+      emit(0x10u, nv);
+    } else if (nkind == 4u) {
+      emit(0x20u, nv);
+    } else if (nkind == 5u) {
+      // s[i]: the base pointer was emitted just before the index expression;
+      // the index value is on top of the Wasm stack.  Store it in the hidden
+      // temp (nv), bounds-check it once against the logical length, trap with
+      // unreachable when i >= len, then load the i32 word at base + i*4.
+      let hidx = nv;
+      let base = nodes[nb + 4u];
+      emit(0x21u, hidx);
+      emit(0x20u, hidx);
+      emit(0x20u, arr_len(base));
+      emit(0x4fu, 0u);
+      emit(0x04u, 0x40u);
+      emit(0x00u, 0u);
+      emit(0x0bu, 0u);
+      emit(0x20u, hidx);
+      emit(0x41u, 2u);
+      emit(0x74u, 0u);
+      emit(0x6au, 0u);
+      emit(0x28u, 0u);
     }
   }
   ebase[EB + TY] = nodes[node_base() + (nn - 1u) * 5u + 0u];
@@ -929,11 +1141,39 @@ fn stmt_end(i: u32) -> bool {
   return i >= r || is_rbrace(i) || is_stmt_start(i)
     || (i < r && tok_kind[i] == 1u && i + 1u < r && is_assign(i + 1u));
 }
+// Close the innermost frame and restore the scope depth saved at its entry.
+// Closing a scope never removes physical slots: later lookups no longer see
+// the bindings (their depth > current depth) while emitted local indices stay
+// below the final local_count.
+// Retire every named binding that belongs to scope id `sd`.  Sequential
+// sibling scopes may reuse the same depth number, so closed bindings must be
+// marked inactive explicitly; scope 0xffffffff never matches find_local or
+// current_has.
+fn deactivate_scope(sd: u32) {
+  let n = fstate[FS + 8u];
+  for (var k = 0u; k < n; k += 1u) {
+    if (local_scope(k) == sd) { locals[local_base() + k * 5u + 4u] = 0xffffffffu; }
+  }
+}
+fn close_frame() {
+  let d = fstate[FS + 10u];
+  let fb = frame_at(d - 1u);
+  deactivate_scope(fstate[FS + 9u]);
+  fstate[FS + 10u] = d - 1u;
+  fstate[FS + 9u] = frames[fb + 3u];
+}
+// Finish a `for` loop: close the body frame (restoring the loop's enclosing
+// scope), emit the increment and loop/block ends.
 fn finish_for() {
   let d = fstate[FS + 10u];
   let fb = frame_at(d - 1u);
   let iv = frames[fb + 4u];
-  pop_scope();
+  let loop_saved = frames[fb + 3u];
+  close_frame();
+  // The induction variable lives in its own scope (one level deeper than the
+  // enclosing block); retire it and restore the depth before it was added.
+  deactivate_scope(loop_saved);
+  fstate[FS + 9u] = loop_saved - 1u;
   emit(0x20u, iv);
   emit(0x41u, 1u);
   emit(0x6au, 0u);
@@ -941,8 +1181,49 @@ fn finish_for() {
   emit(0x0cu, 0u);
   emit(0x0bu, 0u);
   emit(0x0bu, 0u);
-  fstate[FS + 10u] = d - 1u;
-  fstate[FS + 9u] = frames[fb + 3u];
+}
+fn enter_block_frame(kind: u32, base: u32, ph: u32, save: bool) -> bool {
+  let sd = fstate[FS + 9u];
+  if (!push_frame(kind, base)) { return false; }
+  let d = fstate[FS + 10u];
+  frames[frame_at(d - 1u) + 1u] = ph;
+  frames[frame_at(d - 1u) + 3u] = sd;
+  fstate[FS + 9u] = sd + 1u;
+  return true;
+}
+// Validate the just-parsed logical argument against the callee signature.
+// An array argument (identifier bound to [u32]) is expanded to its physical
+// pair: the base pointer node is already on the stack; append the hidden
+// length slot node so the call receives (base, length).
+fn expand_arg(g: u32, argc: u32, name_tok: u32) -> bool {
+  let vt = fstate[FS + 14u];
+  if (vt < 1u) { return fail(1u, tstart(name_tok), tend(name_tok)); }
+  let want = logical_type(g, argc);
+  let an = val[val_base() + vt - 1u];
+  let nb = node_base() + an * 5u;
+  let nty = nodes[nb + 0u];
+  if (want == TY_ARRAY) {
+    if (nty != TY_ARRAY || nodes[nb + 1u] != 0u) {
+      return fail(2u, tstart(name_tok), tend(name_tok));
+    }
+    let bslot = nodes[nb + 2u];
+    if (!push_node(TY_U32, 4u, arr_len(bslot), 0u, 0u)) { return false; }
+    return true;
+  }
+  if (nty != want) { return fail(2u, tstart(name_tok), tend(name_tok)); }
+  return true;
+}
+fn logical_type(g: u32, k: u32) -> u32 {
+  if (k < 16u) { return (dsig[g * 8u + 1u] >> (k * 2u)) & 3u; }
+  return (dsig[g * 8u + 3u] >> ((k - 16u) * 2u)) & 3u;
+}
+fn finish_call(g: u32, s: u32, e: u32) -> bool {
+  let vt = fstate[FS + 14u];
+  if (vt < 1u) { return fail(1u, s, e); }
+  let an = val[val_base() + vt - 1u];
+  let nb = node_base() + an * 5u;
+  fstate[FS + 14u] = vt - 1u;
+  return push_node(dsig[g * 8u + 2u], 3u, g, 0u, 0u);
 }
 
 // Advance the explicit frame machine by ONE event (a complete statement, a
@@ -973,13 +1254,16 @@ fn resume_stmt() -> bool {
     let ivar = fstate[FS + 18u];
     let ftok = fstate[FS + 20u];
     if (pending == 1u) {
-      if (ty != 1u) { return fail(2u, tstart(itok), tend(itok)); }
-      let idx = add_local(name_tok, name_tok, 1u, 0u);
+      // let NAME: TYPE = expr
+      let want_ty = fstate[FS + 22u];
+      if (ty != want_ty) { return fail(2u, tstart(itok), tend(itok)); }
+      let idx = add_local(name_tok, want_ty, 0u, 0u);
       if (idx == SENT) { return fail(1u, tstart(itok), tstart(itok)); }
       emit(0x21u, idx);
       if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
     } else if (pending == 2u) {
-      if (ty != 1u) { return fail(2u, tstart(itok), tend(itok)); }
+      // return expr: must match the function's return type
+      if (ty != dsig[fid * 8u + 2u]) { return fail(2u, tstart(itok), tend(itok)); }
       emit(0x0fu, 0u);
       fstate[FS + 5u] = 1u;
       let d = fstate[FS + 10u];
@@ -987,44 +1271,46 @@ fn resume_stmt() -> bool {
       if (frames[tf + 0u] == 2u) {
         if (frames[tf + 1u] == 2u) { frames[tf + 7u] = 1u; }
         else { frames[tf + 6u] = 1u; }
-      } else {
+      } else if (frames[tf + 0u] == 1u) {
         frames[tf + 1u] = 1u;
+      } else {
+        // return inside a for body: the body falls through at its end
+        frames[tf + 6u] = 1u;
       }
       let se = stmt_end(pos);
       if (!se) {
         return fail(1u, tstart(pos), tstart(pos));
       }
     } else if (pending == 3u) {
-      if (ty != 2u) { return fail(2u, tstart(itok), tend(itok)); }
+      // if expr { : bool condition
+      if (ty != TY_BOOL) { return fail(2u, tstart(itok), tend(itok)); }
       if (pos >= r || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
       emit(0x04u, 0x40u);
-      let base = pos;
+      if (!enter_block_frame(2u, pos, 1u, true)) { return false; }
       set_fpos(pos + 1u);
-      if (!push_frame(2u, base)) { return false; }
-      let d = fstate[FS + 10u];
-      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
-      frames[frame_at(d - 1u) + 1u] = 1u;
-      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
     } else if (pending == 4u) {
-      if (ty != 1u) { return fail(2u, tstart(ftok), tend(ftok)); }
-      let iidx = add_local(ivar, ivar, 1u, 1u);
-      if (iidx == SENT) { return fail(1u, tstart(ftok), tstart(ftok)); }
-      emit(0x21u, iidx);
+      // for NAME in expr .. : the lower bound is evaluated in the enclosing
+      // environment (the loop variable is not visible yet).
+      if (ty != TY_U32) { return fail(2u, tstart(ftok), tend(ftok)); }
+      emit(0x21u, li);
       if (pos >= r || !is_dotdot(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
       set_fpos(pos + 1u);
       if (!expr_start(pos + 1u)) { return fail(1u, tstart(pos + 1u), tstart(pos + 1u)); }
-      fstate[FS + 18u] = ivar;
-      fstate[FS + 22u] = iidx;
       fstate[FS + 16u] = 5u;
       return true;
     } else if (pending == 5u) {
-      if (ty != 1u) { return fail(2u, tstart(ftok), tend(ftok)); }
+      // for NAME in lower .. upper { : the upper bound is also evaluated in
+      // the enclosing environment, then stored in a hidden temp, then the
+      // loop variable becomes visible for the loop body.
+      if (ty != TY_U32) { return fail(2u, tstart(ftok), tend(ftok)); }
       if (pos >= r || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
-      let iidx = fstate[FS + 22u];
-      let tidx = fstate[FS + 8u];
-      if (tidx >= MAX_LOCALS) { return fail(1u, tstart(ftok), tstart(ftok)); }
-      fstate[FS + 8u] = tidx + 1u;
-      if (tidx > fstate[FS + 6u]) { fstate[FS + 6u] = tidx; }
+      // Reuse the induction local allocated at `for` entry; the lower bound
+      // was stored into it by pending 4.  Do not allocate a second, unset local.
+      let iidx = li;
+      // Activate the loop variable now that both bounds have been evaluated.
+      locals[local_base() + li * 5u + 1u] = 0u;
+      let tidx = alloc_temp();
+      if (tidx == SENT) { return fail(1u, tstart(ftok), tstart(ftok)); }
       emit(0x21u, tidx);
       emit(0x02u, 0x40u);
       emit(0x03u, 0x40u);
@@ -1032,36 +1318,30 @@ fn resume_stmt() -> bool {
       emit(0x20u, tidx);
       emit(0x4fu, 0u);
       emit(0x0du, 1u);
-      let base = pos;
-      set_fpos(pos + 1u);
-      if (!push_frame(3u, base)) { return false; }
+      if (!enter_block_frame(3u, pos, 1u, true)) { return false; }
       let d = fstate[FS + 10u];
-      frames[frame_at(d - 1u) + 4u] = iidx;
-      frames[frame_at(d - 1u) + 5u] = tidx;
-      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
-      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
-      if (!push_frame(1u, base)) { return false; }
-      let d3 = fstate[FS + 10u];
-      frames[frame_at(d3 - 1u) + 4u] = 3u;
+      let fb = frame_at(d - 1u);
+      frames[fb + 4u] = iidx;
+      frames[fb + 5u] = tidx;
+      frames[fb + 7u] = 3u;
+      set_fpos(pos + 1u);
     } else if (pending == 6u) {
-      if (ty != 1u) { return fail(2u, tstart(name_tok), tend(name_tok)); }
+      // assignment NAME = expr
+      if (ty != local_ty(li)) { return fail(2u, tstart(name_tok), tend(name_tok)); }
       emit(0x21u, li);
       if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
-    } else if (pending == 7u) {
-      if (ty != 2u) { return fail(2u, tstart(itok), tend(itok)); }
+    } else {
+      // else if expr { : nested if inside the else arm
+      if (ty != TY_BOOL) { return fail(2u, tstart(itok), tend(itok)); }
       if (pos >= r || !is_lbrace(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
       emit(0x04u, 0x40u);
-      let base = pos;
-      set_fpos(pos + 1u);
-      if (!push_frame(2u, base)) { return false; }
+      let outer = frame_at(fstate[FS + 10u] - 1u);
+      if (!enter_block_frame(2u, pos, 1u, true)) { return false; }
       let d = fstate[FS + 10u];
-      frames[frame_at(d - 1u) + 3u] = fstate[FS + 9u];
-      frames[frame_at(d - 1u) + 1u] = 1u;
-      // nested inside the outer if (phase 2): mark as then-arm of an else-if
-      if (d >= 2u) { frames[frame_at(d - 2u) + 4u] = 1u; }
-      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
-    } else {
-      return fail(1u, tstart(pos), tstart(pos));
+      frames[frame_at(d - 1u) + 8u] = 1u;
+      // else-if chain: the nested if is the else arm of the outer if
+      frames[outer + 4u] = 1u;
+      set_fpos(pos + 1u);
     }
     fstate[FS + 16u] = 0u;
     return true;
@@ -1085,12 +1365,14 @@ fn stmt_ready(r: u32) -> bool {
       let ph = frames[fb + 1u];
       if (ph == 1u) {
         if (pos + 1u < r && kw(pos + 1u, 4u)) {
+          // retire the then-arm bindings before parsing the else arm
+          deactivate_scope(frames[fb + 3u] + 1u);
+          fstate[FS + 9u] = frames[fb + 3u];
           set_fpos(pos + 1u);
           return true;
         }
         frames[fb + 1u] = 2u;
-        fstate[FS + 10u] = d - 1u;
-        fstate[FS + 9u] = frames[fb + 3u];
+        close_frame();
         set_fpos(pos + 1u);
         // an `if` without `else` never definitely returns: no propagation
         emit(0x0bu, 0u);
@@ -1099,8 +1381,7 @@ fn stmt_ready(r: u32) -> bool {
       if (ph == 2u) {
         let ret = frames[fb + 6u] == 1u && frames[fb + 7u] == 1u;
         emit(0x0bu, 0u);
-        fstate[FS + 10u] = d - 1u;
-        fstate[FS + 9u] = frames[fb + 3u];
+        close_frame();
         set_fpos(pos + 1u);
         if (d >= 2u) {
           let pb = frame_at(d - 2u);
@@ -1113,22 +1394,12 @@ fn stmt_ready(r: u32) -> bool {
         }
         return true;
       }
-      if (ph == 3u) {
-        // the else-if condition was pushed as a nested frame: mark it so the
-        // next step closes it like a then-arm and the outer frame can see a
-        // following `else`
-        let nb = frame_at(d - 2u);
-        frames[nb + 4u] = 1u;
-        set_fpos(pos);
-        return fail(1u, tstart(pos), tstart(pos));
-      }
       return fail(1u, tstart(pos), tstart(pos));
     }
     if (kind == 1u) {
       let ret = frames[fb + 1u] == 1u;
       let is_loop_body = frames[fb + 4u] == 3u;
-      fstate[FS + 10u] = d - 1u;
-      fstate[FS + 9u] = frames[fb + 3u];
+      close_frame();
       if (is_loop_body) {
         finish_for();
         set_fpos(pos + 1u);
@@ -1150,19 +1421,20 @@ fn stmt_ready(r: u32) -> bool {
     let d = fstate[FS + 10u];
     let fb = frame_at(d - 1u);
     let fph = frames[fb + 1u];
-    if (frames[fb + 0u] != 2u || (fph != 1u && fph != 3u)) { return fail(1u, tstart(pos), tstart(pos)); }
+    if (frames[fb + 0u] != 2u || fph != 1u) { return fail(1u, tstart(pos), tstart(pos)); }
     emit(0x05u, 0u);
     let after = pos + 1u;
     if (after < r && is_lbrace(after)) {
       frames[fb + 1u] = 2u;
       frames[fb + 8u] = 1u;
-      frames[fb + 3u] = fstate[FS + 9u];
-      fstate[FS + 9u] = fstate[FS + 9u] + 1u;
+      // The else arm is a sibling scope of the then arm.  Use a distinct
+      // depth so then-arm bindings cannot be seen or collide here.
+      fstate[FS + 9u] = frames[fb + 3u] + 2u;
       set_fpos(after + 1u);
       return true;
     }
     if (after < r && kw(after, 3u)) {
-      // else if: phase 3, parse the condition, then push a nested if frame
+      // else if: nested if frame inside the else arm
       frames[fb + 1u] = 3u;
       frames[fb + 8u] = 1u;
       set_fpos(after + 1u);
@@ -1185,22 +1457,20 @@ fn stmt_ready(r: u32) -> bool {
       return fail(6u, tstart(pos), tstart(pos));
     }
   }
-  // return analysis is finalized at the closing brace of each block/frame;
-  // statements after a `return` inside an if arm are handled there.
   if (kw(pos, 2u)) {
     let itok = pos;
     if (!(pos + 1u < r && is_ident(pos + 1u))) { return fail(1u, tstart(pos + 1u), tstart(pos + 1u)); }
     let name_tok = pos + 1u;
     if (current_has(name_tok)) { return fail(5u, tok_start[name_tok], tok_end[name_tok]); }
     if (pos + 2u >= r || !is_colon(pos + 2u)) { return fail(1u, tstart(pos + 2u), tstart(pos + 2u)); }
-    if (pos + 3u >= r || !kw(pos + 3u, 8u)) {
-      if (pos + 3u < r && kw(pos + 3u, 9u)) { return fail(2u, tok_start[pos + 3u], tok_end[pos + 3u]); }
+    if (pos + 3u >= r || !(kw(pos + 3u, 8u) || kw(pos + 3u, 9u))) {
       return fail(1u, tstart(pos + 3u), tstart(pos + 3u));
     }
+    let lty = select(TY_U32, TY_BOOL, kw(pos + 3u, 9u));
     if (pos + 4u >= r || !is_assign(pos + 4u)) { return fail(1u, tstart(pos + 4u), tstart(pos + 4u)); }
     set_fpos(pos + 5u);
     if (!expr_start(pos + 5u)) { return fail(1u, tstart(pos + 5u), tstart(pos + 5u)); }
-    fstate[FS + 17u] = itok; fstate[FS + 23u] = name_tok; fstate[FS + 16u] = 1u;
+    fstate[FS + 17u] = itok; fstate[FS + 23u] = name_tok; fstate[FS + 22u] = lty; fstate[FS + 16u] = 1u;
     return true;
   }
   if (kw(pos, 7u)) {
@@ -1219,10 +1489,15 @@ fn stmt_ready(r: u32) -> bool {
     if (!(pos + 1u < r && is_ident(pos + 1u))) { return fail(1u, tstart(pos + 1u), tstart(pos + 1u)); }
     let ivar = pos + 1u;
     if (pos + 2u >= r || !kw(pos + 2u, 6u)) { return fail(1u, tstart(pos + 2u), tstart(pos + 2u)); }
-    if (current_has(ivar)) { return fail(5u, tok_start[ivar], tok_end[ivar]); }
+    // The induction variable lives in its own scope and may shadow an outer
+    // binding.  It starts hidden so the lower/upper bounds are evaluated in
+    // the enclosing environment; pending 5 activates it before the body.
+    fstate[FS + 9u] += 1u;
+    let li = add_local(ivar, TY_U32, 0u, 1u);
+    if (li == SENT) { return fail(1u, tstart(pos), tstart(pos)); }
     set_fpos(pos + 3u);
     if (!expr_start(pos + 3u)) { return fail(1u, tstart(pos + 3u), tstart(pos + 3u)); }
-    fstate[FS + 20u] = pos; fstate[FS + 18u] = ivar; fstate[FS + 16u] = 4u;
+    fstate[FS + 20u] = pos; fstate[FS + 18u] = ivar; fstate[FS + 19u] = li; fstate[FS + 16u] = 4u;
     return true;
   }
   if (tok_kind[pos] == 1u && !is_reserved(pos)) {
@@ -1252,7 +1527,6 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   fid = f;
   T = gmeta[0];
   L = gmeta[2];
-  let kind = gmeta[3];
   let kind2 = gmeta[3];
   let d = f * 8u;
   let r = f * 16u;
@@ -1264,7 +1538,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     res[r + 2u] = 0u;
     res[r + 3u] = 0u;
     res[r + 4u] = f * 4096u;
-    res[r + 5u] = f * 32u;
+    res[r + 5u] = f * 128u;
     res[r + 6u] = 0u;
     res[r + 7u] = 0u;
     res[r + 13u] = 0u;
@@ -1284,7 +1558,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let be = body_bounds[f * 2u + 1u];
     fstate[FS + 0u] = bs + 1u;
     fstate[FS + 1u] = be + 1u;
-    let pc = decl[d + 3u];
+    fstate[FS + 2u] = dsig[f * 8u + 2u];   // function return type (1 bool, 2 u32)
+    // Logical parameters are stored in params[]; dsig[1] packs each logical
+    // parameter's type in two bits (1 bool, 2 u32, 3 [u32]).
+    let pc = decl[d + 7u];
     var ok = true;
     for (var k = 0u; k < pc; k += 1u) {
       let pt = params[f * 32u + k];
@@ -1293,7 +1570,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (same_name(pt, params[f * 32u + j])) { ok = fail(5u, tok_start[pt], tok_end[pt]); break; }
       }
       if (!ok) { break; }
-      if (add_local(pt, pt, 1u, 1u) == SENT) { ok = fail(1u, tok_start[pt], tok_end[pt]); break; }
+      let pty = logical_type(f, k);
+      if (pty == 3u) {
+        let b = add_local(pt, TY_ARRAY, 1u, 0u);
+        // The length slot is hidden: name lookup must resolve `s` to the
+        // array base binding, while `len(s)` uses arr_len(base) = base + 2.
+        let l = add_local(pt, TY_U32, 1u, 1u);
+        if (b == SENT || l == SENT) { ok = fail(1u, tok_start[pt], tok_end[pt]); break; }
+      } else {
+        if (add_local(pt, pty, 1u, 0u) == SENT) { ok = fail(1u, tok_start[pt], tok_end[pt]); break; }
+      }
     }
     if (ok) { ok = push_frame(1u, bs); }
     if (!ok) {
@@ -1394,7 +1680,7 @@ const MAX_FUNCTIONS: u32 = 2048u;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let w = gid.x;
-  let total = gmeta[1] * 32u;
+  let total = gmeta[1] * 128u;
   if (w >= total) { return; }
   let tok = calls[w * 3u + 0u];
   if (tok == 0u) { return; }
@@ -1525,10 +1811,12 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     f_end_buf = engine._upload(f_ends.tobytes(), "pir_f_end")
     decl_buf = _null_buf(engine, MAX_FUNCTIONS * _DECL_FIELDS * 4, "pir_decl")
     params_buf = _null_buf(engine, MAX_FUNCTIONS * MAX_PARAMS * 4, "pir_params")
+    dsig_buf = _null_buf(engine, MAX_FUNCTIONS * 8 * 4, "pir_dsig")
+    ptok_buf = _null_buf(engine, T * 4, "pir_ptok")
     bounds_buf = _null_buf(engine, F * _BOUND_FIELDS * 4, "pir_bounds")
     nw = _ROW_WORDS
     edges_buf = _null_buf(engine, MAX_FUNCTIONS * MAX_FUNCTIONS * 4, "pir_edges")
-    calls_buf = _null_buf(engine, F * 32 * _CALL_FIELDS * 4, "pir_calls")
+    calls_buf = _null_buf(engine, F * 128 * _CALL_FIELDS * 4, "pir_calls")
     gresult_buf = _null_buf(engine, F * 8 * 4, "pir_gresult")
     cyc_buf = _null_buf(engine, F * 4, "pir_cyc")
     clo_a = clo_b = None
@@ -1575,10 +1863,11 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     ebase_buf = _null_buf(engine, F * 12 * 4, "pir_ebase")
     active_buf = engine._upload(np.zeros(F, dtype=U32).tobytes(), "pir_active")
     active_now = [active_buf]
-    front_acc = ["ro"] * 10 + ["rw"] * 10 + ["ro"]
-    front_bufs = lambda: common + [decl_buf, params_buf, bounds_buf, plan_buf, res_buf,
-                                   fstate_buf, locals_buf, frames_buf, nodes_buf, val_buf,
-                                   ef_buf, cframes_buf, ebase_buf, active_buf]
+    front_acc = ["ro"] * 10 + ["rw"] * 10 + ["ro", "ro", "ro"]
+    front_tail = [decl_buf, params_buf, bounds_buf, plan_buf, res_buf,
+                  fstate_buf, locals_buf, frames_buf, nodes_buf, val_buf,
+                  ef_buf, cframes_buf, ebase_buf, active_buf, ptok_buf, dsig_buf]
+    front_bufs = lambda: common + front_tail
 
     def run_meta(kind: int) -> None:
         gmeta = np.frombuffer(engine._read(gmeta_buf, 0, 32), dtype=U32).copy()
@@ -1593,10 +1882,8 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
         run_meta(kind)
         enc = engine.device.create_command_encoder(label="program_ir_k")
         cp = enc.begin_compute_pass(label="program_ir_k")
-        engine._encode(cp, "pir_front", _WGSL_FRONT, front_acc,
-                       common + [decl_buf, params_buf, bounds_buf, plan_buf, res_buf,
-                                 fstate_buf, locals_buf, frames_buf, nodes_buf, val_buf,
-                                 ef_buf, cframes_buf, ebase_buf, mbuf], F)
+        front_tail[-3] = mbuf
+        engine._encode(cp, "pir_front", _WGSL_FRONT, front_acc, front_bufs(), F)
         cp.end()
         engine.device.queue.submit([enc.finish()])
         base["dispatches"] += 1
@@ -1606,15 +1893,16 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     enc = engine.device.create_command_encoder(label="program_ir")
     cp = enc.begin_compute_pass(label="program_ir")
     common = [src_buf, p1["tok_kind"], p1["tok_start"], p1["tok_end"], engine._ops_buf, engine._types_buf, gmeta_buf]
-    engine._encode(cp, "pir_decl", _WGSL_DECL, ["ro"] * 9 + ["rw"] * 3,
-                   common + [f_start_buf, f_end_buf, decl_buf, params_buf, bounds_buf], F)
+    engine._encode(cp, "pir_ptok", _WGSL_PTOK, ["ro"] * 7 + ["rw"], common + [ptok_buf], T)
+    engine._encode(cp, "pir_decl", _WGSL_DECL, ["ro"] * 9 + ["rw"] * 4,
+                   common + [f_start_buf, f_end_buf, decl_buf, params_buf, bounds_buf, dsig_buf], F)
     engine._encode(cp, "pir_dup", _WGSL_DUP, ["ro"] * 7 + ["rw"], common + [decl_buf], F)
     engine._encode(cp, "pir_graph", _WGSL_GRAPH, ["ro"] * 9 + ["rw"] * 3,
                    common + [decl_buf, bounds_buf, edges_buf, calls_buf, gresult_buf], F)
     run_closure(cp, 12)
     cp.end()
     engine.device.queue.submit([enc.finish()])
-    base["dispatches"] += 1 + 1 + 1 + 14
+    base["dispatches"] += 1 + 1 + 1 + 1 + 14
 
     # frontend kernel kind 0: initialise per-function state (frames, params)
     run_front_kind(0, [1] * F)
@@ -1688,7 +1976,7 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     enc = engine.device.create_command_encoder(label="program_ir_fixup")
     cp = enc.begin_compute_pass(label="program_ir_fixup")
     engine._encode(cp, "pir_fixup", _WGSL_FIXUP, ["ro", "rw", "ro"],
-                   [calls_buf, edges_buf, gmeta_buf], F * 32)
+                   [calls_buf, edges_buf, gmeta_buf], F * 128)
     run_closure(cp, 12)
     cp.end()
     engine.device.queue.submit([enc.finish()])
@@ -1697,7 +1985,8 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     # ---- readback and JSON shaping -----------------------------------------
     decl_arr = np.frombuffer(engine._read(decl_buf, 0, F * _DECL_FIELDS * 4), dtype=U32).reshape(F, _DECL_FIELDS)
     params_arr = np.frombuffer(engine._read(params_buf, 0, MAX_FUNCTIONS * MAX_PARAMS * 4), dtype=U32).reshape(MAX_FUNCTIONS, MAX_PARAMS)
-    calls_arr = np.frombuffer(engine._read(calls_buf, 0, F * 32 * _CALL_FIELDS * 4), dtype=U32).reshape(F, 32, _CALL_FIELDS)
+    calls_arr = np.frombuffer(engine._read(calls_buf, 0, F * 128 * _CALL_FIELDS * 4), dtype=U32).reshape(F, 128, _CALL_FIELDS)
+    dsig_arr = np.frombuffer(engine._read(dsig_buf, 0, F * 8 * 4), dtype=U32).reshape(F, 8)
     gres_arr = np.frombuffer(engine._read(gresult_buf, 0, F * 8 * 4), dtype=U32).reshape(F, 8)
     cyc_arr = np.frombuffer(engine._read(cyc_buf, 0, F * 4), dtype=U32)
     # final closure rows (after the second closure pass) for cycle reporting
@@ -1763,12 +2052,26 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
         icount = int(row[3])
         ibase = int(row[4])
         poff = int(row[5])
+        arrbits = int(dsig_arr[f, 0])
+        logty = int(dsig_arr[f, 1])
+        retty = int(dsig_arr[f, 2])
+        lparam_count = int(decl_arr[f, 7])
         pranges = [[int(tok_start_arr[int(params_arr[f, k])]), int(tok_end_arr[int(params_arr[f, k])])]
-                   for k in range(pcount)]
+                   for k in range(lparam_count)]
         pnames = [raw[s:e].decode("utf-8") for s, e in pranges]
+        # logical source types, expanded physical types (array -> base + len)
+        logty_full = logty | (int(dsig_arr[f, 3]) << 32)
+        ptypes = [_TYPE_NAMES[(logty_full >> (2 * k)) & 3] for k in range(lparam_count)]
+        phys_types: list[str] = []
+        for k in range(lparam_count):
+            if (arrbits >> k) & 1:
+                phys_types.extend(["u32", "u32"])
+            else:
+                phys_types.append(ptypes[k])
+        assert len(phys_types) == pcount, (f, phys_types, pcount)
         instrs = [{"op": int(plan_arr[ibase + k, 0]), "imm": int(plan_arr[ibase + k, 1])} for k in range(icount)]
         calls = []
-        for k in range(32):
+        for k in range(128):
             to = int(calls_arr[f, k, 2])
             if int(calls_arr[f, k, 0]) == 0:
                 break
@@ -1776,6 +2079,9 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
                 calls.append(to)
         functions.append({
             "name": name, "param_count": pcount, "param_names": pnames,
+            "logical_param_count": lparam_count, "param_types": ptypes,
+            "physical_param_types": phys_types,
+            "return_type": _TYPE_NAMES[retty],
             "local_count": lcount, "instructions": instrs, "instruction_count": icount,
             "calls": calls, "name_range": [ns, ne], "param_ranges": pranges,
             "region": [int(f_starts[f]), int(f_ends[f])],

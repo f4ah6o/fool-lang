@@ -1,4 +1,4 @@
-"""Draft 12: GPU Wasm encoder for multi-function program plans.
+"""Draft 12/13: GPU Wasm encoder for multi-function program plans.
 
 The Draft 12 GPU frontend (``gpu.compiler.program_ir``) produces a plan::
 
@@ -22,7 +22,8 @@ computes a LEB length, lays out a section, emits locals or assembles bytes.
 Kernel stages (all in this file, one pipeline per kernel):
 
 1. ``program_ops``        per instruction: Draft 11 opcode classification +
-                           the new ``call`` opcode, bounds validation against
+                           ``call`` and ``i32.load`` (fixed memarg), bounds
+                           validation against
                            the instruction's own function (local index <
                            local_count, call target < function count, label
                            depth <= enclosing control depth), byte length.
@@ -31,7 +32,8 @@ Kernel stages (all in this file, one pipeline per kernel):
 3. ``program_offsets``    exclusive global byte offset per instruction.
 4. ``program_totals``     per function: instruction byte total and byte base.
 5. ``program_bytes``      per instruction: opcode, block type 0x40, ULEB
-                           local/label/call immediates, SLEB i32.const.
+                           local/label/call immediates, SLEB i32.const,
+                           fixed memarg 02 00 for i32.load.
 6. ``program_frame_sizes`` single invocation: multi-signature type section
                            sizes, function/export/code payload sizes, section
                            offsets and module size (all from the actual
@@ -105,6 +107,12 @@ WG = 64
 #: Upper bound of encoded bytes per instruction used for buffer sizing:
 #: 1 opcode + 1 block type + 5 SLEB + slack.
 INSTR_BYTES_MAX = 11
+#: Draft 13: i32.load (0x28) has one fixed memarg: align=2 (u32), offset=0.
+#: The plan immediate is reserved and must be 0; any other value is reported
+#: as ``unsupported`` (state ST_BAD_MEMARG) rather than given a second meaning.
+OP_I32_LOAD = 0x28
+I32_LOAD_ALIGN = 2
+I32_LOAD_OFFSET = 0
 #: Upper bound of the fixed module framing written by the frame kernels:
 #: magic/version + 5 section ids + 5 x 5 section payload length ULEBs + 5
 #: vector count ULEBs + memory section payload + memory export entry.
@@ -129,6 +137,7 @@ ST_BAD_LOCAL = 3
 ST_BAD_DEPTH = 4
 ST_BAD_CALL = 6
 ST_BAD_STACK = 7
+ST_BAD_MEMARG = 8
 
 # ---- frame info layout (16 u32) ---------------------------------------------
 FI_MODULE_SIZE = 0
@@ -168,11 +177,11 @@ I32_TYPE = 0x7F
 
 #: Human-readable work split reported in every GPU encoder result.
 GPU_COMPUTED = [
-    "opcode validation and instruction byte length incl. canonical ULEB/SLEB (program_ops): Draft 11 control ops + call (0x10) with ULEB function-index immediate; local index < local_count, call target < function count, label depth <= enclosing control depth, block/else/end nesting",
+    "opcode validation and instruction byte length incl. canonical ULEB/SLEB (program_ops): Draft 11 control ops + call (0x10) with ULEB function-index immediate + i32.load (0x28, fixed memarg imm=0 -> align=2 offset=0, 3 bytes); local index < local_count, call target < function count, label depth <= enclosing control depth, block/else/end nesting",
     "inclusive instruction length prefix scan (scan_u32)",
     "global exclusive instruction byte offsets (program_offsets)",
     "per-function instruction byte totals and byte bases (program_totals)",
-    "instruction bytes: opcode, block type 0x40, ULEB local/label/call immediates, SLEB i32.const, single-byte ops (program_bytes)",
+    "instruction bytes: opcode, block type 0x40, ULEB local/label/call immediates, SLEB i32.const, fixed memarg 02 00 for i32.load, single-byte ops (program_bytes)",
     "section payload sizes, section offsets and module size (program_frame_sizes); module framing: magic/version, multi-signature type section (one (i32 x P)->i32 entry per function), function section header, memory section, export/code headers, memory export entry, section payload ULEBs (program_frame_layout)",
     "per-function type index ULEB, export entries (name length ULEB, raw UTF-8 name bytes, kind, index ULEB), code body length ULEB and locals declaration 00 / 01 ULEB(extra) 7f (program_frame_funcs)",
     "copy of GPU instruction bytes into each code body (program_frame_bodies)",
@@ -227,7 +236,8 @@ fn p_sleb_len(value: i32) -> u32 {
 }
 
 // 1: single byte, 2: block type 0x40, 3: ULEB local index, 4: ULEB label
-// depth, 5: i32.const SLEB, 6: ULEB call target, 0: unknown.
+// depth, 5: i32.const SLEB, 6: ULEB call target, 7: i32.load fixed memarg
+// (align=2, offset=0), 0: unknown.
 fn p_classify(op: u32) -> u32 {
   if (op == 0u || op == 5u || op == 11u || op == 15u
       || (op >= 69u && op <= 71u) || (op >= 73u && op <= 79u)
@@ -240,6 +250,7 @@ fn p_classify(op: u32) -> u32 {
   if (op == 12u || op == 13u) { return 4u; }
   if (op == 65u) { return 5u; }
   if (op == 16u) { return 6u; }
+  if (op == 40u) { return 7u; }
   return 0u;
 }
 
@@ -255,6 +266,7 @@ def program_ops_shader() -> str:
     * local.get/set/tee with imm >= local_count -> ST_BAD_LOCAL;
     * call with imm >= function count -> ST_BAD_CALL;
     * br/br_if with imm > enclosing control depth -> ST_BAD_DEPTH;
+    * i32.load with imm != 0 -> ST_BAD_MEMARG (8) (the only memarg is 02 00);
     * else/end nesting mismatch, label depth > 31 -> ST_BAD_STACK.
     """
     return _PROGRAM_HELPERS + """
@@ -295,6 +307,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (ins.imm >= funcs[f * 8u + 3u]) { state = 3u; }
       } else if (cls == 6u) {
         if (ins.imm >= F) { state = 6u; }
+      } else if (cls == 7u) {
+        if (ins.imm != 0u) { state = 8u; }
       }
       if (state == 1u && (cls == 4u || cls == 1u)) {
         let f = p_owner(i);
@@ -326,6 +340,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         out = PInstr(ins.op, 64u, 1u, 2u);
       } else if (cls == 3u || cls == 4u || cls == 6u) {
         out = PInstr(ins.op, ins.imm, 1u, 1u + p_uleb_len(ins.imm));
+      } else if (cls == 7u) {
+        out = PInstr(ins.op, 0u, 1u, 3u);
       } else {
         out = PInstr(ins.op, ins.imm, 1u, 1u + p_sleb_len(bitcast<i32>(ins.imm)));
       }
@@ -435,6 +451,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       bytes[off + 1u + k] = b | 128u;
       k += 1u;
     }
+  } else if (cls == 7u) {
+    bytes[off + 1u] = 2u;
+    bytes[off + 2u] = 0u;
   }
 }
 """
@@ -1258,6 +1277,7 @@ REF_LOCAL_OPS = frozenset({0x20, 0x21, 0x22})
 REF_LABEL_OPS = frozenset({0x0C, 0x0D})
 REF_CALL_OP = 0x10
 REF_CONST_OP = 0x41
+REF_I32_LOAD_OP = 0x28
 
 
 def _ref_uleb(value: int) -> bytes:
@@ -1289,6 +1309,10 @@ def _ref_sleb(value: int) -> bytes:
 
 
 def _ref_instr(op: int, imm: int) -> bytes:
+    if op == REF_I32_LOAD_OP:
+        if imm != 0:
+            raise ValueError(f"i32.load memarg must be 0 (fixed align=2 offset=0), got {imm!r}")
+        return bytes([op, 0x02, 0x00])
     if op == REF_CONST_OP:
         return bytes([op]) + _ref_sleb(imm)
     if op in REF_LOCAL_OPS or op in REF_LABEL_OPS or op == REF_CALL_OP:
@@ -1337,6 +1361,9 @@ def program_reference_module(plan: dict) -> bytes:
             elif op in REF_LABEL_OPS:
                 if imm > depth or imm > 31:
                     raise ValueError(f"function {f} instruction {j}: label depth {imm} > {depth}")
+            elif op == REF_I32_LOAD_OP:
+                if isinstance(ins.get("imm", 0), bool) or not isinstance(ins.get("imm", 0), int) or imm != 0:
+                    raise ValueError(f"function {f} instruction {j}: i32.load memarg must be 0 (fixed align=2 offset=0)")
             elif op in REF_BLOCK_OPS:
                 depth += 1
             elif op == 0x0B:
