@@ -1,6 +1,6 @@
 # 統合記録 ｜ 草案10（2026-12-23）
 
-実行基点はリポジトリ直下、ブランチは `main`。Draft 10 の基準は `bc865f3e026f6996d63af77a77174f55f7134469` である。この文書は 2026-12-23 の作業ツリーで確認した Draft 10 の記録であり、Draft 09 までの到達点は「Draft 09 までの到達点（過去）」に分けて残す。Draft 10 の変更は本記録の作成時点ではまだコミット・push しておらず、`logs/summary.json` も Draft 09 の最終実行の内容のままである。
+実行基点はリポジトリ直下、ブランチは `main`。Draft 10 の基準は `bc865f3e026f6996d63af77a77174f55f7134469` である。この文書は 2026-12-23 に検証し、main へ push した Draft 10 の記録である。Draft 09 までの到達点は「Draft 09 までの到達点（過去）」に分けて残す。`logs/summary.json` は Draft 10 の最終 `check.py` 実行（31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0）の内容である。
 
 ## 最重要の到達点
 
@@ -64,7 +64,7 @@ Draft 10 の S は、規則表・字句・構文と型・Wasm 出力・モジュ
 | `gpu.compiler` | **94 tests OK**（既存 86 + `test_wasm_framing` 8）。実 GPU Apple M4 Metal IntegratedGPU |
 | Lean `proofs/FlatIRRoundTrip.lean` | **12 定理**、Lean 4.24.0 の実カーネルで終了値 0、`sorry`/`admit` なし。依存公理は `propext`・`Quot.sound` と、`omega` 由来の `Classical.choice` |
 | 文書 probe（旧 `host.mjs`、`document=True`） | S は error 3、byte 1,131。独立モジュール契約のためで、単一モジュール成果物に影響しない |
-| `check.py`・CI | `bootstrap-names`、`host10`、`draft10-qa`、`FlatIRRoundTrip` を追加済み。Draft 10 統合後の最終 `check.py` は本記録の作成時点で実行中であり、結果は「最終検証」に記す |
+| `check.py`・CI | `bootstrap-names`、`host10`、`draft10-qa`、`FlatIRRoundTrip` を追加済み。最終 `check.py` は **31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0**。同じ内容の実装 SHA `d1423d591e42f37d76f7d7576f5d66c03fe36b4f` の GitHub Actions Run `51234262734` は CPU required 成功、任意 `gpu-optional` は skipped |
 
 ## 未達・境界
 
@@ -79,7 +79,7 @@ Draft 10 の S は、規則表・字句・構文と型・Wasm 出力・モジュ
 | コンパイラの内部作業領域 | `memgrow` で呼び出しごとに確保し、ページを回収しない。同じインスタンスで多数のソースをコンパイルすると線形メモリが増え続ける | 使用量を抑えるホストはバッチごとに新しいインスタンスを作る。回収を入れるなら ABI の寿命規定と一緒に見直す |
 | Lean | 証明は Lean 内の `Expr`・`FlatNode`・`lowerFrom`・`WF`・`buildTable`・`eval`・`evalFlat` の関係。`lower_wf` と `buildTable_lower` を追加し 12 定理。Python 実装の全入力正しさ、Wasm/WGSL/GPU 生成、bootstrap S、`mul32`/`red_at` は範囲外 | Python の lowering と Lean モデルの一致を固定例・乱数から増やす。範囲は [DRAFT10-G-EVIDENCE.md](DRAFT10-G-EVIDENCE.md) と [proofs/README.md](../proofs/README.md) |
 | 既存文書の数値スナップショット | [DRAFT10-SYNTAX-MATRIX.md](DRAFT10-SYNTAX-MATRIX.md) と [DRAFT10-G-EVIDENCE.md](DRAFT10-G-EVIDENCE.md) の本文に残る S は担当 G の作成時点の 213,556 bytes・116 関数。両文書の冒頭に最終 S 317,158 bytes・200 関数と統合済みの旨を追記した | 構文の種類の結論は変わらないが、数値は固定期待値にしない。再測定時に本文を更新する |
-| GitHub Actions | 本記録の作成時点では Draft 10 の変更は未コミット・未 push で、Draft 10 の SHA に対する Run はまだない | 親が push 後に同じ SHA の Run を追跡し、CPU 必須の結果と任意 GPU の状態を記録する。skipped は成功に含めない |
+| GitHub Actions | 実装 SHA `d1423d5` の Run `51234262734` は CPU required 成功、任意 `gpu-optional` は skipped（成功に含めない）。初回 Run `51233823175` は Linux の1引数 128 KiB 上限で Stage1 が失敗し、`--join` チャンク渡しで修正した | 文書のみの後続コミットの Run も同じ SHA で追跡する。GPU 実機ランナーは未接続のため任意群は未実行 |
 
 ## 残る最小反例と次の手順
 
@@ -89,7 +89,7 @@ Draft 10 の S は、規則表・字句・構文と型・Wasm 出力・モジュ
 - **CPU に S を渡す**: `frontend.analyze(S, rules)` は先頭の 0 引数 `op_rows()` で E0001 になる。LSP・Formatter・Linter はこのフロントエンドを共有するため同じ範囲にとどまる。
 - **同じインスタンスでの反復**: 大きなソースを同じインスタンスで繰り返しコンパイルすると、`memgrow` で確保した内部作業領域が回収されず線形メモリが増える。結果の正しさは再利用試験で確認済みであり、資源上限の問題として扱う。
 
-次の手順は、1) 最終 `check.py` と同じ SHA の CI を完了して結果を記録する、2) `module.fool` の 2048 関数超の境界を解消するか旧経路を退役させる、3) `document=True` を維持するか別版でリンク方式にするかを決める、4) GPU・CPU・ツールの受理範囲の差と診断差を順に縮める、5) Lean のモデルと Python 実装の接続を強化し、内部作業領域の回収が要るなら ABI と合わせて設計する、の順である。
+次の手順は、1) `module.fool` の 2048 関数超の境界を解消するか旧経路を退役させる、2) `document=True` を維持するか別版でリンク方式にするかを決める、3) GPU・CPU・ツールの受理範囲の差と診断差を順に縮める、4) Lean のモデルと Python 実装の接続を強化し、内部作業領域の回収が要るなら ABI と合わせて設計する、の順である。
 
 ## 最終検証
 
@@ -103,4 +103,8 @@ Draft 10 の変更を統合した作業ツリーで、ルートから `PATH="$PW
 
 ## push と Actions
 
-基準の HEAD は `bc865f3e026f6996d63af77a77174f55f7134469` である。Draft 10 の変更は検証後に複数のコミットとしてまとめ、通常の `git push origin HEAD:main` で main へ送る。到達 SHA、同じ SHA に対する GitHub Actions の Run URL、CPU 必須群と任意 GPU 群の実状態は push と追跡の完了後にこの節へ記録する。Draft 09 の最終記録（CPU required の成功と任意 `gpu-optional` の skipped）は過去のものであり、Draft 10 の結果には流用しない。
+基準の HEAD は `bc865f3e026f6996d63af77a77174f55f7134469` であった。Draft 10 の変更は理由の分かる4コミット（C0 プリミティブ、fool ドライバと最小ホスト、GPU モジュール枠、QA・Lean・文書）として main に積み、通常の `git push origin HEAD:main` で送った。force や履歴の書き換えは使っていない。
+
+- 実装の到達 SHA: `92465444eabc3adb79382afcce187e31c7350643`。初回 CI Run [51233823175](https://github.com/f4ah6o/fool-lang/actions/runs/51233823175) は CPU required の Stage1 で失敗した。S 317,158 bytes を Linux の1引数上限 128 KiB 超の argv[1] で C0 に渡していたためで、`seed.api.compile_v0` が最大 16,000 文字のチャンクに分け `--join` で渡す修正を追加した。
+- 修正後の実装 SHA: `d1423d591e42f37d76f7d7576f5d66c03fe36b4f`。CI Run [51234262734](https://github.com/f4ah6o/fool-lang/actions/runs/51234262734) を `gh run watch ... --exit-status` で完了まで追跡し、**CPU required (no GPU): success**、任意の **Optional real GPU hardware: skipped** を確認した。skipped は成功に含めない。この Run の CPU required は、Seed、Stage1/2/3、bootstrap 回帰、frontend、tooling、Lean 4 証明（FlatIRRoundTrip を含む）、CPU targets、integration、CPU conformance、E04、P1 CPU 群を実行している。
+- この記録と README を最終状態へ更新する文書のみのコミットは `d1423d5` の後に積む。その最終 SHA と Run URL は最終回答に記す。Draft 09 の記録（CPU required の成功と任意 `gpu-optional` の skipped）は過去のものであり、Draft 10 の結果には流用していない。
