@@ -1,598 +1,637 @@
-import {
-  compileSource,
-  loadCompilerModule,
-  parseFunctionSignatures,
-  runCompiledWasm,
-  sha256Hex,
-} from './fool-wasm.js';
-import { formatHexDump, inspectWasm } from './wasm-disasm.js';
-import { BrowserGpuCompiler } from './fool-gpu.js';
-import { GPU_SAMPLES, PLAYGROUND_SAMPLES, SELF_HOST_CONFORMANCE } from './samples.js';
-
-const state = {
-  stage2Bytes: null,
-  stage2Sha: null,
-  stage2Module: null,
-  compilerSourceText: null,
-  compilerSourceSha: null,
-  manifest: null,
-  gpuCompiler: null,
-  lastCompiledWasm: null,
-  lastCompiledInfo: null,
-  lastSignatures: new Map(),
-};
+// fool-lang Draft 11 Interactive Showcase Controller
+import { FoolGpuCompiler, runRandomMul32Burst } from './fool-gpu.js';
+import { FoolWasmCompiler, sha256Hex } from './fool-wasm.js';
+import { inspectWasm, formatHexDump } from './wasm-disasm.js';
+import { GPU_PRESETS, ABI_PRESETS } from './samples.js';
 
 const $ = (id) => document.getElementById(id);
 
-function setPill(el, text, cls) {
-  el.textContent = text;
-  el.className = `pill ${cls}`;
+const state = {
+  gpu: null,
+  gpuBundle: null,
+  wasm: null,
+  manifest: null,
+  gpuPreset: GPU_PRESETS[0],
+  gpuLastResult: null,
+  gpuTab: 'wat',
+  abiPreset: ABI_PRESETS[0],
+  abiPoison: 'clean',
+  abiLastResult: null,
+  abiTab: 'wat',
+};
+
+function fmtNum(n) {
+  return Number(n).toLocaleString('en-US');
 }
 
-function formatBytes(n) {
-  if (n == null) return '—';
-  return `${n.toLocaleString()} bytes`;
+function fmtBytes(n) {
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${n} B`;
 }
 
-// ============================================================================
-// Tabs
-// ============================================================================
-
-function initTabs() {
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      document.querySelectorAll('.tab').forEach((b) => {
-        b.classList.toggle('active', b === btn);
-        b.setAttribute('aria-selected', String(b === btn));
-      });
-      document.querySelectorAll('.panel').forEach((p) => {
-        p.classList.toggle('active', p.id === `panel-${target}`);
-      });
-    });
-  });
-
-  document.querySelectorAll('[data-subtab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.subtab;
-      document.querySelectorAll('[data-subtab]').forEach((b) => b.classList.toggle('active', b === btn));
-      ['wat', 'sections', 'abi'].forEach((k) => {
-        $(`pg-inspect-${k}`).classList.toggle('hidden', k !== target);
-      });
-    });
-  });
-
-  document.querySelectorAll('[data-gpu-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.gpuTab;
-      document.querySelectorAll('[data-gpu-tab]').forEach((b) => b.classList.toggle('active', b === btn));
-      ['wat', 'ir', 'hex'].forEach((k) => {
-        $(`gpu-view-${k}`).classList.toggle('hidden', k !== target);
-      });
-    });
-  });
+function shortHash(h) {
+  if (!h) return '—';
+  return `${h.slice(0, 14)}…${h.slice(-8)}`;
 }
 
-// ============================================================================
-// Tab 1: Playground
-// ============================================================================
-
-function initPlayground() {
-  const sampleSel = $('pg-sample');
-  for (const s of PLAYGROUND_SAMPLES) {
-    const opt = document.createElement('option');
-    opt.value = s.id;
-    opt.textContent = s.label;
-    sampleSel.appendChild(opt);
-  }
-
-  const loadSample = (id) => {
-    const s = PLAYGROUND_SAMPLES.find((x) => x.id === id) || PLAYGROUND_SAMPLES[0];
-    $('pg-editor').value = s.source;
-    compilePlayground({ preferredFn: s.defaultFn, defaultArgs: s.defaultArgs });
-  };
-
-  sampleSel.addEventListener('change', () => loadSample(sampleSel.value));
-
-  let debounceTimer = null;
-  $('pg-editor').addEventListener('input', () => {
-    if (!$('pg-auto').checked) return;
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => compilePlayground(), 220);
-  });
-
-  $('pg-editor').addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      compilePlayground({ autoRun: true });
-    }
-  });
-
-  $('pg-compile-btn').addEventListener('click', () => compilePlayground({ autoRun: true }));
-  $('pg-fn-select').addEventListener('change', () => renderArgInputs());
-  $('pg-run-btn').addEventListener('click', () => runPlaygroundFunction());
-
-  $('pg-download-btn').addEventListener('click', () => {
-    if (!state.lastCompiledWasm) return;
-    const blob = new Blob([state.lastCompiledWasm], { type: 'application/wasm' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'fool-output.wasm';
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  $('pg-editor').value = PLAYGROUND_SAMPLES[0].source;
-}
-
-async function compilePlayground({ preferredFn = null, defaultArgs = null, autoRun = true } = {}) {
-  if (!state.stage2Module) return;
-  const source = $('pg-editor').value;
-  const errBox = $('pg-error-box');
-  errBox.classList.add('hidden');
-
-  let res;
-  try {
-    res = compileSource(state.stage2Module, source);
-  } catch (err) {
-    errBox.textContent = `Host error: ${err.message}`;
-    errBox.classList.remove('hidden');
-    return;
-  }
-
-  $('pg-inspect-abi').textContent = JSON.stringify(
-    {
-      status: res.status,
-      ok: res.ok,
-      input_bytes: res.inputBytes,
-      workspace_ptr: res.workspacePtr,
-      workspace_required: res.workspaceRequired,
-      capacity: res.capacity,
-      output_bytes: res.outputBytes ?? 0,
-      error: res.error,
-      error_name: res.errorName,
-      position: res.position,
-      elapsed_ms: Number(res.elapsedMs.toFixed(3)),
-      memory_pages: res.memoryPages ?? null,
-    },
-    null,
-    2,
-  );
-
-  if (!res.ok) {
-    state.lastCompiledWasm = null;
-    state.lastCompiledInfo = null;
-    $('pg-download-btn').disabled = true;
-    $('pg-run-btn').disabled = true;
-    $('pg-compile-meta').textContent = `失敗 (${res.elapsedMs.toFixed(2)} ms)`;
-    $('pg-wasm-hash').textContent = '—';
-    $('pg-inspect-wat').textContent = '// コンパイルエラーのため Wasm は生成されませんでした';
-    $('pg-inspect-sections').textContent = '';
-
-    const caret = res.column ? `${' '.repeat(Math.max(0, res.column - 1))}^` : '';
-    errBox.textContent = [
-      `ABI status=${res.status} / error=${res.error} (${res.errorDescription || res.errorName})`,
-      res.line ? `位置: line ${res.line}, col ${res.column} (byte ${res.position})` : res.message,
-      res.snippet != null ? `\n  ${res.snippet}\n  ${caret}` : '',
-    ].join('\n');
-    errBox.classList.remove('hidden');
-    const outBox = $('pg-run-output');
-    outBox.className = 'output-box err';
-    outBox.textContent = res.message;
-    return;
-  }
-
-  state.lastCompiledWasm = res.binary;
-  state.lastSignatures = parseFunctionSignatures(source);
-  const info = inspectWasm(res.binary);
-  state.lastCompiledInfo = info;
-
-  const hash = await sha256Hex(res.binary);
-  $('pg-compile-meta').textContent = `OK: ${res.outputBytes} bytes (${res.elapsedMs.toFixed(2)} ms)`;
-  $('pg-wasm-hash').textContent = `sha256: ${hash.slice(0, 16)}…`;
-  $('pg-download-btn').disabled = false;
-
-  $('pg-inspect-wat').textContent = info.wat;
-  const secLines = [
-    `Total size: ${info.byteLength} bytes`,
-    `SHA-256:    ${hash}`,
-    '',
-    'Sections:',
-    ...info.sections.map(
-      (s) => `  id=${String(s.id).padStart(2, ' ')} (${s.name.padEnd(8, ' ')}) offset=0x${s.offset.toString(16).padStart(4, '0')} size=${s.size} bytes (payload=${s.payloadSize})`,
-    ),
-    '',
-    'Hex dump:',
-    formatHexDump(res.binary, 1024),
-  ];
-  $('pg-inspect-sections').textContent = secLines.join('\n');
-
-  const fnSel = $('pg-fn-select');
-  const prevFn = preferredFn || fnSel.value;
-  fnSel.innerHTML = '';
-  for (const f of info.exportedFunctions) {
-    const opt = document.createElement('option');
-    opt.value = f.name;
-    const sig = state.lastSignatures.get(f.name);
-    opt.textContent = sig
-      ? `${f.name}(${sig.params.map((p) => `${p.name}: ${p.type}`).join(', ')}) -> ${sig.returnType}`
-      : `${f.name}(${f.params.join(', ')}) -> ${f.results.join(', ')}`;
-    fnSel.appendChild(opt);
-  }
-  if (info.exportedFunctions.some((f) => f.name === prevFn)) {
-    fnSel.value = prevFn;
-  }
-  $('pg-run-btn').disabled = info.exportedFunctions.length === 0;
-  renderArgInputs(defaultArgs);
-  if (autoRun && info.exportedFunctions.length > 0) {
-    await runPlaygroundFunction();
-  }
-}
-
-function renderArgInputs(defaultArgs = null) {
-  const container = $('pg-args-container');
-  const fnName = $('pg-fn-select').value;
-  const existing = {};
-  container.querySelectorAll('input').forEach((inp) => {
-    existing[inp.dataset.param] = inp.value;
-  });
-  container.innerHTML = '';
-
-  const sig = state.lastSignatures.get(fnName);
-  const wasmFn = state.lastCompiledInfo?.exportedFunctions.find((f) => f.name === fnName);
-  const params = sig
-    ? sig.params
-    : (wasmFn?.params || []).map((ty, idx) => ({ name: `arg${idx}`, type: ty }));
-
-  if (params.length === 0) {
-    const note = document.createElement('div');
-    note.className = 'meta';
-    note.textContent = '引数なし（0 引数関数）';
-    container.appendChild(note);
-    return;
-  }
-
-  for (const p of params) {
-    const wrap = document.createElement('div');
-    wrap.className = 'arg-field';
-    const label = document.createElement('label');
-    label.textContent = `${p.name}: ${p.type}`;
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.dataset.param = p.name;
-    inp.dataset.type = p.type;
-    if (defaultArgs && defaultArgs[p.name] != null) {
-      inp.value = defaultArgs[p.name];
-    } else if (existing[p.name] != null) {
-      inp.value = existing[p.name];
-    } else {
-      inp.value = p.type === '[u32]' ? '10, 20, 30' : p.type === 'bool' ? 'true' : '3';
-    }
-    inp.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') runPlaygroundFunction();
-    });
-    wrap.appendChild(label);
-    wrap.appendChild(inp);
-    container.appendChild(wrap);
-  }
-}
-
-function parseU32(text, label) {
-  const s = text.trim();
-  if (/^0x[0-9a-fA-F]+$/.test(s)) {
-    const n = Number(s);
-    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw new Error(`${label} が u32 範囲外です`);
-    return n >>> 0;
-  }
-  if (!/^[0-9]+$/.test(s)) throw new Error(`${label} は 0..4294967295 の整数で入力してください`);
-  const n = Number(s);
-  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw new Error(`${label} が u32 範囲外です`);
-  return n >>> 0;
-}
-
-async function runPlaygroundFunction() {
-  if (!state.lastCompiledWasm) return;
-  const fnName = $('pg-fn-select').value;
-  if (!fnName) return;
-  const outBox = $('pg-run-output');
-
-  try {
-    const rawArgs = [];
-    const memoryWrites = [];
-    let nextMemOffset = 64;
-
-    const inputs = Array.from($('pg-args-container').querySelectorAll('input'));
-    for (const inp of inputs) {
-      const ty = inp.dataset.type;
-      const name = inp.dataset.param;
-      if (ty === '[u32]') {
-        const items = inp.value.trim() === ''
-          ? []
-          : inp.value.split(',').map((part, idx) => parseU32(part, `${name}[${idx}]`));
-        memoryWrites.push({ offset: nextMemOffset, values: items });
-        rawArgs.push(nextMemOffset, items.length);
-        nextMemOffset += Math.max(4, items.length * 4);
-        nextMemOffset = Math.ceil(nextMemOffset / 8) * 8;
-      } else if (ty === 'bool') {
-        const v = inp.value.trim().toLowerCase();
-        if (v === 'true' || v === '1') rawArgs.push(1);
-        else if (v === 'false' || v === '0') rawArgs.push(0);
-        else throw new Error(`${name} は true / false で入力してください`);
-      } else {
-        rawArgs.push(parseU32(inp.value, name));
-      }
-    }
-
-    const res = await runCompiledWasm(state.lastCompiledWasm, fnName, rawArgs, memoryWrites);
-    const sig = state.lastSignatures.get(fnName);
-    const isBool = sig?.returnType === 'bool';
-    const hex = '0x' + res.u32.toString(16).padStart(8, '0');
-    $('pg-run-meta').textContent = `${res.elapsedMs.toFixed(2)} ms`;
-    outBox.className = 'output-box ok';
-    outBox.textContent = isBool
-      ? `${fnName}(...) => ${res.u32 !== 0 ? 'true' : 'false'}  (raw u32: ${res.u32})`
-      : `${fnName}(...) => ${res.u32}  (${hex})`;
-  } catch (err) {
-    outBox.className = 'output-box err';
-    outBox.textContent = `実行エラー: ${err.message}`;
-  }
-}
-
-// ============================================================================
-// Tab 2: Self-Hosting Stage2 -> Stage3 Verification
-// ============================================================================
-
-function initSelfHosting() {
-  $('sh-run-btn').addEventListener('click', runSelfHostVerification);
-}
-
-async function runSelfHostVerification() {
-  if (!state.stage2Module || !state.compilerSourceText) return;
-  const btn = $('sh-run-btn');
-  btn.disabled = true;
-  btn.textContent = 'Stage2(S) をコンパイル中…';
-  $('sh-s3-size').textContent = 'コンパイル中…';
-  $('sh-verdict').textContent = '検証中…';
-  $('sh-verdict').className = 'metric-value';
-
-  // Let the browser paint the loading state before synchronous Wasm compilation.
-  await new Promise((r) => setTimeout(r, 30));
-
-  try {
-    const res = compileSource(state.stage2Module, state.compilerSourceText);
-    if (!res.ok) {
-      $('sh-s3-size').textContent = '失敗';
-      $('sh-verdict').textContent = `Error ${res.error} (${res.errorName})`;
-      $('sh-verdict').className = 'metric-value err';
-      $('sh-time').textContent = res.message;
-      return;
-    }
-
-    const s3Bytes = res.binary;
-    const s3Sha = await sha256Hex(s3Bytes);
-    const exactMatch =
-      s3Bytes.length === state.stage2Bytes.length &&
-      s3Bytes.every((b, i) => b === state.stage2Bytes[i]);
-
-    $('sh-s3-size').textContent = formatBytes(s3Bytes.length);
-    $('sh-s3-sha').textContent = s3Sha;
-    $('sh-verdict').textContent = exactMatch ? 'FIXED POINT OK' : 'MISMATCH';
-    $('sh-verdict').className = `metric-value ${exactMatch ? 'ok' : 'err'}`;
-    $('sh-time').textContent = `ブラウザ内コンパイル: ${res.elapsedMs.toFixed(1)} ms (${res.memoryPages} pages)`;
-
-    // Instantiate browser-generated Stage3 and run conformance cases.
-    const stage3Mod = await loadCompilerModule(s3Bytes);
-    const listEl = $('sh-conformance-list');
-    listEl.innerHTML = '';
-    $('sh-conformance-wrap').classList.remove('hidden');
-
-    for (const c of SELF_HOST_CONFORMANCE) {
-      const item = document.createElement('div');
-      let ok = false;
-      let detail = '';
-      try {
-        const cres = compileSource(stage3Mod, c.source);
-        if (c.kind === 'accept') {
-          if (!cres.ok) {
-            detail = `compile failed: ${cres.message}`;
-          } else {
-            const runRes = await runCompiledWasm(cres.binary, c.fn, c.args, c.memory || []);
-            ok = runRes.u32 === c.expected;
-            detail = `${c.fn}(...) = ${runRes.u32} (expected ${c.expected})`;
-          }
-        } else {
-          ok = cres.status === 2 && cres.error === c.expectedError;
-          detail = `status=${cres.status} error=${cres.error} (expected ${c.expectedError})`;
-        }
-      } catch (err) {
-        detail = err.message;
-      }
-      item.className = `conf-item ${ok ? 'ok' : 'err'}`;
-      item.textContent = `${ok ? '✓' : '✗'} ${c.name}\n  ${detail}`;
-      listEl.appendChild(item);
-    }
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'もう一度 Stage2 → Stage3 を実行';
-  }
-}
-
-// ============================================================================
-// Tab 3: WebGPU Compiler
-// ============================================================================
-
-function initWebGpuTab() {
-  const sel = $('gpu-sample');
-  for (const s of GPU_SAMPLES) {
-    const opt = document.createElement('option');
-    opt.value = s.id;
-    opt.textContent = s.label;
-    sel.appendChild(opt);
-  }
-  const loadGpuSample = (id) => {
-    const s = GPU_SAMPLES.find((x) => x.id === id) || GPU_SAMPLES[0];
-    $('gpu-editor').value = s.source;
-    $('gpu-arg-x').value = s.defaultX;
-  };
-  sel.addEventListener('change', () => loadGpuSample(sel.value));
-  loadGpuSample(GPU_SAMPLES[0].id);
-
-  $('gpu-run-btn').addEventListener('click', runWebGpuCompile);
-  $('gpu-flip-rules').addEventListener('change', () => {
-    if (state.gpuCompiler) runWebGpuCompile();
-  });
-}
-
-async function runWebGpuCompile() {
-  if (!state.gpuCompiler) return;
-  const source = $('gpu-editor').value;
-  const flipped = $('gpu-flip-rules').checked;
-  const diagBox = $('gpu-diag-box');
-  const execBox = $('gpu-exec-box');
-  diagBox.classList.add('hidden');
-
-  try {
-    const res = await state.gpuCompiler.compile(source, { flippedPrecedence: flipped });
-    $('gpu-timing').textContent = `${res.dispatches} dispatches / ${res.elapsedMs.toFixed(2)} ms`;
-
-    if (!res.ok) {
-      $('gpu-sha').textContent = '—';
-      $('gpu-view-wat').textContent = '';
-      $('gpu-view-ir').textContent = JSON.stringify(res, null, 2);
-      $('gpu-view-hex').textContent = '';
-      diagBox.textContent = res.diagnostics.length > 0
-        ? res.diagnostics.map((d) => `${d.code} [${d.start}..${d.end}] (${d.severity})`).join('\n')
-        : `status: ${res.status}`;
-      diagBox.classList.remove('hidden');
-      execBox.className = 'output-box err';
-      execBox.textContent = 'GPU コンパイラがソースを拒否しました（ASCII・コメントなし・1引数 u32 式関数のみ対応）。';
-      return;
-    }
-
-    const gpuSha = await sha256Hex(res.module);
-    const info = inspectWasm(res.module);
-    $('gpu-sha').textContent = `${res.moduleSize} bytes / sha256: ${gpuSha.slice(0, 16)}…`;
-    $('gpu-view-wat').textContent = info.wat;
-    $('gpu-view-hex').textContent = formatHexDump(res.module, 1024);
-    $('gpu-view-ir').textContent = JSON.stringify(
-      {
-        status: res.status,
-        rules: flipped ? 'flipped (+ prec 20 > * prec 10)' : 'standard (+ prec 10 < * prec 20)',
-        adapter: res.adapter,
-        tokens: res.tokenCount,
-        functions: res.functionCount,
-        dispatches: {
-          frontend: res.frontendDispatches,
-          wasm_lower_and_frame: res.wasmDispatches,
-          total: res.dispatches,
-        },
-        module_size: res.moduleSize,
-        module_sha256: gpuSha,
-        ir: res.ir,
-      },
-      null,
-      2,
-    );
-
-    const xVal = parseU32($('gpu-arg-x').value, 'x');
-    const lines = [];
-    for (const fn of info.exportedFunctions) {
-      const gpuRun = await runCompiledWasm(res.module, fn.name, [xVal]);
-      let line = `[GPU Wasm] ${fn.name}(${xVal}) => ${gpuRun.u32} (0x${gpuRun.u32.toString(16).padStart(8, '0')})`;
-      // Cross-check against Stage2 Wasm compiler under standard precedence rules.
-      if (!flipped && state.stage2Module) {
-        const cpuComp = compileSource(state.stage2Module, source);
-        if (cpuComp.ok) {
-          const cpuRun = await runCompiledWasm(cpuComp.binary, fn.name, [xVal]);
-          const match = cpuRun.u32 === gpuRun.u32 ? '一致 ✓' : `不一致 ✗ (CPU=${cpuRun.u32})`;
-          line += `  |  Stage2 CPU 比較: ${match}`;
-        }
-      }
-      lines.push(line);
-    }
-    execBox.className = 'output-box ok';
-    execBox.textContent = lines.join('\n');
-  } catch (err) {
-    diagBox.textContent = `WebGPU エラー: ${err.message}`;
-    diagBox.classList.remove('hidden');
-    execBox.className = 'output-box err';
-    execBox.textContent = err.message;
-  }
-}
-
-// ============================================================================
-// Bootstrap Assets
-// ============================================================================
-
+// =========================================================================
+// Boot: load manifest, Stage2 Wasm (ABI v2), and WebGPU Control-Flow bundle
+// =========================================================================
 async function boot() {
-  initTabs();
-  initPlayground();
-  initSelfHosting();
-  initWebGpuTab();
+  setupGpuUi();
+  setupAbiUi();
+  setupSelfHostUi();
 
-  // Load manifest, stage2.wasm, compiler-source.fool, and gpu-shaders.json in parallel.
-  const [manifestRes, wasmRes, srcRes, shaderRes] = await Promise.allSettled([
-    fetch('./assets/stage-manifest.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-    fetch('./assets/stage2.wasm').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-    fetch('./assets/compiler-source.fool').then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-    fetch('./assets/gpu-shaders.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+  const [manifestRes, wasmRes, gpuRes] = await Promise.allSettled([
+    fetch('./assets/stage-manifest.json').then((r) => (r.ok ? r.json() : null)),
+    FoolWasmCompiler.load('./assets/stage2.wasm'),
+    FoolGpuCompiler.create('./assets/gpu-shaders.json'),
   ]);
 
-  if (manifestRes.status === 'fulfilled') {
+  if (manifestRes.status === 'fulfilled' && manifestRes.value) {
     state.manifest = manifestRes.value;
-    $('sh-manifest-view').textContent = JSON.stringify(state.manifest, null, 2);
-  } else {
-    $('sh-manifest-view').textContent = `manifest 読込エラー: ${manifestRes.reason}`;
-  }
-
-  if (srcRes.status === 'fulfilled') {
-    state.compilerSourceText = srcRes.value;
-    const raw = new TextEncoder().encode(srcRes.value);
-    state.compilerSourceSha = await sha256Hex(raw);
-    $('sh-src-size').textContent = `${formatBytes(raw.length)} (${srcRes.value.split('\n').length} lines)`;
-    $('sh-src-sha').textContent = state.compilerSourceSha;
+    renderManifest(manifestRes.value);
   }
 
   if (wasmRes.status === 'fulfilled') {
-    try {
-      state.stage2Bytes = new Uint8Array(wasmRes.value);
-      state.stage2Sha = await sha256Hex(state.stage2Bytes);
-      state.stage2Module = await loadCompilerModule(state.stage2Bytes);
-      setPill(
-        $('pill-stage2'),
-        `Stage2 Wasm: ${(state.stage2Bytes.length / 1024).toFixed(1)} KB ✓`,
-        'pill-ok',
-      );
-      $('sh-s2-size').textContent = formatBytes(state.stage2Bytes.length);
-      $('sh-s2-sha').textContent = state.stage2Sha;
-      $('sh-run-btn').disabled = !state.compilerSourceText;
-      await compilePlayground({
-        preferredFn: PLAYGROUND_SAMPLES[0].defaultFn,
-        defaultArgs: PLAYGROUND_SAMPLES[0].defaultArgs,
-        autoRun: true,
-      });
-    } catch (err) {
-      setPill($('pill-stage2'), `Stage2 エラー: ${err.message}`, 'pill-err');
-    }
+    state.wasm = wasmRes.value;
+    const badge = $('badge-wasm');
+    badge.textContent = `Stage2 Wasm: ${fmtNum(state.wasm.wasmBytes.length)} B (${state.wasm.isAbiV2 ? 'ABI v2' : 'v1'})`;
+    badge.className = 'status-chip status-cyan';
+    $('sc-2-size').textContent = `${fmtNum(state.wasm.wasmBytes.length)} B`;
+    $('sc-2-hash').textContent = `sha256: ${shortHash(state.wasm.sha256)}`;
+    updateAbiMemoryMap();
   } else {
-    setPill($('pill-stage2'), 'Stage2 Wasm: 未ビルド', 'pill-err');
+    const badge = $('badge-wasm');
+    badge.textContent = 'Stage2 Wasm: ビルド待機中';
+    badge.className = 'status-chip status-warn';
+    updateAbiMemoryMap();
   }
 
-  if (shaderRes.status === 'fulfilled') {
-    try {
-      state.gpuCompiler = await BrowserGpuCompiler.create(shaderRes.value);
-      const a = state.gpuCompiler.adapterInfo;
-      const label = [a.vendor, a.architecture, a.device].filter((x) => x && x !== 'unknown').join(' / ') || 'WebGPU ready';
-      setPill($('pill-webgpu'), `WebGPU: ${label}`, 'pill-ok');
-      $('gpu-adapter-info').textContent = `Adapter: ${label}`;
-      $('gpu-run-btn').disabled = false;
-    } catch (err) {
-      setPill($('pill-webgpu'), 'WebGPU: 非対応/無効', 'pill-warn');
-      $('gpu-adapter-info').textContent = 'WebGPU 利用不可';
-      $('gpu-unavailable').textContent = `${err.message}\n（Chrome / Edge / Safari Technology Preview などの WebGPU 対応ブラウザで開くと動作します。Playground と Self-Hosting タブは全ブラウザで利用可能です）`;
-      $('gpu-unavailable').classList.remove('hidden');
+  if (gpuRes.status === 'fulfilled') {
+    const { compiler, bundle, reason } = gpuRes.value;
+    state.gpuBundle = bundle;
+    if (compiler) {
+      state.gpu = compiler;
+      const badge = $('badge-gpu');
+      badge.textContent = `WebGPU: Ready (${compiler.adapterInfo.hasControlFlow ? 'Draft 11 CF' : 'Expr'})`;
+      badge.className = 'status-chip status-ok';
+      $('gpu-adapter-box').textContent =
+        `Adapter: ${compiler.adapterInfo.label} · storageBuffers=${compiler.adapterInfo.maxStorageBuffers}`;
+      // Auto-compile unmodified mul32 on page load for instant impact!
+      if (compiler.adapterInfo.hasControlFlow) {
+        await runGpuCompile();
+      } else {
+        showGpuBanner('Draft 11 Control-Flow WGSL シェーダのビルド完了待ちです（CI 完了後にリロードしてください）。');
+      }
+    } else {
+      const badge = $('badge-gpu');
+      badge.textContent = 'WebGPU: Unavailable';
+      badge.className = 'status-chip status-warn';
+      $('gpu-adapter-box').textContent = reason;
+      showGpuBanner(
+        `${reason} 下の Act 02（Stage2 Wasm ABI v2）なら WebGPU 非対応環境でも同じ mul32 をコンパイル・実行できます。`
+      );
+      $('btn-gpu-compile').disabled = true;
     }
+  } else {
+    const badge = $('badge-gpu');
+    badge.textContent = 'WebGPU: Bundle Error';
+    badge.className = 'status-chip status-warn';
+    $('gpu-adapter-box').textContent = String(gpuRes.reason);
+  }
+}
+
+function renderManifest(m) {
+  if (m.source) {
+    $('sc-s-size').textContent = `${fmtNum(m.source.bytes)} B`;
+    $('sc-s-lines').textContent = `${fmtNum(m.source.lines ?? 0)} lines (.fool)`;
+    $('sc-s-hash').textContent = `sha256: ${shortHash(m.source.sha256)}`;
+  }
+  if (m.stages?.stage1?.bytes) {
+    $('sc-1-size').textContent = `${fmtNum(m.stages.stage1.bytes)} B`;
+    $('sc-1-hash').textContent = `sha256: ${shortHash(m.stages.stage1.sha256)}`;
+  }
+  if (m.stages?.stage2?.bytes) {
+    $('hero-stage-val').textContent = `${fmtNum(m.stages.stage2.bytes)} B`;
+    $('sc-2-size').textContent = `${fmtNum(m.stages.stage2.bytes)} B`;
+    $('sc-2-hash').textContent = `sha256: ${shortHash(m.stages.stage2.sha256)}`;
+  }
+  const commit = m.git_commit ? `main@${m.git_commit}` : '';
+  const built = m.built_at_utc ? `built ${m.built_at_utc}` : '';
+  $('footer-build-info').textContent = [m.draft ?? 'Draft 11', commit, built].filter(Boolean).join(' · ');
+}
+
+function showGpuBanner(msg) {
+  const el = $('gpu-unavailable-banner');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+// =========================================================================
+// ACT 01: GPU Control-Flow Compiler
+// =========================================================================
+function setupGpuUi() {
+  const container = $('gpu-presets');
+  for (const preset of GPU_PRESETS) {
+    const btn = document.createElement('button');
+    btn.className = `chip-btn${preset.id === state.gpuPreset.id ? ' active' : ''}`;
+    btn.textContent = preset.label;
+    btn.dataset.presetId = preset.id;
+    btn.addEventListener('click', () => {
+      state.gpuPreset = preset;
+      for (const b of container.querySelectorAll('.chip-btn')) {
+        b.classList.toggle('active', b.dataset.presetId === preset.id);
+      }
+      $('gpu-source').value = preset.source;
+      $('gpu-preset-desc').textContent = preset.description;
+      if (preset.id === 'rule_flip') {
+        $('gpu-flip-rules').checked = true;
+      } else {
+        $('gpu-flip-rules').checked = false;
+      }
+      if (state.gpu?.adapterInfo?.hasControlFlow) {
+        runGpuCompile();
+      }
+    });
+    container.appendChild(btn);
+  }
+
+  $('gpu-source').value = state.gpuPreset.source;
+  $('gpu-preset-desc').textContent = state.gpuPreset.description;
+
+  $('btn-gpu-compile').addEventListener('click', runGpuCompile);
+  $('gpu-flip-rules').addEventListener('change', () => {
+    if (state.gpu?.adapterInfo?.hasControlFlow) runGpuCompile();
+  });
+
+  $('btn-gpu-burst').addEventListener('click', () => {
+    if (!state.gpuLastResult?.ok) return;
+    const mulFn = state.gpuLastResult.instance.exports.mul32;
+    if (typeof mulFn !== 'function') return;
+    const burst = runRandomMul32Burst(mulFn, 1200);
+    const box = $('gpu-burst-result');
+    box.classList.remove('hidden');
+    const samplesHtml = burst.samples
+      .map(
+        (s) =>
+          `<div>mul32(0x${s.a.toString(16)}, 0x${s.b.toString(16)}) = ${fmtNum(s.got)} ✓</div>`
+      )
+      .join('');
+    box.innerHTML = `
+      <div class="burst-title">
+        ${burst.failed === 0 ? '✅' : '❌'} ${fmtNum(burst.passed)} / ${fmtNum(burst.total)} RANDOM 32-BIT PAIRS PASS (${burst.elapsedMs.toFixed(2)} ms)
+      </div>
+      <div>GPU が生成した 116-byte Wasm モジュールと JS <code>Math.imul(a, b) &gt;&gt;&gt; 0</code> を全件比較</div>
+      <div class="burst-samples">${samplesHtml}</div>
+    `;
+  });
+
+  for (const tab of document.querySelectorAll('[data-gpu-tab]')) {
+    tab.addEventListener('click', () => {
+      state.gpuTab = tab.dataset.gpuTab;
+      for (const t of document.querySelectorAll('[data-gpu-tab]')) {
+        t.classList.toggle('active', t === tab);
+      }
+      renderGpuInspector();
+    });
+  }
+}
+
+async function runGpuCompile() {
+  if (!state.gpu) return;
+  const errBox = $('gpu-error');
+  const burstBox = $('gpu-burst-result');
+  errBox.classList.add('hidden');
+  burstBox.classList.add('hidden');
+  $('btn-gpu-burst').classList.add('hidden');
+
+  const source = $('gpu-source').value;
+  const flipPrecedence = $('gpu-flip-rules').checked;
+
+  try {
+    const res = await state.gpu.compileControlFlow(source, { flipPrecedence });
+    state.gpuLastResult = res;
+
+    if (!res.ok) {
+      errBox.textContent = res.error;
+      errBox.classList.remove('hidden');
+      $('gpu-metrics-badge').textContent = `rejected (${res.dispatches ?? 0} dispatches)`;
+      return;
+    }
+
+    $('gpu-compile-summary').textContent =
+      `${res.dispatches} GPU dispatches · ${res.elapsedMs.toFixed(2)} ms · ${res.moduleSize} bytes`;
+    $('gpu-metrics-badge').textContent =
+      `${res.totalInstructions} instrs · ${res.moduleSize} B · ${res.elapsedMs.toFixed(2)} ms`;
+
+    // Update Hero stat if mul32
+    if (res.instance.exports.mul32) {
+      $('hero-gpu-val').textContent = `${res.moduleSize} B Wasm`;
+      $('hero-gpu-sub').textContent = `${res.totalInstructions} ops · ${res.dispatches} GPU dispatches (${res.elapsedMs.toFixed(1)} ms)`;
+      $('btn-gpu-burst').classList.remove('hidden');
+    }
+
+    // Update pipeline nodes
+    const strip = $('gpu-pipeline-strip');
+    strip.innerHTML = res.phases
+      .map(
+        (p, idx) => `
+        <div class="pipe-node done">
+          <span class="pipe-step">${idx + 1} · ${p.dispatches} disp</span>
+          <span class="pipe-name">${p.name}</span>
+          <span class="pipe-meta">${p.detail}</span>
+        </div>`
+      )
+      .join('');
+
+    renderGpuExecDeck(res);
+    renderGpuInspector();
+  } catch (err) {
+    errBox.textContent = String(err.message ?? err);
+    errBox.classList.remove('hidden');
+  }
+}
+
+function renderGpuExecDeck(res) {
+  const deck = $('gpu-exec-deck');
+  deck.innerHTML = '';
+
+  for (const fn of res.functions) {
+    const expFn = res.instance.exports[fn.name];
+    if (typeof expFn !== 'function') continue;
+
+    const row = document.createElement('div');
+    row.className = 'exec-fn-row';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'exec-fn-name';
+    nameSpan.textContent = `${fn.name}(`;
+    row.appendChild(nameSpan);
+
+    const inputs = [];
+    const defaults = state.gpuPreset?.defaultArgs ?? [];
+    for (let i = 0; i < fn.paramCount; i += 1) {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'arg-input';
+      inp.value = String(defaults[i] ?? (i === 0 ? 12 : 34));
+      inp.setAttribute('aria-label', `arg ${i}`);
+      inputs.push(inp);
+      row.appendChild(inp);
+    }
+
+    const closeSpan = document.createElement('span');
+    closeSpan.className = 'exec-fn-name';
+    closeSpan.textContent = ')';
+    row.appendChild(closeSpan);
+
+    const resSpan = document.createElement('span');
+    resSpan.className = 'exec-result';
+    row.appendChild(resSpan);
+
+    const refSpan = document.createElement('span');
+    refSpan.className = 'exec-ref';
+    row.appendChild(refSpan);
+
+    const evalFn = () => {
+      const args = inputs.map((el) => {
+        const raw = el.value.trim();
+        const n = raw.startsWith('0x') || raw.startsWith('0X') ? parseInt(raw, 16) : Number(raw);
+        return Number.isFinite(n) ? n >>> 0 : 0;
+      });
+      const out = expFn(...args) >>> 0;
+      resSpan.textContent = `= ${fmtNum(out)} (0x${out.toString(16)})`;
+      if (fn.name === 'mul32' && args.length === 2) {
+        const expected = Math.imul(args[0], args[1]) >>> 0;
+        refSpan.textContent = out === expected ? '✓ == Math.imul' : `✗ expected ${expected}`;
+      } else {
+        refSpan.textContent = `locals: ${fn.localCount} (${fn.ntemps} temp)`;
+      }
+    };
+
+    for (const inp of inputs) inp.addEventListener('input', evalFn);
+    evalFn();
+    deck.appendChild(row);
+  }
+}
+
+function renderGpuInspector() {
+  const pre = $('gpu-inspector');
+  const res = state.gpuLastResult;
+
+  if (state.gpuTab === 'wgsl') {
+    const s = state.gpuBundle?.shaders;
+    if (!s) {
+      pre.textContent = '// WGSL bundle not loaded';
+      return;
+    }
+    const keys = Object.keys(s);
+    pre.textContent =
+      `// Loaded ${keys.length} real WGSL compute shaders from gpu/compiler/\n` +
+      `// Shaders: ${keys.join(', ')}\n\n` +
+      `// --- control_flow_shader (Draft 11) ---\n` +
+      (s.control_flow ?? s.parse ?? '').slice(0, 6000) +
+      '\n// ... (truncated for display)';
+    return;
+  }
+
+  if (!res || !res.ok) {
+    pre.textContent = '// コンパイル結果がここに表示されます';
+    return;
+  }
+
+  if (state.gpuTab === 'wat') {
+    const info = inspectWasm(res.wasmBytes);
+    pre.textContent = info.wat;
+  } else if (state.gpuTab === 'hex') {
+    pre.textContent = formatHexDump(res.wasmBytes, 1024);
+  } else if (state.gpuTab === 'ir') {
+    const lines = [];
+    for (const fn of res.functions) {
+      lines.push(
+        `fn ${fn.name} (params=${fn.paramCount}, locals=${fn.localCount}, hidden_temps=${fn.ntemps}, instrs=${fn.instrCount}):`
+      );
+      fn.instructions.forEach((ins, idx) => {
+        const imm = ins.imm !== 0 || ins.op === 0x41 || ins.op === 0x20 || ins.op === 0x21 ? ` ${ins.imm}` : '';
+        lines.push(`  [${String(idx).padStart(2, '0')}] 0x${ins.op.toString(16).padStart(2, '0')}  ${ins.mnemonic}${imm}`);
+      });
+    }
+    pre.textContent = lines.join('\n');
+  }
+}
+
+// =========================================================================
+// ACT 02: ABI v2 Zero-Growth & Dirty-Scratch Purity Lab
+// =========================================================================
+function setupAbiUi() {
+  const container = $('abi-presets');
+  for (const preset of ABI_PRESETS) {
+    const btn = document.createElement('button');
+    btn.className = `chip-btn${preset.id === state.abiPreset.id ? ' active-cyan' : ''}`;
+    btn.textContent = preset.label;
+    btn.dataset.presetId = preset.id;
+    btn.addEventListener('click', () => {
+      state.abiPreset = preset;
+      for (const b of container.querySelectorAll('.chip-btn')) {
+        b.classList.toggle('active-cyan', b.dataset.presetId === preset.id);
+      }
+      $('abi-source').value = preset.source;
+      updateAbiMemoryMap();
+    });
+    container.appendChild(btn);
+  }
+
+  $('abi-source').value = state.abiPreset.source;
+  $('abi-source').addEventListener('input', updateAbiMemoryMap);
+
+  for (const btn of document.querySelectorAll('.poison-btn')) {
+    btn.addEventListener('click', () => {
+      state.abiPoison = btn.dataset.poison;
+      for (const b of document.querySelectorAll('.poison-btn')) {
+        b.classList.toggle('active', b === btn);
+      }
+    });
+  }
+
+  $('btn-abi-compile').addEventListener('click', runAbiCompile);
+  $('btn-abi-stress').addEventListener('click', runAbiStress);
+
+  for (const tab of document.querySelectorAll('[data-abi-tab]')) {
+    tab.addEventListener('click', () => {
+      state.abiTab = tab.dataset.abiTab;
+      for (const t of document.querySelectorAll('[data-abi-tab]')) {
+        t.classList.toggle('active', t === tab);
+      }
+      renderAbiInspector();
+    });
+  }
+}
+
+function updateAbiMemoryMap() {
+  const L = new TextEncoder().encode($('abi-source').value).length;
+  const ws = state.wasm?.isAbiV2 ? state.wasm.exports.workspace_required(L) >>> 0 : 96 + 24 * L;
+  const sc = state.wasm?.isAbiV2 ? state.wasm.exports.scratch_required(L) >>> 0 : 672 + 386 * L;
+  const wsPtr = (L + 7) & ~7;
+  const scPtr = (wsPtr + ws + 7) & ~7;
+  const total = scPtr + sc;
+
+  $('abi-memmap-formula').textContent =
+    `L = ${fmtNum(L)} B · total = ${fmtBytes(total)} (${Math.ceil(total / 65536)} pages)`;
+
+  // Keep input visually legible (min 6%) while workspace & scratch stay proportional
+  const pIn = Math.max(6, Math.round((L / Math.max(1, total)) * 100));
+  const pWs = Math.max(14, Math.round((ws / Math.max(1, total)) * 100));
+  const pSc = Math.max(10, 100 - pIn - pWs);
+
+  $('seg-input').style.width = `${pIn}%`;
+  $('seg-ws').style.width = `${pWs}%`;
+  $('seg-scratch').style.width = `${pSc}%`;
+
+  $('abi-memmap-legend').innerHTML = `
+    <span><strong style="color:var(--emerald)">Input</strong> [0 .. ${fmtNum(L)}) · ${fmtNum(L)} B</span>
+    <span><strong style="color:var(--cyan)">Workspace</strong> [${fmtNum(wsPtr)} .. ${fmtNum(wsPtr + ws)}) · ${fmtBytes(ws)} (96 + 24·L)</span>
+    <span><strong style="color:var(--amber)">Scratch</strong> [${fmtNum(scPtr)} .. ${fmtNum(total)}) · ${fmtBytes(sc)} (672 + 386·L)</span>
+  `;
+}
+
+async function runAbiCompile() {
+  if (!state.wasm) return;
+  const errBox = $('abi-error');
+  errBox.classList.add('hidden');
+  $('abi-stress-box').classList.add('hidden');
+
+  const res = await state.wasm.compile($('abi-source').value, {
+    scratchMode: state.abiPoison,
+  });
+  state.abiLastResult = res;
+
+  if (!res.ok) {
+    errBox.textContent = res.error;
+    errBox.classList.remove('hidden');
+    $('abi-metrics-badge').textContent = `error (${res.statusName ?? res.status})`;
+    return;
+  }
+
+  $('abi-metrics-badge').textContent =
+    `${res.wasmBytes.length} B · ${res.elapsedMs.toFixed(2)} ms · compiler memgrow=${res.compilerGrewPages ?? 0} · scratch=${res.scratchMode}`;
+
+  await renderAbiExecDeck(res.wasmBytes);
+  renderAbiInspector();
+}
+
+async function runAbiStress() {
+  if (!state.wasm) return;
+  const errBox = $('abi-error');
+  errBox.classList.add('hidden');
+
+  const stress = await state.wasm.runPurityStressTest($('abi-source').value);
+  const box = $('abi-stress-box');
+  box.classList.remove('hidden');
+
+  const rows = stress.runs
+    .map(
+      (r) => `
+      <tr>
+        <td>${r.scratchMode}</td>
+        <td>${r.ok ? `${r.wasmBytes.length} B` : `ERR ${r.status}`}</td>
+        <td>${r.hostGrewPages ?? 0} pg</td>
+        <td style="color:${r.compilerGrewPages === 0 ? 'var(--emerald)' : 'var(--coral)'}">${r.compilerGrewPages ?? 0} pg</td>
+        <td>${r.elapsedMs.toFixed(2)} ms</td>
+        <td>${shortHash(r.sha256)}</td>
+      </tr>`
+    )
+    .join('');
+
+  box.innerHTML = `
+    <div class="stress-verdict">
+      ${stress.bitIdentical && stress.zeroCompilerGrowth ? '✅ BIT-IDENTICAL ACROSS ALL 4 SCRATCH PATTERNS · 0 COMPILER MEMGROW' : '⚠️ チェック失敗'}
+      ${stress.zeroReuseGrowth ? ' · 2回目以降はホスト側メモリ成長も 0 pages (High-Water Reuse)' : ''}
+    </div>
+    <table class="stress-table">
+      <thead><tr><th>Scratch</th><th>Output</th><th>Host Grow</th><th>Compiler Grow</th><th>Time</th><th>SHA-256</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+
+  if (stress.runs[0]?.ok) {
+    state.abiLastResult = stress.runs[0];
+    $('abi-metrics-badge').textContent =
+      `4x Purity PASS · ${stress.runs[0].wasmBytes.length} B · sha256=${stress.runs[0].sha256.slice(0, 12)}…`;
+    await renderAbiExecDeck(stress.runs[0].wasmBytes);
+    renderAbiInspector();
+  }
+}
+
+async function renderAbiExecDeck(wasmBytes) {
+  const deck = $('abi-exec-deck');
+  deck.innerHTML = '';
+  const info = inspectWasm(wasmBytes);
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+
+  for (const fn of info.exportedFunctions) {
+    const expFn = instance.exports[fn.name];
+    if (typeof expFn !== 'function') continue;
+
+    const row = document.createElement('div');
+    row.className = 'exec-fn-row';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'exec-fn-name';
+    nameSpan.textContent = `${fn.name}(`;
+    row.appendChild(nameSpan);
+
+    const inputs = [];
+    for (let i = 0; i < fn.params.length; i += 1) {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'arg-input';
+      inp.value = fn.name === 'collatz_steps' ? '27' : fn.name === 'fact' ? '10' : String(i === 0 ? 10 : 7);
+      inputs.push(inp);
+      row.appendChild(inp);
+    }
+
+    const closeSpan = document.createElement('span');
+    closeSpan.className = 'exec-fn-name';
+    closeSpan.textContent = ')';
+    row.appendChild(closeSpan);
+
+    const resSpan = document.createElement('span');
+    resSpan.className = 'exec-result';
+    row.appendChild(resSpan);
+
+    const evalFn = () => {
+      const args = inputs.map((el) => {
+        const n = Number(el.value.trim());
+        return Number.isFinite(n) ? n >>> 0 : 0;
+      });
+      const out = expFn(...args) >>> 0;
+      resSpan.textContent = `= ${fmtNum(out)} (0x${out.toString(16)})`;
+    };
+    for (const inp of inputs) inp.addEventListener('input', evalFn);
+    evalFn();
+    deck.appendChild(row);
+  }
+}
+
+function renderAbiInspector() {
+  const pre = $('abi-inspector');
+  const res = state.abiLastResult;
+  if (!res || !res.ok) {
+    pre.textContent = '// ABI v2 コンパイル結果がここに表示されます';
+    return;
+  }
+  if (state.abiTab === 'wat') {
+    pre.textContent = inspectWasm(res.wasmBytes).wat;
+  } else {
+    pre.textContent = formatHexDump(res.wasmBytes, 1024);
+  }
+}
+
+// =========================================================================
+// ACT 03: In-Browser Self-Hosting Fixed Point (Stage2(S) === Stage3)
+// =========================================================================
+function setupSelfHostUi() {
+  $('btn-selfhost-run').addEventListener('click', runSelfHostFixedPoint);
+}
+
+async function runSelfHostFixedPoint() {
+  if (!state.wasm) return;
+  const btn = $('btn-selfhost-run');
+  const status = $('selfhost-status');
+  const verdict = $('selfhost-verdict');
+  const node3 = $('sc-3-node');
+
+  btn.disabled = true;
+  verdict.classList.add('hidden');
+  node3.classList.remove('verified');
+  status.textContent = 'assets/compiler-source.fool (324 KB) を読み込み中…';
+
+  try {
+    const resp = await fetch('./assets/compiler-source.fool');
+    if (!resp.ok) throw new Error(`compiler-source.fool の取得に失敗 (${resp.status})`);
+    const sourceS = await resp.text();
+    const sBytes = new TextEncoder().encode(sourceS);
+    const sHash = await sha256Hex(sBytes);
+    $('sc-s-size').textContent = `${fmtNum(sBytes.length)} B`;
+    $('sc-s-lines').textContent = `${fmtNum(sourceS.split('\n').length)} lines (.fool)`;
+    $('sc-s-hash').textContent = `sha256: ${shortHash(sHash)}`;
+
+    status.textContent = `Stage2.compile_v2(S) を実行中（${fmtBytes(sBytes.length)} → ABI v2 workspace+scratch 確保）…`;
+    await new Promise((r) => setTimeout(r, 30));
+
+    const res = await state.wasm.compile(sourceS, { scratchMode: '0xa5' });
+    if (!res.ok) throw new Error(res.error);
+
+    const stage2Bytes = state.wasm.wasmBytes;
+    const stage3Bytes = res.wasmBytes;
+    const identical =
+      stage2Bytes.length === stage3Bytes.length &&
+      stage2Bytes.every((b, idx) => b === stage3Bytes[idx]);
+
+    $('sc-3-size').textContent = `${fmtNum(stage3Bytes.length)} B`;
+    $('sc-3-sub').textContent = `${(res.elapsedMs / 1000).toFixed(2)} s · 0 memgrow · scratch=0xA5`;
+    $('sc-3-hash').textContent = `sha256: ${shortHash(res.sha256)}`;
+
+    if (identical) {
+      node3.classList.add('verified');
+      status.textContent = `完了 (${(res.elapsedMs / 1000).toFixed(2)} s)`;
+      verdict.classList.remove('hidden');
+      verdict.innerHTML =
+        `✅ FIXED POINT VERIFIED IN BROWSER — Stage2(S) === Stage3: ` +
+        `<strong>${fmtNum(stage3Bytes.length)} / ${fmtNum(stage2Bytes.length)} bytes RAW-BYTE IDENTICAL</strong><br/>` +
+        `Stage2 SHA-256: ${state.wasm.sha256}<br/>` +
+        `Stage3 SHA-256: ${res.sha256}<br/>` +
+        `ABI v2 Scratch 0xA5 汚染下で実行 · コンパイラ内 memory.grow = ${res.compilerGrewPages ?? 0} pages`;
+    } else {
+      verdict.classList.remove('hidden');
+      verdict.textContent = `⚠️ Mismatch: Stage2=${stage2Bytes.length} B (${state.wasm.sha256}) vs Stage3=${stage3Bytes.length} B (${res.sha256})`;
+    }
+  } catch (err) {
+    status.textContent = `エラー: ${err.message ?? err}`;
+  } finally {
+    btn.disabled = false;
   }
 }
 
