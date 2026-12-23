@@ -15,8 +15,8 @@ test_oracle_agrees_with_python_ast (research.e04.tests.test_e04.OracleTests.test
 test_oracle_rejects_invalid (research.e04.tests.test_e04.OracleTests.test_oracle_rejects_invalid) ... ok
 
 ----------------------------------------------------------------------
-Ran 14 tests in 24.899s
+Ran 14 tests in 25.002s
 
 OK
 
-e04: PASS (exit 0, 24.931s)
+e04: PASS (exit 0, 25.037s)

@@ -59,6 +59,16 @@ test_N05_invalid_character_is_E0001_whole (gpu.compiler.tests.test_robustness.Te
 test_D01_operator_removed_from_rules_is_not_an_operator (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D01_operator_removed_from_rules_is_not_an_operator) ... ok
 test_D02_all_rules_rows_are_used (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D02_all_rules_rows_are_used) ... ok
 test_D03_invalid_rules_rejected_on_host (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D03_invalid_rules_rejected_on_host) ... ok
+test_B10_runner_module_bytes_and_gpu_free_import (gpu.compiler.tests.test_wasm_bytes.TestCpuReferenceRunner.test_B10_runner_module_bytes_and_gpu_free_import) ... ok
+test_B01_sleb_continuation_bytes_at_every_width_boundary (gpu.compiler.tests.test_wasm_bytes.TestGpuByteEmission.test_B01_sleb_continuation_bytes_at_every_width_boundary) ... ok
+test_B02_uleb_reference_boundaries_and_gpu_local_get_index_zero (gpu.compiler.tests.test_wasm_bytes.TestGpuByteEmission.test_B02_uleb_reference_boundaries_and_gpu_local_get_index_zero) ... ok
+test_B05_random_expressions_match_cpu_module_and_node_execution (gpu.compiler.tests.test_wasm_bytes.TestGpuModuleAgreement.test_B05_random_expressions_match_cpu_module_and_node_execution) ... ok
+test_B06_multi_function_module_bytes_and_execution (gpu.compiler.tests.test_wasm_bytes.TestGpuModuleAgreement.test_B06_multi_function_module_bytes_and_execution) ... ok
+test_B07_many_functions_crossing_workgroup_boundary_and_reverse (gpu.compiler.tests.test_wasm_bytes.TestGpuModuleAgreement.test_B07_many_functions_crossing_workgroup_boundary_and_reverse) ... ok
+test_B03_non_commutative_layout_and_exact_byte_streams (gpu.compiler.tests.test_wasm_bytes.TestGpuOperandOrder.test_B03_non_commutative_layout_and_exact_byte_streams) ... ok
+test_B04_rules_drive_opcode_bytes_and_semantic_swap (gpu.compiler.tests.test_wasm_bytes.TestGpuOperandOrder.test_B04_rules_drive_opcode_bytes_and_semantic_swap) ... ok
+test_B08_gpu_postorder_equals_flat_ir_and_is_deterministic (gpu.compiler.tests.test_wasm_bytes.TestGpuPostorderAndFlatIr.test_B08_gpu_postorder_equals_flat_ir_and_is_deterministic) ... ok
+test_B09_plan_reports_gpu_and_cpu_split_honestly (gpu.compiler.tests.test_wasm_bytes.TestGpuPostorderAndFlatIr.test_B09_plan_reports_gpu_and_cpu_split_honestly) ... ok
 test_W03_contract_and_mixed_expressions_match_reference (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W03_contract_and_mixed_expressions_match_reference) ... ok
 test_W04_rules_drive_semantic_to_opcode_lowering (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W04_rules_drive_semantic_to_opcode_lowering) ... ok
 test_W05_multi_function_offsets_restart_per_function (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W05_multi_function_offsets_restart_per_function) ... ok
@@ -77,8 +87,8 @@ test_W15_unsupported_semantic_is_reported_not_silently_lowered (gpu.compiler.tes
 test_W16_analyze_detailed_opt_in_keeps_default_shape (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W16_analyze_detailed_opt_in_keeps_default_shape) ... ok
 
 ----------------------------------------------------------------------
-Ran 76 tests in 26.043s
+Ran 86 tests in 28.363s
 
 OK
 
-gpu.compiler: PASS (exit 0, 26.141s)
+gpu.compiler: PASS (exit 0, 28.505s)

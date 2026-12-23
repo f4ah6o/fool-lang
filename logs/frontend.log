@@ -54,8 +54,8 @@ test_undefined_name_and_number_range_ranges (frontend.tests.test_frontend.TypeAn
 test_w0001_only_for_confirmed_multiplication_by_literal_one (frontend.tests.test_frontend.TypeAndLintTests.test_w0001_only_for_confirmed_multiplication_by_literal_one) ... ok
 
 ----------------------------------------------------------------------
-Ran 53 tests in 0.763s
+Ran 53 tests in 0.785s
 
 OK
 
-frontend: PASS (exit 0, 0.814s)
+frontend: PASS (exit 0, 0.833s)

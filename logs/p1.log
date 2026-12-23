@@ -1,39 +1,39 @@
 $ python qa/check_p1.py
 [PASS] p1.deep.accept.left_chain_999
 [PASS] p1.deep.wasm.left_chain_999
-[PASS] p1.deep.wgsl.left_chain_999
 [PASS] p1.deep.lean.left_chain_999
 [PASS] p1.deep.accept.left_chain_1000
 [PASS] p1.deep.wasm.left_chain_1000
-[PASS] p1.deep.wgsl.left_chain_1000
 [PASS] p1.deep.lean.left_chain_1000
 [PASS] p1.deep.accept.left_chain_1001
 [PASS] p1.deep.wasm.left_chain_1001
-[PASS] p1.deep.wgsl.left_chain_1001
 [PASS] p1.deep.lean.left_chain_1001
 [PASS] p1.deep.accept.left_chain_1024
 [PASS] p1.deep.wasm.left_chain_1024
-[PASS] p1.deep.wgsl.left_chain_1024
 [PASS] p1.deep.lean.left_chain_1024
 [PASS] p1.deep.accept.right_nested_512
 [PASS] p1.deep.wasm.right_nested_512
-[PASS] p1.deep.wgsl.right_nested_512
 [PASS] p1.deep.lean.right_nested_512
 [PASS] p1.deep.accept.parens_1023
 [PASS] p1.deep.wasm.parens_1023
-[PASS] p1.deep.wgsl.parens_1023
 [PASS] p1.deep.lean.parens_1023
 [PASS] p1.deep.accept.balanced_1024
 [PASS] p1.deep.wasm.balanced_1024
-[PASS] p1.deep.wgsl.balanced_1024
 [PASS] p1.deep.lean.balanced_1024
 [PASS] p1.deep.accept.balanced_1025
 [PASS] p1.deep.wasm.balanced_1025
-[PASS] p1.deep.wgsl.balanced_1025
 [PASS] p1.deep.lean.balanced_1025
 [PASS] p1.deep.reject.left_chain_1025
 [PASS] p1.deep.reject.parens_1024
 [PASS] p1.deep.reject.right_nested_513
+[PASS] p1.deep.wgsl.left_chain_999
+[PASS] p1.deep.wgsl.left_chain_1000
+[PASS] p1.deep.wgsl.left_chain_1001
+[PASS] p1.deep.wgsl.left_chain_1024
+[PASS] p1.deep.wgsl.right_nested_512
+[PASS] p1.deep.wgsl.parens_1023
+[PASS] p1.deep.wgsl.balanced_1024
+[PASS] p1.deep.wgsl.balanced_1025
 [PASS] p1.literal.frontend.zeros_5000_bare
 [PASS] p1.literal.format.zeros_5000_bare
 [PASS] p1.literal.cli.zeros_5000_bare
@@ -81,6 +81,12 @@ $ python qa/check_p1.py
 [PASS] p1.lsp.invalid_edit.missing_range_end
 [PASS] p1.lsp.invalid_edit.line_wrong_type
 [PASS] p1.lsp.invalid_edit.content_changes_null
+[PASS] p1.lsp.invalid_edit.missing_text_full_replacement
+[PASS] p1.lsp.invalid_edit.missing_text_range
+[PASS] p1.lsp.invalid_edit.reversed_range_character
+[PASS] p1.lsp.invalid_edit.reversed_range_multiline
+[PASS] p1.lsp.invalid_edit.atomic_multi_edit_second_missing_text
+[PASS] p1.lsp.invalid_edit.atomic_multi_edit_second_reversed
 [PASS] p1.lsp.valid_change.clean_publish_hover_format
 [PASS] p1.lsp.version.stale_after_v2_ignored
 [PASS] p1.lsp.version.same_after_v2_ignored
@@ -96,6 +102,6 @@ $ python qa/check_p1.py
 [PASS] p1.lsp.crlf_emoji.shutdown
 [PASS] p1.lsp.literal.huge_publish_ranges
 [PASS] p1.lsp.literal.shutdown
-SUMMARY PASS=97 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=9.35s
+SUMMARY PASS=103 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=9.39s
 
-p1: PASS (exit 0, 9.386s)
+p1: PASS (exit 0, 9.432s)

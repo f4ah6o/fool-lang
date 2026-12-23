@@ -1,0 +1,8 @@
+$ python bootstrap/tests/test_multi.py
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 1.265s
+
+OK
+
+bootstrap-multi: PASS (exit 0, 1.296s)

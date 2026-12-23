@@ -54,7 +54,7 @@
 | `tooling` unittest | **43 tests OK** |
 | `qa/run_conformance.py --freeze-check-only` | **5 PASS / 0 FAIL**、凍結 5 ファイル不変 |
 | Lean `IrSemantics.lean` | 23 定理、依存公理 `propext`/`Quot.sound`、`sorry`/`admit` なし |
-| 最終 `check.py` | 下の「最終検証」に実測を記録 |
+| 最終 `check.py` | **27 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0**。13 変異すべて KILLED。内訳は下の「最終検証」 |
 
 ## 未達・境界
 
@@ -69,4 +69,12 @@
 
 ## 最終検証
 
-最終 HEAD と `check.py` の結果、push した SHA、GitHub Actions の Run URL は、この節を書いた後に実測で追記する。
+ルートで `PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH" .venv/bin/python check.py` を実行し、**27 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** を得た。群別の結果は `logs/summary.json`、生ログは `logs/*.log` にある。
+
+- 追加された bootstrap 群: `bootstrap-control` 3.366 秒、`bootstrap-multi` 1.296 秒、`bootstrap-ops` 3.388 秒、`bootstrap-locals` 2.699 秒、`stage` 1.261 秒。すべて PASS。
+- 既存群: `seed` 8.845 秒、`frontend` 0.833 秒、`tooling` 8.12 秒、`gpu.compiler` 28.505 秒、`targets` 14.32 秒、`Mul32`/`RedAt`/`GeneratedExamples`、`integration` 1.584 秒、`hardware` 2.648 秒、`conformance` 9.039 秒、`p1` 9.432 秒、`e04` 25.037 秒、`mutations` 348.46 秒（13 変異すべて KILLED）。
+- `python -m bootstrap.stage --out /tmp/fool-d09-evidence/stage-final --json` は終了値 0、`overall_status=success`、`self_hosted=true`、Stage2/Stage3 29,910 bytes 一致。
+- Stage2 Wasm を Node のみ（PATH は node のディレクトリだけ）で `bootstrap/host.mjs` に渡して S を再構築した結果も 29,910 bytes、SHA-256 `5ef455c0…cae4c` で Stage2/Stage3 と完全一致した。
+- `qa/check_links.py` は 23 Markdown / 198 相対リンク成功、`qa/run_conformance.py --freeze-check-only` は 5 PASS、`git diff --check` は成功。
+
+push した SHA と GitHub Actions の Run URL は、この文書を書いた後に実測で追記する。

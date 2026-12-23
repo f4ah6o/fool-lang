@@ -1,4 +1,4 @@
 $ wasm-validate --version
 1.0.42
 
-wasm-validate: PASS (exit 0, 0.008s)
+wasm-validate: PASS (exit 0, 0.014s)

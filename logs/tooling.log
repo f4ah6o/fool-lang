@@ -21,6 +21,8 @@ test_crlf_emoji_utf16_edit_missing_operand_and_recovery (tooling.tests.test_lsp.
 test_huge_integer_literals_over_stdio_and_cli (tooling.tests.test_lsp.LspStdioTests.test_huge_integer_literals_over_stdio_and_cli) ... ok
 test_initialize_didopen_hover_format_didchange_shutdown_exit (tooling.tests.test_lsp.LspStdioTests.test_initialize_didopen_hover_format_didchange_shutdown_exit) ... ok
 test_invalid_edits_are_rejected_atomically_and_next_version_recovers (tooling.tests.test_lsp.LspStdioTests.test_invalid_edits_are_rejected_atomically_and_next_version_recovers) ... ok
+test_missing_text_and_reversed_range_leave_document_buffer_version_unchanged (tooling.tests.test_lsp.LspStdioTests.test_missing_text_and_reversed_range_leave_document_buffer_version_unchanged)
+A bad content change must not be silently turned into an edit. ... ok
 test_old_same_and_invalid_versions_are_ignored_then_next_edit_recovers (tooling.tests.test_lsp.LspStdioTests.test_old_same_and_invalid_versions_are_ignored_then_next_edit_recovers) ... ok
 test_unknown_request_and_exit_without_shutdown (tooling.tests.test_lsp.LspStdioTests.test_unknown_request_and_exit_without_shutdown) ... ok
 test_utf16_after_emoji_and_non_ascii_comment (tooling.tests.test_lsp.LspStdioTests.test_utf16_after_emoji_and_non_ascii_comment) ... ok
@@ -33,13 +35,18 @@ test_utf8_byte_offsets_to_string_indices (tooling.tests.test_positions.PositionC
 test_apply_full_replacement_without_range (tooling.tests.test_positions.RangeEditTests.test_apply_full_replacement_without_range) ... ok
 test_apply_single_range_edit (tooling.tests.test_positions.RangeEditTests.test_apply_single_range_edit) ... ok
 test_edit_whole_emoji_comment_with_utf16_columns (tooling.tests.test_positions.RangeEditTests.test_edit_whole_emoji_comment_with_utf16_columns) ... ok
+test_invalid_later_change_rejects_whole_notification (tooling.tests.test_positions.RangeEditTests.test_invalid_later_change_rejects_whole_notification) ... ok
+test_legitimate_empty_text_deletion_is_still_allowed (tooling.tests.test_positions.RangeEditTests.test_legitimate_empty_text_deletion_is_still_allowed) ... ok
+test_malformed_change_entries_raise_value_error (tooling.tests.test_positions.RangeEditTests.test_malformed_change_entries_raise_value_error) ... ok
+test_missing_text_is_rejected_not_treated_as_empty_string (tooling.tests.test_positions.RangeEditTests.test_missing_text_is_rejected_not_treated_as_empty_string) ... ok
 test_multiline_edit_across_crlf (tooling.tests.test_positions.RangeEditTests.test_multiline_edit_across_crlf) ... ok
 test_multiple_changes_in_one_notification_are_sequential (tooling.tests.test_positions.RangeEditTests.test_multiple_changes_in_one_notification_are_sequential) ... ok
+test_reversed_range_is_rejected_not_swapped (tooling.tests.test_positions.RangeEditTests.test_reversed_range_is_rejected_not_swapped) ... ok
 test_utf16_range_edit_after_emoji (tooling.tests.test_positions.RangeEditTests.test_utf16_range_edit_after_emoji) ... ok
 
 ----------------------------------------------------------------------
-Ran 37 tests in 7.260s
+Ran 43 tests in 8.059s
 
 OK
 
-tooling: PASS (exit 0, 7.304s)
+tooling: PASS (exit 0, 8.12s)

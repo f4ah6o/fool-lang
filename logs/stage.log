@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_stage.py
-.....
+................
 ----------------------------------------------------------------------
-Ran 5 tests in 0.514s
+Ran 16 tests in 1.204s
 
 OK
 
-stage: PASS (exit 0, 0.548s)
+stage: PASS (exit 0, 1.261s)

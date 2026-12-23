@@ -1,0 +1,8 @@
+$ python bootstrap/tests/test_locals.py
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 2.666s
+
+OK
+
+bootstrap-locals: PASS (exit 0, 2.699s)

@@ -9,18 +9,18 @@ test_I10_wrong_result_type (test_integration.Bootstrap.test_I10_wrong_result_typ
 test_I07_edit_to_execution (test_integration.Editor.test_I07_edit_to_execution) ... ok
 
 ----------------------------------------------------------------------
-Ran 8 tests in 1.293s
+Ran 8 tests in 1.540s
 
 OK
 I01 52e0918e09d8d0b5faff975707fc4a404ca7d992a25ecd525408d3b8ca01ceba [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
 I01 52e0918e09d8d0b5faff975707fc4a404ca7d992a25ecd525408d3b8ca01ceba [[43, 20, 0, 1], [42, 10, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [2, 1, [1, 1, ['lit', 1, 1], ['arg', 1, 0]], ['lit', 1, 2]]}] [8, 2] 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n'
 I01 52e0918e09d8d0b5faff975707fc4a404ca7d992a25ecd525408d3b8ca01ceba [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
 I02 85 functions x 5 inputs; seed=12309
-I04 NOT SELF-HOSTED: op_rows compiled; first failure byte 632 'if col == 0 {' Stage 2/3 NOT RUN
+I04 SELF-INPUT: single module compiled 29910 bytes, 112 functions; document driver stops at independent call byte 1131
 I07 1 []
 I07 2 [{'range': {'start': {'line': 0, 'character': 28}, 'end': {'line': 0, 'character': 28}}, 'severity': 1, 'code': 'E0001', 'source': 'fool', 'message': 'syntax error', 'data': {'args': [], 'start': 28, 'end': 28}}]
 I07 3 []
 I07 4 []
 I07 formatted source 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n' Wasm [7, 1]
 
-integration: PASS (exit 0, 1.335s)
+integration: PASS (exit 0, 1.584s)
