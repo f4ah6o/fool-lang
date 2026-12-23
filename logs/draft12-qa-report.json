@@ -1,6 +1,6 @@
 {
   "schema": "fool-draft12-qa/1",
-  "generated_at": "2026-12-23T20:33:57+0900",
+  "generated_at": "2026-12-23T23:31:56+0900",
   "environment": {
     "python": "3.13.18",
     "node": "/Users/fu2hito/.vite-plus/js_runtime/node/26.15.1/bin/node",
@@ -108,7 +108,7 @@
         ],
         "checked": 5
       },
-      "seconds": 27.678
+      "seconds": 10.7
     },
     {
       "group": "A",
@@ -327,7 +327,7 @@
           }
         ]
       },
-      "seconds": 22.435
+      "seconds": 10.948
     },
     {
       "group": "A",
@@ -360,7 +360,7 @@
         "killed": 5,
         "total": 5
       },
-      "seconds": 14.138
+      "seconds": 9.957
     },
     {
       "group": "A2",
@@ -532,7 +532,7 @@
         ],
         "checked": 16
       },
-      "seconds": 0.143
+      "seconds": 0.069
     },
     {
       "group": "A2",
@@ -540,7 +540,7 @@
       "needs_gpu": false,
       "status": "PASS",
       "data": {
-        "mutant_compile_seconds": 0.515,
+        "mutant_compile_seconds": 0.069,
         "mutant_bytes": 56380,
         "mutant_sha256": "b4100f85dfaee19f456147d7a0c24ade55b3193d57a76bd40d24b85553785ba7",
         "negatives_accepted_by_mutant": 3,
@@ -565,7 +565,504 @@
           }
         ]
       },
-      "seconds": 0.652
+      "seconds": 0.174
+    },
+    {
+      "group": "M2",
+      "name": "M2.forward_reference",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "source": "fn twice(a: u32) -> u32 { return a + a }\nfn quad(x: u32) -> u32 { return twice(twice(x)) }\n",
+        "module_bytes": 82,
+        "module_sha256": "3cfb00979867bda1dbaf59daa3706eb6900efa3b8665bbc89d510e0640cb4146",
+        "exports": [
+          {
+            "name": "twice",
+            "kind": "func",
+            "index": 0
+          },
+          {
+            "name": "quad",
+            "kind": "func",
+            "index": 1
+          }
+        ],
+        "calls": 10,
+        "plan_functions": [
+          "twice",
+          "quad"
+        ],
+        "quad_calls": [
+          [
+            "twice",
+            [
+              0
+            ]
+          ],
+          [
+            "twice",
+            [
+              1
+            ]
+          ],
+          [
+            "twice",
+            [
+              7
+            ]
+          ],
+          [
+            "twice",
+            [
+              2147483648
+            ]
+          ],
+          [
+            "twice",
+            [
+              4294967295
+            ]
+          ],
+          [
+            "quad",
+            [
+              0
+            ]
+          ],
+          [
+            "quad",
+            [
+              1
+            ]
+          ],
+          [
+            "quad",
+            [
+              7
+            ]
+          ],
+          [
+            "quad",
+            [
+              2147483648
+            ]
+          ],
+          [
+            "quad",
+            [
+              4294967295
+            ]
+          ]
+        ],
+        "compile_seconds": 0.2527,
+        "byte_exact_with_hand_written_oracle": true,
+        "oracle_bytes": 82,
+        "oracle_sha256": "3cfb00979867bda1dbaf59daa3706eb6900efa3b8665bbc89d510e0640cb4146",
+        "cpu_baseline_byte_exact": false,
+        "cpu_baseline_bytes": 170
+      },
+      "seconds": 8.102
+    },
+    {
+      "group": "M2",
+      "name": "M2.negative_and_variant",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "variants": [
+          {
+            "variant": "declaration_order_swapped",
+            "module_bytes": 82,
+            "sha256": "4c7c933986005f61033f9df80e89b263e11d2e2e727b10b1d75f56fd01cf3206",
+            "values_ok": true
+          },
+          {
+            "variant": "negatives",
+            "cases": [
+              {
+                "label": "undefined_callee",
+                "expected_code": "E0003",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0003",
+                  "E0003"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 3
+              },
+              {
+                "label": "wrong_arity",
+                "expected_code": "E0002",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0002",
+                  "E0002"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 2
+              },
+              {
+                "label": "duplicate_name",
+                "expected_code": "E0005",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0005",
+                  "E0005"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 5
+              },
+              {
+                "label": "reserved_memory",
+                "expected_code": "E0005",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0005",
+                  "E0005"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 5
+              },
+              {
+                "label": "direct_recursion",
+                "expected_code": "E0006",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0006"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 6
+              },
+              {
+                "label": "mutual_recursion",
+                "expected_code": "E0006",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0006",
+                  "E0006"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 6
+              },
+              {
+                "label": "wrong_arg_type",
+                "expected_code": "E0002",
+                "gpu_status": "rejected",
+                "gpu_codes": [
+                  "E0002"
+                ],
+                "bytes": null,
+                "cpu_status": 2,
+                "cpu_error": 2
+              }
+            ],
+            "checked": 7
+          }
+        ]
+      },
+      "seconds": 9.063
+    },
+    {
+      "group": "M3",
+      "name": "M3.unmodified_v1_gpu",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "source_sha256": "8ca850f002a3f210d825ba1c86a2f58e3d5d81aa1e1e6c7101f3d2bbb7e43730",
+        "source_bytes": 2468,
+        "module_bytes": 681,
+        "module_sha256": "d7526463232f1769594fe21df5fb5b5dc5bb1ef3df62f17763d1503c76075a6a",
+        "sections": [
+          "type",
+          "function",
+          "memory",
+          "export",
+          "code"
+        ],
+        "exports": [
+          {
+            "name": "op_rows",
+            "kind": "func",
+            "index": 0
+          },
+          {
+            "name": "op_at",
+            "kind": "func",
+            "index": 1
+          },
+          {
+            "name": "meaning_of",
+            "kind": "func",
+            "index": 2
+          },
+          {
+            "name": "type_rows",
+            "kind": "func",
+            "index": 3
+          },
+          {
+            "name": "type_at",
+            "kind": "func",
+            "index": 4
+          },
+          {
+            "name": "type_of",
+            "kind": "func",
+            "index": 5
+          },
+          {
+            "name": "mul32",
+            "kind": "func",
+            "index": 6
+          },
+          {
+            "name": "eval_ref",
+            "kind": "func",
+            "index": 7
+          },
+          {
+            "name": "memory",
+            "kind": "memory",
+            "index": 0
+          }
+        ],
+        "compile_seconds": 8.0888,
+        "plan_functions": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "mul32",
+          "eval_ref"
+        ],
+        "plan_status": "ok",
+        "call_edges": {
+          "op_rows": [],
+          "op_at": [],
+          "meaning_of": [
+            0,
+            1,
+            1
+          ],
+          "type_rows": [],
+          "type_at": [],
+          "type_of": [
+            3,
+            4,
+            4,
+            4,
+            4
+          ],
+          "mul32": [],
+          "eval_ref": [
+            6
+          ]
+        },
+        "summary": {
+          "op_rows": {
+            "cases": 1,
+            "gpu_match_independent": 1,
+            "stage2_match_independent": 1,
+            "stage3_match_independent": 1
+          },
+          "op_at": {
+            "cases": 35,
+            "gpu_match_independent": 35,
+            "stage2_match_independent": 35,
+            "stage3_match_independent": 35
+          },
+          "meaning_of": {
+            "cases": 21,
+            "gpu_match_independent": 21,
+            "stage2_match_independent": 21,
+            "stage3_match_independent": 21
+          },
+          "type_rows": {
+            "cases": 1,
+            "gpu_match_independent": 1,
+            "stage2_match_independent": 1,
+            "stage3_match_independent": 1
+          },
+          "type_at": {
+            "cases": 35,
+            "gpu_match_independent": 35,
+            "stage2_match_independent": 35,
+            "stage3_match_independent": 35
+          },
+          "type_of": {
+            "cases": 125,
+            "gpu_match_independent": 125,
+            "stage2_match_independent": 125,
+            "stage3_match_independent": 125
+          },
+          "mul32": {
+            "cases": 1250,
+            "gpu_match_independent": 1250,
+            "stage2_match_independent": 1250,
+            "stage3_match_independent": 1250
+          },
+          "eval_ref": {
+            "cases": 405,
+            "gpu_match_independent": 405,
+            "stage2_match_independent": 405,
+            "stage3_match_independent": 405
+          }
+        },
+        "cases_compared": 1873,
+        "cpu_stage2_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+        "cpu_stage3_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+        "cpu_baseline_matches_gpu_bytes": false,
+        "wasm_validate": "ok"
+      },
+      "seconds": 9.659
+    },
+    {
+      "group": "R",
+      "name": "R.precedence_flip_restore",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "cases": [
+          {
+            "rules": "v1",
+            "module_bytes": 85,
+            "sha256": "f571c54404ae025a22f4d0d0149aa4c3083e5b2e743f571ef4589634f2e12e0d",
+            "values": {
+              "prec0": 6,
+              "prec1": 7,
+              "prec2": 8,
+              "prec5": 11,
+              "prec100": 106,
+              "prec4294967295": 5,
+              "mix0": 1,
+              "mix1": 3,
+              "mix2": 5,
+              "mix5": 11,
+              "mix100": 201,
+              "mix4294967295": 4294967295
+            },
+            "cpu_agrees": true
+          },
+          {
+            "rules": "flipped",
+            "module_bytes": 85,
+            "sha256": "047cbeaf705ef6099c350ad6e803dd4e3fbfda64b8f2c6c9519689e2bf86cf1e",
+            "values": {
+              "prec0": 6,
+              "prec1": 9,
+              "prec2": 12,
+              "prec5": 21,
+              "prec100": 306,
+              "prec4294967295": 3,
+              "mix0": 2,
+              "mix1": 4,
+              "mix2": 6,
+              "mix5": 12,
+              "mix100": 202,
+              "mix4294967295": 0
+            },
+            "cpu_agrees": false
+          },
+          {
+            "rules": "v1_restored",
+            "module_bytes": 85,
+            "sha256": "f571c54404ae025a22f4d0d0149aa4c3083e5b2e743f571ef4589634f2e12e0d",
+            "equal_to_first": true
+          }
+        ]
+      },
+      "seconds": 8.28
+    },
+    {
+      "group": "R",
+      "name": "R.variant_renamed_reordered_commented",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "variants": [
+          {
+            "variant": "renamed",
+            "exports": [
+              "pick",
+              "blend"
+            ],
+            "module_bytes": 87,
+            "sha256": "86083f90957519db4bfb377950ef45c4e7dcc91a48a0aed5df1d971eb9381635",
+            "semantics_ok": true
+          },
+          {
+            "variant": "reordered",
+            "exports": [
+              "mix",
+              "prec"
+            ],
+            "module_bytes": 85,
+            "sha256": "f2abd37de7b4145fb9361bcae0f4b0c3a7cccc1a1f8e83f97c9656e6e1aeacdf",
+            "semantics_ok": true
+          },
+          {
+            "variant": "commented",
+            "exports": [
+              "prec",
+              "mix"
+            ],
+            "module_bytes": 85,
+            "sha256": "f571c54404ae025a22f4d0d0149aa4c3083e5b2e743f571ef4589634f2e12e0d",
+            "semantics_ok": true
+          },
+          {
+            "variant": "renamed_bytes",
+            "base_sha256": "f571c54404ae025a22f4d0d0149aa4c3083e5b2e743f571ef4589634f2e12e0d",
+            "renamed_sha256": "86083f90957519db4bfb377950ef45c4e7dcc91a48a0aed5df1d971eb9381635",
+            "differ_only_in_names": true
+          }
+        ]
+      },
+      "seconds": 8.472
+    },
+    {
+      "group": "R",
+      "name": "R.v1_renamed_identifiers",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "renamed_source_sha256": "8c6264d6fe27e1df450439b0f0c3336fdcb1e25e78898e61134f883dc5766ef3",
+        "module_bytes": 688,
+        "module_sha256": "d9b2930ceb0d6dfee5f70b75d65c602a27fd5e12daefe383475545eabe855191",
+        "cases": 1873,
+        "exports": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "product32",
+          "evaluate_op"
+        ]
+      },
+      "seconds": 8.833
+    },
+    {
+      "group": "R",
+      "name": "R.v1_rule_table_input",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "module_bytes": 681,
+        "module_sha256": "d7526463232f1769594fe21df5fb5b5dc5bb1ef3df62f17763d1503c76075a6a",
+        "deterministic": true
+      },
+      "seconds": 9.178
     },
     {
       "group": "D",
@@ -574,7 +1071,7 @@
       "status": "PASS",
       "data": {
         "overall_status": "success",
-        "elapsed_seconds": 12.404,
+        "elapsed_seconds": 11.04,
         "stage1_bytes": 56423,
         "stage2_bytes": 85233,
         "stage3_bytes": 85233,
@@ -592,7 +1089,7 @@
           }
         }
       },
-      "seconds": 12.447
+      "seconds": 11.078
     },
     {
       "group": "D",
@@ -611,8 +1108,8 @@
         "compiler_bytes": 85233,
         "compiler_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
         "source_sha256": "c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446",
-        "dist_build_seconds": 16.582,
-        "rebuild_seconds": 4.356,
+        "dist_build_seconds": 15.297,
+        "rebuild_seconds": 4.212,
         "rebuilt_equals_shipped": true,
         "unseen_bytes": 139,
         "unseen_sha256": "5ccc0a5ba851a3b1fa562bf7d8d68663913abe908c334bd14b88dbe6e6bc14ba",
@@ -638,11 +1135,11 @@
           "wasm_validate": "ok"
         }
       },
-      "seconds": 21.096
+      "seconds": 19.643
     }
   ],
   "counts": {
-    "PASS": 7,
+    "PASS": 14,
     "FAIL": 0,
     "UNAVAILABLE": 0
   },

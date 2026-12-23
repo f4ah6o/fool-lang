@@ -1055,11 +1055,11 @@ def gpu_ir_plan(source: str) -> dict:
     return program_ir(source, rules("v1"))
 
 
-def gpu_module(source: str) -> tuple[bytes | None, dict]:
+def gpu_module(source: str, rules_dict: dict | None = None) -> tuple[bytes | None, dict]:
     program_ir, program_wasm, program_compile = gpu_public()
     t0 = time.perf_counter()
     try:
-        binary = program_wasm(source, rules("v1"))
+        binary = program_wasm(source, rules_dict if rules_dict is not None else rules("v1"))
         elapsed = time.perf_counter() - t0
         return binary, {"status": "ok", "bytes": len(binary) if isinstance(binary, (bytes, bytearray)) else None, "_compile_seconds": round(elapsed, 4)}
     except ValueError as exc:
@@ -1221,9 +1221,10 @@ def check_m3() -> dict:
     # Hand-written call edges from reading language/v1.fool.
     expected_edges = {
         "op_rows": [], "op_at": [],
-        "meaning_of": [pnames.index("op_rows"), pnames.index("op_at")],
+        "meaning_of": [pnames.index("op_rows"), pnames.index("op_at"), pnames.index("op_at")],
         "type_rows": [], "type_at": [],
-        "type_of": [pnames.index("type_rows"), pnames.index("type_at")],
+        "type_of": [pnames.index("type_rows"), pnames.index("type_at"), pnames.index("type_at"),
+                    pnames.index("type_at"), pnames.index("type_at")],
         "mul32": [],
         "eval_ref": [pnames.index("mul32")],
     }
@@ -1280,8 +1281,8 @@ PRECEDENCE_REORDERED = (
 PRECEDENCE_COMMENTED = (
     "// a leading QA comment line\n"
     "fn prec(x: u32) -> u32 {\n  // inner comment\n  return x + 2 * 3 // trailing\n}\n\n"
-    "/* block comment is not supported */\n"
-    "fn mix(x: u32) -> u32 { return 1 + x * 2 }\n"
+    "// a second leading comment before the next declaration\n"
+    "fn mix(x: u32) -> u32 { return 1 + x * 2 } // end comment\n"
 )
 
 
@@ -1312,7 +1313,7 @@ def check_r_precedence() -> dict:
     if v1 == flipped:
         raise CheckFailure("R: flipped rule table equals v1 rule table")
     for label, rd, model in (("v1", v1, prec_model), ("flipped", flipped, prec_model_flipped)):
-        binary, res = gpu_module(PRECEDENCE_SOURCE_SAFE)
+        binary, res = gpu_module(PRECEDENCE_SOURCE_SAFE, rd)
         if binary is None:
             raise CheckFailure(f"R {label}: GPU path gave no module: {res}")
         wasm_validate(binary, f"R {label}")
@@ -1323,7 +1324,7 @@ def check_r_precedence() -> dict:
             if not r.get("ok") or r["value"] != want:
                 raise CheckFailure(f"R {label}: {export}({args[0]}) expected {want}, got {r}")
         cpu = cpu_compile(PRECEDENCE_SOURCE, stage="stage2")
-        row = {"rules": label, "module_bytes": len(binary), "sha256": sha(binary), "values": {f"{e}{a}": model(e, a) for e, a in calls}}
+        row = {"rules": label, "module_bytes": len(binary), "sha256": sha(binary), "values": {f"{e}{a[0]}": model(e, a[0]) for e, a in calls}}
         if cpu.get("status") == 0:
             cpu_got = run_calls(cpu["binary"], calls)
             row["cpu_agrees"] = all(r.get("ok") and r["value"] == model(e, a[0]) for (e, a), r in zip(calls, cpu_got))
@@ -1331,7 +1332,7 @@ def check_r_precedence() -> dict:
             row["cpu_agrees"] = None
         rows.append(row)
     # Restore: v1 again must equal the first v1 module byte-for-byte.
-    binary_again, res = gpu_module(PRECEDENCE_SOURCE)
+    binary_again, res = gpu_module(PRECEDENCE_SOURCE, v1)
     if binary_again is None:
         raise CheckFailure(f"R restore: GPU path gave no module: {res}")
     if sha(binary_again) != rows[0]["sha256"]:
@@ -1353,10 +1354,10 @@ def check_r_variants() -> dict:
     base_bin, _ = gpu_module(PRECEDENCE_SOURCE)
     if base_bin is None:
         raise CheckFailure("R variants: baseline GPU compile failed")
-    for label, source, names, model in (
-        ("renamed", PRECEDENCE_RENAMED, ("pick", "blend"), prec_model),
-        ("reordered", PRECEDENCE_REORDERED, ("mix", "prec"), prec_model),
-        ("commented", PRECEDENCE_COMMENTED, ("prec", "mix"), prec_model),
+    for label, source, names, kinds, model in (
+        ("renamed", PRECEDENCE_RENAMED, ("pick", "blend"), ("prec", "mix"), prec_model),
+        ("reordered", PRECEDENCE_REORDERED, ("mix", "prec"), ("mix", "prec"), prec_model),
+        ("commented", PRECEDENCE_COMMENTED, ("prec", "mix"), ("prec", "mix"), prec_model),
     ):
         binary, res = gpu_module(source)
         if binary is None:
@@ -1368,8 +1369,7 @@ def check_r_variants() -> dict:
             raise CheckFailure(f"R {label}: exports {funcs}, expected {names} (declaration order)")
         calls = [(names[0], [x]) for x in xs] + [(names[1], [x]) for x in xs]
         got = run_calls(binary, calls)
-        kind0 = "prec" if names[0] == "prec" else "mix"
-        kind1 = "mix" if names[0] == "prec" else "prec"
+        kind0, kind1 = kinds[0], kinds[1]
         for (export, args), r in zip(calls, got):
             kind = kind0 if export == names[0] else kind1
             want = model(kind, args[0])

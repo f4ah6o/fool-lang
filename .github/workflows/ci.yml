@@ -241,15 +241,13 @@ jobs:
         shell: bash
         run: python -m unittest -v gpu.compiler.tests.test_control_wasm
 
-      - name: Draft 12 independent QA on real GPU (group A only; M2/M3/R pending)
-        # Group A (control-flow return analysis counterexamples) is green.
-        # Groups M2/M3/R depend on the Draft 12 GPU program frontend
-        # (gpu/compiler/program_ir.py), which is NOT passing yet (Metal shader
-        # miscompile; see docs/STATUS.md).  They are deliberately not run here
-        # so that a known-unmet check is never reported as a required pass.
-        # Resume command once fixed:
-        #   FOOL_D12_BASELINE="$RUNNER_TEMP/fool-d12-baseline" python qa/draft12_independent.py --group M2 --group M3 --group R
+      - name: Draft 12 independent QA on real GPU (groups A, M2, M3, R)
+        # Frozen CPU baselines are generated fresh in this job.  Exit 77 or a
+        # timeout is a failure, never a pass.
         shell: bash
         run: |
           set -euo pipefail
-          python qa/draft12_independent.py --group A --json "$RUNNER_TEMP/draft12-gpu.json"
+          baseline="$RUNNER_TEMP/fool-d12-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft12-stage.json"
+          FOOL_D12_BASELINE="$baseline" python qa/draft12_independent.py --group A --group M2 --group M3 --group R --json "$RUNNER_TEMP/draft12-gpu.json"
