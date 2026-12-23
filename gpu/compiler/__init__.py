@@ -14,6 +14,19 @@ All lexing, depth computation, syntax validation, parent linking, normalized
 IR emission and type checking run in WGSL compute shaders on a real wgpu
 adapter.  See README.md for the stage table and the host responsibilities.
 
+Draft 12 additive APIs (see docs/DRAFT12-GPU-CONTROL-IR.md)::
+
+    from gpu.compiler import program_ir, program_compile, program_wasm
+
+    plan = program_ir(source, rules)        # multi-function typed plan (task B)
+    result = program_compile(source, rules) # GPU frontend + GPU encoder
+    binary = program_wasm(source, rules)    # module bytes
+
+Status 2026-12-23: the GPU encoder (`program_wasm.encode_program_gpu`) passes
+its injected-plan tests on the real GPU, but `program_ir` is not passing yet
+(Metal miscompile in the split expression kernel); see docs/STATUS.md.  The
+Draft 11 `control_ir` now performs the all-paths return analysis fix.
+
 CPU reference path (no wgpu / numpy needed)::
 
     from gpu.compiler import wasm_wgsl
@@ -48,6 +61,13 @@ try:  # pragma: no cover - environment dependent
         wasm_module,
         wasm_plan,
     )
+    from .program_ir import program_ir, program_ir_engine
+    from .program_wasm import (
+        encode_program_gpu,
+        program_compile,
+        program_reference_module,
+        program_wasm,
+    )
 except Exception as _exc:  # pragma: no cover - only when wgpu/numpy is absent
     _ENGINE_IMPORT_ERROR: Exception | None = _exc
 
@@ -65,6 +85,12 @@ except Exception as _exc:  # pragma: no cover - only when wgpu/numpy is absent
     get_engine = _unavailable  # type: ignore[assignment]
     wasm_plan = _unavailable  # type: ignore[assignment]
     wasm_module = _unavailable  # type: ignore[assignment]
+    program_ir = _unavailable  # type: ignore[assignment]
+    program_ir_engine = _unavailable  # type: ignore[assignment]
+    encode_program_gpu = _unavailable  # type: ignore[assignment]
+    program_reference_module = _unavailable  # type: ignore[assignment]
+    program_compile = _unavailable  # type: ignore[assignment]
+    program_wasm = _unavailable  # type: ignore[assignment]
 else:
     _ENGINE_IMPORT_ERROR = None
 
@@ -75,6 +101,12 @@ __all__ = [
     "analyze",
     "analyze_detailed",
     "control_ir",
+    "program_ir",
+    "program_ir_engine",
+    "encode_program_gpu",
+    "program_reference_module",
+    "program_compile",
+    "program_wasm",
     "get_engine",
     "wasm_plan",
     "wasm_module",
