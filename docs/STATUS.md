@@ -47,9 +47,10 @@
 
 ### 最終 CI
 
-CI は必須 CPU 群に純粋性・ABI v2・独立 QA・配布テスト・容量 Lean 証明を含め、配布物を Actions の `fool-dist-draft11` としてアップロードする。任意の実 GPU ジョブには `test_control_wasm` を追加した。**この文書同期時点では `check.py` 全群は実行中で、push 前なので Draft 11 の Actions の成功・任意実 GPU ジョブの実行結果は未確認**。Draft 10 の Run は流用しない。
+CI は必須 CPU 群に純粋性・ABI v2・独立 QA・配布テスト・容量 Lean 証明を含め、配布物を Actions の `fool-dist-draft11` としてアップロードする。任意の実 GPU ジョブには `test_control_wasm` を追加した。
 
-<!-- DRAFT11_FINAL_CI_URL -->
+- 実装到達 SHA `d4b8852682f6e482bb6aa8016c9e23367c0e1219` の Run [51259609421](https://github.com/f4ah6o/fool-lang/actions/runs/51259609421) を `gh run watch ... --exit-status` で完了まで追跡した。**CPU required (no GPU): success**、任意の **Optional real GPU hardware: skipped**。skipped は成功に含めない。CPU 必須ジョブは Markdown リンク、凍結ハッシュ、Seed、Stage、bootstrap 回帰、Draft 11 ABI/purity/QA、配布ビルドと成果物アップロード、配布物だけの再構築、frontend/tooling、Lean（`CapacityBounds` を含む）、CPU targets、integration、CPU conformance、E04、P1 を実行して成功した。
+- ローカルの最終 `check.py` は **36 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0**（`logs/summary.json`）。この文書だけを更新する後続コミットの Run も同じ実装内容として追跡し、最終回答に SHA と URL を示す。Draft 10 の Run は流用しない。
 
 ### 実 GPU の mul32（Apple M4 / Metal / IntegratedGPU）
 
