@@ -49,7 +49,7 @@ class Bootstrap(unittest.TestCase):
         for source, expected in [(None, [7, 1]), (FLIP, [8, 2]), (None, [7, 1])]:
             rules = api.load_rules(source)
             validate(bootstrap.compiler(source))
-            ans, = bootstrap.run([dict(source=BASE, xs=XS)], source)
+            ans, = bootstrap.run_legacy([dict(source=BASE, xs=XS)], source)
             validate(ans['binary'])
             ir = analyze(BASE, rules)['ir']
             self.assertEqual(ans['ir'], ir)
@@ -77,7 +77,7 @@ class Bootstrap(unittest.TestCase):
                    'fn truex(x:u32)->u32{return x}', deep]
         sources += ['fn poly9(y:u32)->u32{return '+expr(5)+'}' for _ in range(80)]
         xs = [0, 1, *XS, 4294967295]
-        compiled = bootstrap.run([dict(source=s, xs=xs) for s in sources])
+        compiled = bootstrap.run_legacy([dict(source=s, xs=xs) for s in sources])
         rules = api.load_rules()
         for s, got in zip(sources, compiled, strict=True):
             with self.subTest(source=s):
@@ -96,11 +96,11 @@ class Bootstrap(unittest.TestCase):
     def test_I03_invalid(self):
         cases = [('1+x*', 1, 28), ('x*true', 2, 26), ('truex', 3, 24),
                  ('4294967296', 4, 24), ('x)', 1, 25), ('(x', 1, 26)]
-        rows = bootstrap.run([dict(source=BASE.replace('1+x*2', e), xs=[]) for e, _, _ in cases])
+        rows = bootstrap.run_legacy([dict(source=BASE.replace('1+x*2', e), xs=[]) for e, _, _ in cases])
         for (_, error, pos), row in zip(cases, rows, strict=True):
             self.assertEqual((row['error'], row['position']), (error, pos))
         for word in ['bool', 'u32', 'true', 'false', 'fn', 'return']:
-            row, = bootstrap.run([dict(source=BASE.replace(' f(', ' '+word+'('), xs=[])])
+            row, = bootstrap.run_legacy([dict(source=BASE.replace(' f(', ' '+word+'('), xs=[])])
             self.assertEqual(row['position'], 3)
 
     def test_I04a_document_independent_modules(self):
@@ -110,13 +110,21 @@ class Bootstrap(unittest.TestCase):
         first = 'fn a()->u32{return 9}'
         second = 'fn b(a:u32,b:u32)->u32{return b+a*2}'
         caller = 'fn c(x:u32)->u32{return a()+x}'
-        multi, zero, pair, dup, cross = bootstrap.run([
+        # Document cases use the explicit independent-declaration compatibility
+        # path; the single-module comparisons use the legacy oracle, whose
+        # single-declaration output is byte-identical to the document modules.
+        # (The normal ABI v2 path bootstrap.run emits a different, also valid
+        # module encoding; see bootstrap/tests/test_draft12_api.py.)
+        multi, zero, pair, dup, cross = bootstrap.run_legacy([
             dict(source='// test\n'+first+'\n'+second, document=True),
             dict(source=first, xs=[[]]), dict(source=second, xs=[[3, 5]]),
             dict(source=first+'\n'+first, document=True),
             dict(source=first+'\n'+caller, document=True)])
         self.assertEqual(multi['modules'], dict(a=zero['binary'], b=pair['binary']))
         self.assertEqual(zero['values'] + pair['values'], [9, 11])
+        # The same independent modules on the explicit document path.
+        doc, = bootstrap.run_document([dict(source='// test\n'+first+'\n'+second, document=True)])
+        self.assertEqual(doc['modules'], multi['modules'])
         self.assertEqual(dup['error'], 5)
         self.assertEqual(cross['error'], 3)
         self.assertEqual(list(cross['modules']), ['a'])
@@ -149,15 +157,20 @@ class Bootstrap(unittest.TestCase):
         ir = analyze(s, api.load_rules())['ir']
         validate(targets.emit_wasm(ir))
         self.assertEqual(targets.run_wasm(ir, XS), XS)
-        row, = bootstrap.run([dict(source=s, xs=XS)])
+        # `memory` as a function name is accepted by the legacy v0 oracle (the
+        # single-module ABI v2 generator reserves it: error 5, docs/CONTRACT).
+        row, = bootstrap.run_legacy([dict(source=s, xs=XS)])
         validate(row['binary'])
         self.assertEqual(row['values'], XS)
+        refused, = bootstrap.run([dict(source=s, xs=XS)])
+        self.assertEqual((refused['status'], refused['error']), (2, 5))
+        self.assertNotIn('binary', refused)
 
     def test_I09_arity_bound(self):
         def trial(n):
             params = ','.join(f'x{i}:u32' for i in range(n))
             return dict(source='fn f('+params+')->u32{return x119}', xs=[list(range(n))])
-        ok, excess, duplicate = bootstrap.run([trial(120), trial(121),
+        ok, excess, duplicate = bootstrap.run_legacy([trial(120), trial(121),
             dict(source='fn f(x:u32,x:u32)->u32{return x}', xs=[])])
         validate(ok['binary'])
         self.assertEqual(ok['values'], [119])

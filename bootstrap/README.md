@@ -52,11 +52,7 @@ Draft 11 のローカル確認では、配布テスト **11 tests OK**、独立 
 | 木 | 深さ、左右の親候補、後置順の次位置、意味 ID | 各位置を呼び出し、深さと親の列を用意する。Python が後置列から比較用 IR を組み立てる。 |
 | Wasm | 命令、即値、セクション長、公開名、モジュール各バイト | 領域を確保し、結果を連結し、Node で検証して関数を実行する。 |
 
-`bootstrap.run(cases, rules=None)` の `cases` は `source` と `xs` を持つ辞書の列である。
-一引数では `xs: [3, 2147483648]`、引数なしでは `xs: [[]]`、二引数では `xs: [[3, 5]]` とする。
-成功時は `tokens`、`ir`、`binary`（bytes）、`values` を返す。
-失敗時の `error` は 1 構文、2 型、3 名前解決、4 整数範囲、5 重複、6 制御フロー、7 読み取り専用への代入で、`position` は先頭からの UTF-8 バイト位置である。
-`document: True` では成功した宣言を `modules` に記録し、最初の失敗で停止する。
+Draft 12 では `bootstrap.run(cases, rules=None)` は C0 で作った Stage1 コンパイラを `bootstrap.abi`（`host10.mjs`）経由の ABI v2 で呼び、`binary`（bytes）、`status`、`error`/`error_name`/`position`、必要なら `values` を返す。旧ホストの `tokens`・`ir`・`post` が必要な比較は `bootstrap.run_legacy`、`document=True` の独立宣言契約は `bootstrap.run_document` を明示的に使う（[docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)）。上の表は旧ホスト（Draft 10 の比較用経路）の分担であり、通常の単一モジュール経路は Draft 11 以降 host10 + ABI v2 である。
 
 現在の対象は `fn`（単一・複数宣言）、0〜120個の u32/bool 引数と `[u32]` 引数、`return`、`if`/`else`、有界 `for i in a..b`、`let`/代入、十進 u32、括弧、`+`・`*`、`<<`・`>>`・`&`、比較、`len(s)`、`s[i]`、関数呼び出しである。
 多引数は移植用の拡張であり、共有 IR の一引数試験と区別する。

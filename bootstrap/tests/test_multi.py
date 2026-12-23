@@ -1,5 +1,10 @@
 """Regression tests for Draft 09 C: multiple declarations, calls and linking.
 
+These tests assert the legacy oracle's extra fields (``ir``, ``exports``,
+``functions``), so they use the explicit compatibility path
+``bootstrap.run_legacy``.  The normal ABI v2 path is covered by
+``bootstrap/tests/test_draft12_api.py``.
+
 Run from the repository root:
 
     python3 -m unittest -v bootstrap.tests.test_multi
@@ -37,7 +42,7 @@ def validate(binary: bytes) -> None:
 
 
 def run_one(source: str, xs=None):
-    (result,) = bootstrap.run([dict(source=source, xs=xs or [])])
+    (result,) = bootstrap.run_legacy([dict(source=source, xs=xs or [])])
     return result
 
 

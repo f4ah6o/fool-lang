@@ -1,7 +1,9 @@
 """Control-flow regression tests for the v0 compiler that compiles itself.
 
 Every case goes through the C0-compiled compiler (bootstrap.compiler) and the
-Node host; generated modules are checked with wasm-validate and executed.
+legacy Node host oracle (``bootstrap.run_legacy``: these tests assert the old
+``ir``/token fields as well as values); generated modules are checked with
+wasm-validate and executed.
 
 Run from the repository root:
 
@@ -39,7 +41,7 @@ def validate(binary: bytes) -> None:
 
 
 def one(source: str, xs: list) -> dict:
-    result, = bootstrap.run([dict(source=source, xs=xs)])
+    result, = bootstrap.run_legacy([dict(source=source, xs=xs)])
     if "binary" in result:
         validate(result["binary"])
     return result
@@ -321,7 +323,7 @@ class SelfInput(unittest.TestCase):
         full = bootstrap.compiler_source()
         old_failure = full.index("if col == 0")
         self.assertEqual(old_failure, 632)
-        result, = bootstrap.run([dict(source=full, xs=[], document=True)])
+        result, = bootstrap.run_document([dict(source=full, xs=[], document=True)])
         modules = result["modules"]
         self.assertIn("op_rows", modules)
         self.assertIn("op_at", modules)

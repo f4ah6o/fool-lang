@@ -6,7 +6,8 @@ extended (``let``/``for``/buffer) route in host.mjs used JS Sets and accepted
 the same programs.  Adding an unrelated ``let`` to a function therefore
 switched routes and changed acceptance at 65 declarations.
 
-Every case here is compiled twice through ``bootstrap.run``:
+Every case here is compiled twice through ``bootstrap.run_legacy`` (the
+explicit legacy oracle: the two historical routes of ``host.mjs``):
 
 * the plain source goes through the multi-declaration route (module.fool's
   ``calls_error``/``reaches``);
@@ -196,9 +197,9 @@ def cases_for(n: int) -> list[Case]:
 
 
 def compile_both(cases: list[Case]) -> list[tuple[Case, dict, dict]]:
-    """Compile all plain and extended sources in two batched bootstrap.run calls."""
-    plain = bootstrap.run([dict(source=case.plain, xs=[]) for case in cases])
-    extended = bootstrap.run([dict(source=case.extended, xs=[]) for case in cases])
+    """Compile all plain and extended sources in two batched run_legacy calls."""
+    plain = bootstrap.run_legacy([dict(source=case.plain, xs=[]) for case in cases])
+    extended = bootstrap.run_legacy([dict(source=case.extended, xs=[]) for case in cases])
     return list(zip(cases, plain, extended))
 
 
@@ -273,7 +274,7 @@ class DeclarationCounts(unittest.TestCase):
         extended = "\n".join(
             lines[:-1] + [f"fn f{n - 1}(x: u32) -> u32 {{ let z: u32 = x return z + 1 }}"]
         )
-        results = bootstrap.run(
+        results = bootstrap.run_legacy(
             [
                 dict(source=plain, xs=[{"fn": "f0", "args": [41]}]),
                 dict(source=extended, xs=[{"fn": "f0", "args": [41]}]),

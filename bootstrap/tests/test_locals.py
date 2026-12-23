@@ -1,9 +1,11 @@
 """Locals, assignment and block-scope tests for the v0 compiler (Draft 09 B).
 
 Every case is compiled by the C0-built v0 compiler (bootstrap.compiler) and
-executed through bootstrap/host.mjs. Generated modules are validated with
-wasm-validate and their raw code bodies are decoded to check the Wasm locals
-vector, local numbering and local.get/local.set bytes.
+executed through the legacy host oracle (``bootstrap.run_legacy``).  The
+normal ABI v2 path is covered by ``bootstrap/tests/test_draft12_api.py``.
+Generated modules are validated with wasm-validate and their raw code bodies
+are decoded to check the Wasm locals vector, local numbering and
+local.get/local.set bytes.
 
 Run from the repository root:
 
@@ -38,7 +40,7 @@ def validate(binary: bytes) -> None:
 
 
 def run_one(source: str, xs: list) -> dict:
-    result, = bootstrap.run([dict(source=source, xs=xs)])
+    result, = bootstrap.run_legacy([dict(source=source, xs=xs)])
     if "binary" in result:
         validate(result["binary"])
     return result

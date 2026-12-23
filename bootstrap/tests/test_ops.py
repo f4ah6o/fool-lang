@@ -4,6 +4,8 @@ Every positive case is compiled by the C0-compiled v0 compiler
 (``bootstrap.compiler``), checked with WABT ``wasm-validate`` and executed by
 the Node host.  Trap cases additionally assert that Node raises
 ``RuntimeError: unreachable`` (a Wasm trap, not a wrong value).
+Compilation and execution use the legacy oracle (``bootstrap.run_legacy``);
+the normal ABI v2 path is covered by ``bootstrap/tests/test_draft12_api.py``.
 
 Run from the repository root:
 
@@ -43,7 +45,7 @@ def validate(binary: bytes) -> None:
 
 
 def one(source: str, xs: list) -> dict:
-    result, = bootstrap.run([dict(source=source, xs=xs)])
+    result, = bootstrap.run_legacy([dict(source=source, xs=xs)])
     if "binary" in result:
         validate(result["binary"])
     return result
