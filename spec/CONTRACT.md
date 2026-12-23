@@ -138,3 +138,12 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 ### 通常 API の ABI v2 統一と実験的な能力分離
 
 `bootstrap.run` は C0 が S から作った Stage1 コンパイラを `bootstrap.abi`（`host10.mjs`）経由で呼び、通常の単一モジュール処理を ABI v2 に統一する。`bootstrap/host.mjs` を使う旧経路は `run_legacy`（旧 `ir`/`post`/トークンが必要な比較用）と `run_document`（`document=True` の独立宣言契約）に明示的に分ける。既定の `compile` / `compile_v2` の意味、Stage、配布物は変えない。`compile_pure` / `check_purity` は ADR §13 の能力分離を明示的に選ぶ実験モードで、解決済みの呼び出し先に基づき直接・間接の線形メモリプリミティブを拒否する。採用判断は Astra に残す。詳細は [docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)。
+
+
+## Draft 13 追記（2026-12-24）
+
+- `program_ir` の関数計画は `param_count`（物理 Wasm i32 引数数）、`logical_param_count`（ソース引数数）、`param_names`（ソース名）、`param_types`（`u32`/`bool`/`[u32]`）、`physical_param_types`、`return_type`（`u32`/`bool`）を持つ。`[u32]` は物理引数 (base byte address, length in elements) の 2 スロット。bool は Wasm i32（0/1）。
+- 命令 `{"op":0x28,"imm":0}` は `i32.load`（align=2, offset=0、バイト列 `28 02 00`）。imm≠0 は未対応。`s[i]` は `i >= len` で `unreachable` trap。`len(s)` は長さスロット。添字は一度だけ評価する。
+- `resume_at(s, len(s))` のような `i == len` での直接呼び出しは CPU Stage2/3 と GPU の両方で trap する共有境界であり、ホストは `i < len` を保証する。QA の直接呼び出しは PASS 分母に含めない。
+- `program_ir` の 1 関数命令上限は 4096（WGSL `MAX_OUT` と一致）、呼び出し箇所は 128、論理引数は 32。`calls` は呼び出し出現順の 1 件ごと。`else if` は未対応（E0001）。
+- 生成 lexer/parser の実行は CPU の Node/V8 Wasm ランタイム上で行い、GPU 上での実行ではない。Draft 13 QA の最終件数は [docs/DRAFT13-QA.md](../docs/DRAFT13-QA.md) を正とする。

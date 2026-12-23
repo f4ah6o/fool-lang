@@ -670,3 +670,17 @@ Draft 11 の GPU 制御フロントは `ret_seen` だけで return の有無を�
 `bootstrap.run` の通常単一モジュール経路は `host10.mjs` と ABI v2 に統一した。旧 `host.mjs` を使う経路は `run_legacy`、`document=True` の独立宣言契約は `run_document` に明示分離し、`host.mjs` を物理的に外した隔離コピーで通常経路が動くことを回帰にした。ADR §13 の能力分離は既定 ABI を変えない実験モード `compile_pure` / `check_purity` として実装し、採用は Astra の判断待ちとする。
 
 [proofs/ReturnPaths.lean](../proofs/ReturnPaths.lean) は小さな文言語モデル上で全経路 return 判定の健全性 `alwaysReturns_sound` を Lean 4.24.0 の実カーネルで証明した（`sorry`/`admit` なし、依存公理は `[propext]` のみ）。実装との対応や完全性は証明範囲外である。CPU frontend/LSP/Linter/Formatter の v1.fool 対応は未実施である。詳細と実測は [docs/STATUS.md](../docs/STATUS.md)、[docs/DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR.md)、[docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)、[docs/DRAFT12-QA.md](../docs/DRAFT12-QA.md) を正とする。
+
+## 24. 草案 13 の実装照合（2026-12-24）
+
+### 24.1 スコープと束縛
+
+Draft 13 の GPU フロントは、名前付き束縛をスコープ深さつきの束縛スタックで管理する。関数引数と関数本体は深さ 0、`if` の then 腕は D+1、else 腕は D+2（D は if の外側の深さ）、`for` のループ変数は外側+1 の専用スコープで導入し、本体はその内側で実行する。ループ終了時はループ前の深さへ戻し、then から else へ移るときは then 腕の束縛を無効化する。これにより、if 腕で宣言した変数は外で見えず、then と else で同名の let を宣言でき、for のループ変数はループ後に見えない。ループ上下限はループ変数を有効にする前に外側の環境で評価する。隠しの上限一時変数・添字一時変数・配列長スロットは名前検索から除外する。6 つの反例の CPU Stage2 と GPU の受理・拒否・診断位置・実行値は [docs/STATUS.md](../docs/STATUS.md) の表のとおり一致する。
+
+### 24.2 bool と `[u32]` 配列 ABI
+
+ソース型は bool（ID 1）、u32（ID 2）、`[u32]`（ID 3）を区別する。bool は Wasm 上 i32（0/1）で表し、`true`/`false`、比較、条件、bool 引数・戻り値、bool を返す呼び出しを型検査する。`[u32]` は関数引数型としてのみ許し、Wasm の物理引数では base（線形メモリのバイト先頭アドレス）と length（要素数）の 2 スロットに展開する。後続の引数はその後に並ぶ。呼び出し側は論理引数数と各論理引数の型を検査し、配列引数は base と隠し長さスロットの 2 値を渡す。`len(s)` は長さを返す組み込みである。`s[i]` は添字式を一度だけ評価し、`i >= len(s)` を符号なしで検査して範囲外なら `unreachable` で trap し、`base + i*4` の u32 を読み出す。ホストは `i < len` と有効なメモリ配置を保証する。`i == len` で `s[i]` を読む直接呼び出しは CPU Stage2/3 と GPU の両方で trap する（既知の共有境界）。
+
+### 24.3 v1+lexer と parser のコンパイル
+
+未加工の `language/v1.fool + "\n" + bootstrap/lexer.fool` は実 GPU で 16 関数の単一 Wasm になり、生成 lexer を Node/V8 の Wasm ランタイムで実行して実ソースのトークン列を CPU Stage2/3・独立期待値と照合した。さらに `bootstrap/parser.fool` を加えた 67 関数も実 GPU で単一 Wasm（12,660 bytes）にコンパイルでき、`wasm-validate` とスカラー export の smoke を通過した。parser の完全な実トークン列実行、`compiler_source()` 全体、GPU 上での lexer/parser 実行は未実施である。`else if` は未対応（E0001）。詳細は [docs/DRAFT13-GPU-LEXER.md](../docs/DRAFT13-GPU-LEXER.md)、[docs/DRAFT13-QA.md](../docs/DRAFT13-QA.md)、[docs/DRAFT13-M4-PARSER.md](../docs/DRAFT13-M4-PARSER.md) を正とする。

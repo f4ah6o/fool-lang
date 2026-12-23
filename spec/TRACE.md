@@ -125,3 +125,15 @@ Draft 12 の正本は [DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR
 | E: 次の実ソースと並列性 | [DRAFT12-E-NEXT-SOURCE.md](../docs/DRAFT12-E-NEXT-SOURCE.md)、[draft12-e-next-source.json](../gpu/compiler/results/draft12-e-next-source.json) | `bootstrap/lexer.fool` の宣言・依存・使用構文の棚卸し、Draft 11 経路の実 GPU 測定、gid.x の担当範囲、最初の未対応入力と拡張点。Draft 12 プログラム経路での再測定は実装待ち。 |
 | F: 独立 QA・CI・配布物 | [qa/draft12_independent.py](../qa/draft12_independent.py)、[test_draft12_qa.py](../bootstrap/tests/test_draft12_qa.py)、[ci.yml](../.github/workflows/ci.yml) | A/A2/D の独立検証、M2/M3/R の実 GPU 検証、CPU 必須の配布物・固定点、任意 GPU ジョブへの分離。結果は [DRAFT12-QA.md](../docs/DRAFT12-QA.md) と [docs/STATUS.md](../docs/STATUS.md)。 |
 | G: Lean と開発ツール | [ReturnPaths.lean](../proofs/ReturnPaths.lean)、[DRAFT12-G-EVIDENCE.md](../docs/DRAFT12-G-EVIDENCE.md) | Lean は実カーネルで終了値 0、`sorry` なし、`alwaysReturns_sound` の公理は `[propext]` のみ。CPU frontend/LSP/Linter/Formatter の v1.fool 対応は未実施で、既存の式関数範囲を維持する。 |
+
+
+## Draft 13 追記（2026-12-24）
+
+| 項目 | 実装・試験 | 結果 |
+|---|---|---|
+| A スコープ 6 反例 | [program_ir.py](../gpu/compiler/program_ir.py)、[test_program_ir.py](../gpu/compiler/tests/test_program_ir.py) | 6 反例すべて CPU Stage2 と一致（1/3 は E0003、2/4/5/6 は実行値一致）。21 methods OK（最終報告） |
+| B bool・配列 ABI | 同上、[test_program_wasm.py](../gpu/compiler/tests/test_program_wasm.py) | bool 引数・戻り値・比較・呼び出し、`[u32]` の base+len 物理展開、配列引数、32 超引数の高ワードを実装。注入テスト 15/15 OK（end-to-end 含む） |
+| C i32.load・境界検査 | [program_wasm.py](../gpu/compiler/program_wasm.py)、[qa/draft13_independent.py](../qa/draft13_independent.py) | `28 02 00` の正準 i32.load、`i>=len` の unreachable trap、`len(s)`、`s[i]` を実装。D13 GPU QA の 5 群 PASS |
+| M2/M3 v1+lexer 16 関数 | [qa/draft13_independent.py](../qa/draft13_independent.py)、[qa/draft13_runner.mjs](../qa/draft13_runner.mjs)、[logs/draft13-qa-report.json](../logs/draft13-qa-report.json) | 2,345 bytes、16 export 宣言順、wasm-validate/Node validate OK。全 16 関数 5,696 ケース、トークン列 17 入力・6,348 トークン/実装、変異 7/7 kill。lexer は Node/V8 の CPU Wasm ランタイムで実行 |
+| M4 parser 67 関数 | [docs/DRAFT13-M4-PARSER.md](../docs/DRAFT13-M4-PARSER.md)、[gpu/compiler/results/draft13-m4-smoke.json](../gpu/compiler/results/draft13-m4-smoke.json) | 未加工 v1+lexer+parser を GPU で 12,660 bytes にコンパイル、wasm-validate OK。スカラー 16 export 969 ケース 0 mismatch。配列を受ける parser export の実トークン列実行は未実施 |
+| Draft 12 回帰 | [qa/draft12_independent.py](../qa/draft12_independent.py)、[logs/draft12-qa-report.json](../logs/draft12-qa-report.json) | 新 Stage 基準で 14/14 PASS |

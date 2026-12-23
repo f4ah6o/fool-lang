@@ -1,3 +1,44 @@
+# 統合記録 ｜ 草案13（2026-12-24、M0〜M3 到達・M4 コンパイル到達）
+
+Draft 13 は、Draft 12 の GPU プログラム経路を拡張し、スコープとローカル割り当てを修正し（A）、bool と `[u32]` 配列の型・関数 ABI を追加し（B）、`len`・境界検査付き添字・`i32.load` を GPU エンコーダまで通し（C）、未加工の `language/v1.fool + "\n" + bootstrap/lexer.fool`（16 関数）を実 GPU で単一 Wasm にコンパイルし、Node の Wasm ランタイムで実ソースを字句解析して CPU Stage2/3・独立期待値と照合した（M2/M3）。さらに未加工の `bootstrap/parser.fool` を加えた **67 関数**も実 GPU で単一 Wasm にコンパイルできた（M4 コンパイル到達）。GPU 上での lexer 実行、GPU セルフホスト、parser の実トークン列での完全実行は未達である。
+
+## 到達と未達（Draft 13）
+
+| 項目 | 到達（実装・実測） | 未達・境界 |
+|---|---|---|
+| A: スコープ・束縛・Wasm スロット | `program_ir.py` にスコープ深さによる束縛スタックを導入。`for` 変数は外側+1 の専用スコープで導入し `finish_for` がループ前の深さへ復元。`if` then は D+1、else は D+2 の別スコープ。配列長は隠しスロットで名前検索から除外。隠し上限・添字一時変数も名前検索外。6 反例は §下の表のとおり CPU Stage2 と一致 | 診断コードの粗さ（型誤用が E0001 になる場合）は残る。`else if` は未対応（E0001） |
+| B: bool・配列 ABI | ソース型 1=bool、2=u32、3=[u32]。bool 引数・戻り値・`true`/`false`・比較・条件・bool 関数呼び出しを型付き処理。`[u32]` は物理 Wasm 引数 (base, length) の 2 スロットに展開し、後続引数はその後に並ぶ。計画に `logical_param_count`、`param_types`、`physical_param_types`、`return_type` を追加。呼び出しは論理 arity と型を検査し、配列引数を base+隠し len の 2 値に展開。`len` はグラフの未定義呼び出し対象外。32 超の論理引数型は dsig 高ワード `dsig[sb+3]` に格納 | 配列は引数型のみ（ローカル配列・配列リテラル・返却は未対応）。bool は i32 表現でソース型を区別 |
+| C: バッファ命令・モジュール生成 | `i32.load` 0x28 を GPU エンコーダと CPU 参照に追加（imm=0 のみ、正準 `28 02 00`）。`len(s)` は隠し長さスロットの `local.get`。`s[i]` は添字を隠し一時変数へ一度だけ保存し、`i32.ge_u` で `i >= len` を検査して `unreachable` trap、`base+(i<<2)` を `i32.load`。`arr_base(li)=li`、`arr_len(li)=li+1` に修正 | `i32.store` 等は未実装。Count→Scan→Emit の可変長配置は未実装（固定 4096 領域を維持） |
+| M2: v1+lexer 16 関数 | 未加工 `language/v1.fool + "\n" + bootstrap/lexer.fool` を実 GPU で受理（16 関数、診断 0）。`program_compile` が **2,345 bytes** の単一 Wasm を生成。`wasm-validate`・Node `WebAssembly.validate` 成功。公開 16 関数は宣言順 | CPU Stage2/3 は同じソースから 3,514 bytes（両者生バイト一致）。GPU 出力は正準 LEB のため CPU と生バイト不一致。LF は区切り 1 個のみで、名前・ハッシュ・plan 注入の特別扱いなし |
+| M3: 生成 lexer で実ソースを字句解析 | GPU 生成 lexer の 8 関数を CPU Stage2/3・独立モデルと 5,696 ケースで照合。driver は GPU 生成 export のみを呼び、17 入力・6,348 トークン/実装でトークン列一致。変異 7/7 kill。lexer は **CPU 上の Node/V8 Wasm ランタイム**で実行 | GPU 上での lexer 実行・GPU セルフホストは別条件で未達。`resume_at(s, len(s))` は CPU Stage2/3 と GPU の両方が `s[i]` 境界で trap（共有境界、driver は `i>=len` を呼ぶ前に終了。直接呼び出しは PASS 分母外） |
+| M4: parser.fool を含む次のコンパイル | 未加工 `v1.fool + "\n" + lexer.fool + "\n" + parser.fool`（33,422 bytes、67 関数）を実 GPU で受理（診断 0）。**12,660 bytes**、SHA-256 `86f750295cdf620943b026debc0909102e694e200dbdb4e536270d9dd7f0a2a0`、6,485 命令、`wasm-validate` 成功。CPU Stage2 の 18,765 bytes モジュールと 67 export の署名が一致。スカラー 16 export の 969 ケース（lead も 169 ケース）で GPU=CPU Stage2=独立期待値、0 mismatch | 配列を受ける parser export を実トークン配列で呼ぶ完全な構文解析、`compiler_source()` 全体（wasm/module/driver）、GPU 上での parser 実行は未実施。M4 はコンパイル成功＋スカラー smoke |
+| D: 資源上限 | 1 関数の命令上限を 4096 に統一（`_MAX_INSTRUCTIONS = _MAX_OUT = WGSL MAX_OUT`）、呼び出し箇所を 32→128 に拡張（graph/fixup/host/readback）、論理引数型を 32 ビット超は高ワードで保持。上限は関数 2048、論理引数 32、ローカル 128、フレーム 64、式ノード/値 256、演算子 128、命令 4096 | 可変長配置の実験・固定版とのバイト/時間比較は未実施。上限超過の境界試験は既存分＋今回の 33 引数・多数呼び出しの範囲 |
+| E: 同期削減・計測 | 既存の READY_STMT / NEED_EXPR / RESUME_STMT / DONE / ERROR を維持。`program_compile` の dispatch 数は v1 26、v1+lexer 30、v1+lexer+parser 38。67 関数で `program_ir` 約 11.3 秒＋encoder 213 ms | 未使用 readback の削除、集約終了条件の比較実装、初回/ウォーム・読戻し量・確保量の詳細計測は未実施。速度向上は主張しない |
+| F: 独立 QA・CI・配布 | `qa/draft13_independent.py`（model/struct/gpu）、`qa/draft13_runner.mjs`、`bootstrap/tests/test_draft13_qa.py`、`docs/DRAFT13-QA.md`、`logs/draft13-qa-report.json`。Draft 13 QA は CPU-safe 2/2・GPU 5/5 PASS（最終値は QA レポート参照）。Draft 12 独立 QA は新 Stage 基準で 14/14 PASS。CI に D13 CPU-safe と GPU-optional 群を追加 | GitHub 上の任意 GPU ジョブは self-hosted runner 未接続のため skipped（成功に含めない）。実 GPU の PASS はローカル実測 |
+| G: 仕様・ツール・Lean | `spec/fool-spec.md` §24、CONTRACT、ADR、TRACE、README、本 STATUS、[docs/DRAFT13-GPU-LEXER.md](DRAFT13-GPU-LEXER.md)、[docs/DRAFT13-M4-PARSER.md](DRAFT13-M4-PARSER.md) を更新。Draft 12 の `ReturnPaths.lean` は維持 | Draft 13 用の新しい Lean 証明（束縛復元・配列検査・出力区間非重複）は未実施。CPU frontend/LSP/Linter/Formatter の v1/lexer 対応は未実施 |
+
+## M0 スコープ 6 反例（修正前 → 修正後、CPU Stage2 は不変）
+
+| # | 入力 | CPU Stage2 | GPU 修正前 | GPU 修正後 |
+|---|---|---|---|---|
+| 1 | `fn f(x:u32)->u32 { if x == 1 { let y:u32 = 42 } return y }` | E0003 @55 | E0003 | E0003 @55 |
+| 2 | `fn f(x:u32)->u32 { let y:u32 = 10 if x == 1 { let y:u32 = 20 } return y }` | 常に 10 | 常に 10 | 常に 10（x=0,1,4 → 10,10,10） |
+| 3 | `fn f(x:u32)->u32 { for i in 0..x { } return i }` | E0003 @44 | ok・x（誤り） | E0003 @44 |
+| 4 | `fn f(x:u32)->u32 { for i in 0..x { } for i in 0..x { } return x }` | ok・x | E0005 @41 | ok・x（0,1,4 → 0,1,4） |
+| 5 | `fn f(x:u32)->u32 { if x == 0 { let t:u32 = 1 } else { let t:u32 = 2 } return x }` | ok・x | E0005 @58 | ok・x（0,1,4 → 0,1,4） |
+| 6 | `fn f(x:u32)->u32 { let n:u32 = 0 for i in 0..x { let t:u32 = i n = n + t } return n }` | x=4 → 6 | x=4 → 6 | 0,0,6 |
+
+## 検証（Draft 13、最終）
+
+- 実 GPU テスト: `gpu.compiler.tests.test_program_ir` 21/21 OK、`test_v1_end_to_end` + `test_program_wasm` 15/15 OK（frontend 最終報告、2026-12-24 01:05 時点）。追加テストは frontend が `test_program_ir.py` に追加。
+- 独立 QA: Draft 13 は model/struct/gpu 群、Draft 12 は A/A2/D/M2/M3/R の 14 件。最終的な件数・ハッシュ・コマンドは [docs/DRAFT13-QA.md](DRAFT13-QA.md)、[logs/draft13-qa-report.json](../logs/draft13-qa-report.json)、[logs/draft12-qa-report.json](../logs/draft12-qa-report.json) を正とする。
+- Stage: fresh `python -m bootstrap.stage --out /tmp/fool-d13-baseline --json` は終了値 0、`overall_status=success`、`self_hosted=true`。Stage2=Stage3 は独立 QA D.stage_fixed_point で生バイト一致・Node 単独配布を再確認（Draft 12 の 85,233 bytes 記録は Draft 12 時点のもの。Draft 13 の最終ハッシュは再実行結果を正とする）。
+- parser smoke: 969 ケース（16 スカラー export）GPU=CPU Stage2=独立期待値 0 mismatch。lead の 169 ケースも 0 mismatch。成果物は [gpu/compiler/results/draft13-m4-smoke.json](../gpu/compiler/results/draft13-m4-smoke.json)、[docs/DRAFT13-M4-PARSER.md](DRAFT13-M4-PARSER.md)。
+'- **`python check.py` 全体を最終コードで実行し、37 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0（2026-12-24 01:26 JST、約 13 分）**。実行基点は HEAD `bcccba420399eed31a99ec257ce45fa9dbc919d7` に Draft 13 の作業ツリー変更（本コミット）を加えたもの。ログ [logs/check-draft13.log](../logs/check-draft13.log)、サマリ [logs/summary.json](../logs/summary.json)。実行群は original, moon, moonc, wasm-validate, node, lean, adapter, probe, seed, bootstrap-control/multi/ops/locals/names, stage, host10, draft10-qa, bootstrap-purity, draft11-abi, distribution, draft11-qa, frontend, tooling, gpu.compiler, targets, Mul32, RedAt, GeneratedExamples, CapacityBounds, ReturnPaths, FlatIRRoundTrip, integration, hardware, conformance, p1, e04, mutations。`gpu.compiler` は 79.38 秒で PASS、`draft11-qa` 73.2 秒、`draft12-qa-report.json` は 14/14 PASS、`mutations` 320.4 秒で PASS。
+- 環境: macOS 26.5.2 arm64、Apple M4、wgpu 0.33.0 / Metal、Node 26.15.1、wasm-validate 1.0.42、Lean 4.24.0、Python 3.13.18。
+
+---
+
 # 統合記録 ｜ 草案12（2026-12-23、M3 到達）
 
 実行基点はリポジトリ直下。Draft 12 は、Draft 11 の固定点・ABI v2・配布物を維持したまま、GPU 制御フローの全経路 return 判定を修正し（A）、GPU プログラムフロント `program_ir` と複数シグネチャの GPU エンコーダ `program_wasm` を本線として完成させ（B/C）、通常の `bootstrap.run` を ABI v2 に統一し（D）、全経路 return 判定の Lean 健全性証明を加えた（G）。**実 GPU（Apple M4 / Metal）で未加工の `language/v1.fool` 全文を 8 関数の単一 Wasm に変換し、検証・実行・独立期待値照合まで到達した（M3 PASS）**。次目標の `bootstrap/lexer.fool`（M4）は未着手である。

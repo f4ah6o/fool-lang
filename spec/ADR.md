@@ -138,3 +138,12 @@ Draft 11 の `control_ir` は一関数・単一シグネチャ・呼び出しな
 GPU エンコーダは **正準の最小 ULEB/SLEB** でモジュールを書く。CPU Stage2/3 の既存生成器は section 長や命令即値を 5 バイト固定の LEB で書くため、`v1.fool` 全体の GPU 生成物は Stage2 と**生バイト一致しない**。したがって比較は (1) GPU 生成物と独立 CPU 参照エンコーダのバイト一致（注入計画・v1.fool の計画）、(2) `wasm-validate`、(3) Node/V8 での全公開関数の実行値と CPU Stage2/3・独立期待値の一致、に分ける。CPU Stage2/3 の生バイト一致は Stage 固定点の判定として別に維持する。
 
 `bootstrap.run` の通常単一モジュール経路は `host10.mjs` + ABI v2 に統一し、旧 `host.mjs` を使う経路は `run_legacy` / `run_document` という明示的な互換関数に移した（[docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)）。`document=True` の独立宣言契約は別契約として残す。ADR §13 の能力分離は既定の公開 ABI を変えない実験モード（`compile_pure` / `check_purity`）として実装し、採用判断は Astra に残す。GPU 側の言語判断を CPU に移して成功を装わず、`S` 全体の GPU セルフホストは別目標として未達のまま記録する。
+
+
+## Draft 13 追記（2026-12-24）
+
+- スコープは深さによる束縛スタックで管理し、`for` は専用スコープ、`if` の then/else は別スコープとする。Wasm ローカルは束縛ごとに一意の物理スロットを割り当て、隠しスロットは名前検索から除外する。
+- `[u32]` は既存 CPU ABI に合わせて (base byte address, length in elements) の 2 物理スロットに展開し、論理引数数と物理引数数を別管理する。bool は i32 だがソース型として u32 と区別する。
+- `s[i]` の境界違反は既存契約どおり trap（`unreachable`）。`resume_at(s, len(s))` の直接呼び出しは CPU Stage2/3 と GPU の両方で trap する共有境界として記録し、driver は `i >= len` を呼ぶ前に終了する。
+- 呼び出し容量は 32 から 128 に増やした。1 関数の命令上限は 4096 に統一した。Count→Scan→Emit の可変長配置、同期削減、新しい Lean 証明は未実施・実験扱いである。
+- 生成 lexer/parser は CPU 上の Node/V8 Wasm ランタイムで実行する。GPU 上での字句解析・構文解析や GPU セルフホストは達成条件に含めない。詳細は [docs/DRAFT13-GPU-LEXER.md](../docs/DRAFT13-GPU-LEXER.md)。
