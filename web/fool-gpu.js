@@ -184,7 +184,12 @@ export class FoolGpuCompiler {
   }
 
   _dispatch(encoder, pipeline, buffers, count) {
-    const entries = buffers.map((buffer, binding) => ({ binding, resource: { buffer } }));
+    const entries = [];
+    for (let binding = 0; binding < buffers.length; binding += 1) {
+      if (buffers[binding]) {
+        entries.push({ binding, resource: { buffer: buffers[binding] } });
+      }
+    }
     const bindGroup = this.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries,
@@ -388,7 +393,7 @@ export class FoolGpuCompiler {
             tokStart,
             tokEnd,
             opsBuf,
-            typesBuf,
+            null, // binding 5 (types) is unused in control_flow_shader; omit for layout: 'auto'
             fStartOne,
             fEndOne,
             cfResBuf,
@@ -526,11 +531,11 @@ export class FoolGpuCompiler {
       enc = this.device.createCommandEncoder();
       let encDispatches = 0;
 
-      // 3.1 control_ops
+      // 3.1 control_ops (binding 1 funcs is unused in shader; omit for layout: 'auto')
       this._dispatch(
         enc,
         this._pipeline('control_ops', shaders.control_ops),
-        [instrsBuf, funcsBuf, opsOutBuf, lenA, lenSrc],
+        [instrsBuf, null, opsOutBuf, lenA, lenSrc],
         I
       );
       encDispatches += 1;
