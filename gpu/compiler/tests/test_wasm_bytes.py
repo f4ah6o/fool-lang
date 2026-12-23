@@ -8,7 +8,8 @@ Covered here (on the real wgpu/Metal adapter of this machine):
 * operand order: add/mul commute in value, so order is verified structurally
   (postorder prefix slots and exact byte streams) and by module bytes for
   operand-swapped and differently-parenthesised sources;
-* module bytes assembled by the host from the GPU byte stream compared with
+* module bytes written entirely by the GPU (instructions + frame) and only
+  read back by the host, compared with
   (a) ``targets.wasm.emit_wasm`` for single functions and (b) an independent
   test-local multi-function module builder using ``targets.wasm`` LEB
   encoders and section framing; every module is validated and executed by
@@ -114,7 +115,8 @@ def independent_module(functions_ir: list[dict]) -> bytes:
     """Test-local CPU reference module builder using targets.wasm LEB encoders.
 
     Independent of both ``targets.wasm.emit_wasm`` (single-function only) and
-    ``wasm_wgsl.assemble_module`` (the production CPU framing).
+    ``wasm_wgsl.assemble_module`` (the CPU reference framing; the real-GPU
+    path writes the module with the ``wasm_frame_*`` kernels).
     """
     def section(sid: int, payload: bytes) -> bytes:
         return bytes([sid]) + uleb(len(payload)) + payload
@@ -396,7 +398,7 @@ class TestGpuModuleAgreement(unittest.TestCase):
         for fn_ir in cpu:
             self.assertEqual(exports[fn_ir["name"]], "function")
         self.assertEqual(exports["memory"], "object")
-        # Independent module builder and production framing agree on memory
+        # Independent module builder and the GPU framing agree on memory
         # export naming when a function is called "memory".
         src_mem = fn("x+1", "memory") + " " + fn("x*3", "f")
         cpu_mem = cpu_ir(src_mem)
@@ -536,8 +538,8 @@ class TestGpuPostorderAndFlatIr(unittest.TestCase):
             self.assertIn(needle.lower(), cpu.lower(), needle)
         self.assertEqual(plan["adapter"]["backend_type"], "Metal")
         self.assertEqual(plan["adapter"]["device"], "Apple M4")
-        self.assertEqual(plan["dispatches"], 5 + 5)  # T=17 -> scan steps 1,2,4,8,16 = 5
-        # Module bytes are exactly: CPU framing around GPU instruction bytes.
+        self.assertEqual(plan["dispatches"], 5 + 5)  # lowering only: T=17 -> scan steps 1,2,4,8,16 = 5
+        # Module bytes contain the GPU framing around GPU instruction bytes.
         expr = instr_bytes(plan)
         self.assertEqual(expr, b"\x41\x01\x20\x00\x41\x02\x6c\x6a")
         self.assertTrue(plan["module"].endswith(b"\x00" + expr + b"\x0b"))

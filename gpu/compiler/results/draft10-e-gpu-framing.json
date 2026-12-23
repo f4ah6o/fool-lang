@@ -1,0 +1,687 @@
+{
+  "draft": "Draft 10 / E: GPU",
+  "environment": {
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.18",
+    "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "Apple M4",
+      "description": "",
+      "stackgroup_min_size": 4,
+      "stackgroup_max_size": 128,
+      "vendor_id": 0,
+      "device_id": 0,
+      "adapter_type": "IntegratedGPU",
+      "backend_type": "Metal"
+    }
+  },
+  "framing": [
+    {
+      "label": "contract_example",
+      "note": "single function, small module",
+      "source_bytes": 30,
+      "tokens": 17,
+      "functions": 1,
+      "expr_bytes": 8,
+      "module_size": 55,
+      "module_sha256": "25b2080ac82fd406bae5705dac1716eba30db5ae19b7d3a815d5ab401bfd650a",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 10,
+      "frame_dispatches": 5,
+      "total_dispatches": 15,
+      "median_ms": 25.19,
+      "runs_ms": [
+        25.19,
+        24.912,
+        25.237,
+        24.806,
+        24.896,
+        25.315,
+        25.2
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "body_len_127",
+      "note": "expr 125 bytes -> body_len 127 (1-byte body ULEB)",
+      "source_bytes": 108,
+      "tokens": 95,
+      "functions": 1,
+      "expr_bytes": 125,
+      "module_size": 173,
+      "module_sha256": "d574a615ce5d67f59b02c3217855d2bb3e40eaf331dc8b514bb47c1cc05f80ae",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 12,
+      "frame_dispatches": 5,
+      "total_dispatches": 17,
+      "median_ms": 25.495,
+      "runs_ms": [
+        55.901,
+        25.601,
+        25.16,
+        25.186,
+        25.216,
+        25.582,
+        25.495
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "body_len_128",
+      "note": "expr 126 bytes -> body_len 128 (2-byte body ULEB)",
+      "source_bytes": 115,
+      "tokens": 93,
+      "functions": 1,
+      "expr_bytes": 126,
+      "module_size": 175,
+      "module_sha256": "4476babb88b9f4d3ef8a2459baf00bdab1732f93064372460add5dc653f2dca8",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 12,
+      "frame_dispatches": 5,
+      "total_dispatches": 17,
+      "median_ms": 25.269,
+      "runs_ms": [
+        27.41,
+        25.216,
+        25.269,
+        25.082,
+        26.512,
+        26.377,
+        25.235
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "code_payload_127",
+      "note": "code payload 127 bytes (1-byte section ULEB)",
+      "source_bytes": 113,
+      "tokens": 91,
+      "functions": 1,
+      "expr_bytes": 123,
+      "module_size": 170,
+      "module_sha256": "ff091f70579a99e05c22b96eddcbf56f1638fbd51c1b8972cdc2ab495def3e9e",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 12,
+      "frame_dispatches": 5,
+      "total_dispatches": 17,
+      "median_ms": 26.477,
+      "runs_ms": [
+        25.447,
+        27.305,
+        25.124,
+        26.472,
+        26.477,
+        27.198,
+        27.105
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "code_payload_128",
+      "note": "code payload 128 bytes (2-byte section ULEB)",
+      "source_bytes": 120,
+      "tokens": 89,
+      "functions": 1,
+      "expr_bytes": 124,
+      "module_size": 172,
+      "module_sha256": "4c6339a9ecfb2bf53098d24a956648a73c2a27d3172fa1cedd11e16577a9f263",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 12,
+      "frame_dispatches": 5,
+      "total_dispatches": 17,
+      "median_ms": 27.392,
+      "runs_ms": [
+        26.273,
+        24.973,
+        27.392,
+        28.889,
+        26.457,
+        30.285,
+        28.829
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "export_payload_127",
+      "note": "export name len 114 -> export payload 127",
+      "source_bytes": 141,
+      "tokens": 15,
+      "functions": 1,
+      "expr_bytes": 5,
+      "module_size": 165,
+      "module_sha256": "3c9370298bdce5b6c990d73e78c92629c9ebb71b7a88ff3d3ee830fbbff3e83f",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 9,
+      "frame_dispatches": 5,
+      "total_dispatches": 14,
+      "median_ms": 28.514,
+      "runs_ms": [
+        45.676,
+        25.955,
+        25.267,
+        35.018,
+        30.798,
+        27.793,
+        28.514
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "export_payload_128",
+      "note": "export name len 115 -> export payload 128",
+      "source_bytes": 142,
+      "tokens": 15,
+      "functions": 1,
+      "expr_bytes": 5,
+      "module_size": 167,
+      "module_sha256": "b2e99523deddfe3ed087663031bc55b3c1538bdb9a71d600718283c60e445670",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 9,
+      "frame_dispatches": 5,
+      "total_dispatches": 14,
+      "median_ms": 25.544,
+      "runs_ms": [
+        26.534,
+        26.542,
+        28.09,
+        25.31,
+        25.358,
+        25.415,
+        25.544
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "export_name_len_127",
+      "note": "export name length ULEB boundary 127",
+      "source_bytes": 154,
+      "tokens": 15,
+      "functions": 1,
+      "expr_bytes": 5,
+      "module_size": 179,
+      "module_sha256": "6e279946cd9c339017086e64e77bd9a274665f714bbcfb58f7aebf6b12219e75",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 9,
+      "frame_dispatches": 5,
+      "total_dispatches": 14,
+      "median_ms": 25.799,
+      "runs_ms": [
+        26.971,
+        25.799,
+        30.528,
+        26.078,
+        24.982,
+        25.017,
+        25.127
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "export_name_len_128",
+      "note": "export name length ULEB boundary 128",
+      "source_bytes": 155,
+      "tokens": 15,
+      "functions": 1,
+      "expr_bytes": 5,
+      "module_size": 181,
+      "module_sha256": "83e74bf9541427fff437dcb7dbc1e9bfa4bb7cfeb22b8e90b363987450cb0111",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 9,
+      "frame_dispatches": 5,
+      "total_dispatches": 14,
+      "median_ms": 25.48,
+      "runs_ms": [
+        24.925,
+        25.48,
+        26.793,
+        26.08,
+        27.77,
+        25.449,
+        25.171
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "functions_126",
+      "note": "function payload 127; export index < 128",
+      "source_bytes": 3921,
+      "tokens": null,
+      "functions": 126,
+      "expr_bytes": 630,
+      "module_size": 1947,
+      "module_sha256": "f024a61a77404076ca6d4da4f9e145cbac08a6ef86398aa8aa6a6973acee3a68",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 16,
+      "frame_dispatches": 19,
+      "total_dispatches": 35,
+      "median_ms": 33.348,
+      "runs_ms": [
+        88.23,
+        27.61,
+        28.504,
+        29.533,
+        33.525,
+        33.348,
+        72.111
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "functions_127",
+      "note": "function payload 128; export index < 128",
+      "source_bytes": 3953,
+      "tokens": null,
+      "functions": 127,
+      "expr_bytes": 635,
+      "module_size": 1965,
+      "module_sha256": "fa72bdb979f11a2a0583e60f9c5d47f4329ffce62ce6e5a62259e50d380feadd",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 16,
+      "frame_dispatches": 19,
+      "total_dispatches": 35,
+      "median_ms": 29.908,
+      "runs_ms": [
+        33.181,
+        30.757,
+        28.486,
+        30.619,
+        28.858,
+        27.143,
+        29.908
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "functions_128",
+      "note": "vector count 128 ULEB 2 bytes; export index 127/128",
+      "source_bytes": 3985,
+      "tokens": null,
+      "functions": 128,
+      "expr_bytes": 640,
+      "module_size": 1983,
+      "module_sha256": "ca09a57a780ec046000fb9ea409806cf22ddad8cf8f656ee52eb7afa1ca43044",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 16,
+      "frame_dispatches": 19,
+      "total_dispatches": 35,
+      "median_ms": 27.792,
+      "runs_ms": [
+        28.583,
+        27.031,
+        27.272,
+        27.523,
+        27.968,
+        27.792,
+        28.091
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "functions_129",
+      "note": "export index 128 needs 2-byte ULEB",
+      "source_bytes": 4017,
+      "tokens": null,
+      "functions": 129,
+      "expr_bytes": 645,
+      "module_size": 2000,
+      "module_sha256": "c21d4d153938b659b07f9ca06ff531d38b437b5564ddfefb817227c6ea7ce1f5",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 16,
+      "frame_dispatches": 21,
+      "total_dispatches": 37,
+      "median_ms": 27.747,
+      "runs_ms": [
+        28.433,
+        28.734,
+        27.395,
+        27.094,
+        27.728,
+        28.682,
+        27.747
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "memory_named_function_second",
+      "note": "memory export renamed $memory",
+      "source_bytes": 91,
+      "tokens": null,
+      "functions": 3,
+      "expr_bytes": 15,
+      "module_size": 84,
+      "module_sha256": "051537d58ee5141f3cd5105bdf04ad7773164182365bf47aa06ffa7373a64a41",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 11,
+      "frame_dispatches": 9,
+      "total_dispatches": 20,
+      "median_ms": 25.5,
+      "runs_ms": [
+        27.154,
+        25.083,
+        25.007,
+        25.833,
+        25.5,
+        25.102,
+        26.846
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "long_name_1000",
+      "note": "source-byte-sized name with only 13 tokens",
+      "source_bytes": 1027,
+      "tokens": 15,
+      "functions": 1,
+      "expr_bytes": 5,
+      "module_size": 1053,
+      "module_sha256": "e921d0d014d74b2a39db5d8444a32e03375c075cf4421daa09a42522441463fd",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 9,
+      "frame_dispatches": 5,
+      "total_dispatches": 14,
+      "median_ms": 25.772,
+      "runs_ms": [
+        25.772,
+        27.351,
+        26.458,
+        31.058,
+        25.447,
+        25.75,
+        25.323
+      ],
+      "status": "ok"
+    },
+    {
+      "label": "u32_literal_boundaries",
+      "note": "SLEB width boundaries inside framed bodies",
+      "source_bytes": 256,
+      "tokens": null,
+      "functions": 8,
+      "expr_bytes": 27,
+      "module_size": 138,
+      "module_sha256": "bfa385a0e0c5ab6b4fba052fe02386da71c09f2d4f7ef18538a56b3d31fd367d",
+      "module_matches_cpu_reference": true,
+      "lowering_dispatches": 12,
+      "frame_dispatches": 11,
+      "total_dispatches": 23,
+      "median_ms": 25.239,
+      "runs_ms": [
+        25.213,
+        25.091,
+        25.209,
+        28.095,
+        26.524,
+        27.453,
+        25.239
+      ],
+      "status": "ok"
+    }
+  ],
+  "diagnostics": [
+    {
+      "source": "fn f(x:u32)->u32{return 1+x*}}",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 28,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0001",
+          "start": 28,
+          "end": 28,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 29,
+          "end": 30,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return 1+x)}}",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 27,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 27,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 29,
+          "end": 30,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return 1+x*} fn g(y:u32)->u32{return y*}}",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 28,
+          "end": 28,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 56,
+          "end": 56,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0001",
+          "start": 28,
+          "end": 28,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 56,
+          "end": 56,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 57,
+          "end": 58,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return 1++2}",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 26,
+          "end": 27,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 27,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0001",
+          "start": 26,
+          "end": 27,
+          "severity": "error"
+        },
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 27,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return true+1}",
+      "gpu": [
+        {
+          "code": "E0002",
+          "start": 24,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0002",
+          "start": 24,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return 1+x*4294967296}",
+      "gpu": [
+        {
+          "code": "E0004",
+          "start": 28,
+          "end": 38,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0004",
+          "start": 28,
+          "end": 38,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return 1+x*2} fn f(y:u32)->u32{return y}",
+      "gpu": [
+        {
+          "code": "E0005",
+          "start": 34,
+          "end": 35,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0005",
+          "start": 34,
+          "end": 35,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return x} // tail",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "cpu": [],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return x} /* tail */",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "cpu": [],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    },
+    {
+      "source": "fn f(x:u32)->u32{return x*1}",
+      "gpu": [],
+      "cpu": [
+        {
+          "code": "W0001",
+          "start": 24,
+          "end": 27,
+          "severity": "warning"
+        }
+      ],
+      "gpu_plan_status": "ok",
+      "gpu_module_framed": true,
+      "gpu_module_size": 52
+    },
+    {
+      "source": "fn f(x:u32)->u32{return x} é",
+      "gpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 28,
+          "severity": "error"
+        }
+      ],
+      "cpu": [
+        {
+          "code": "E0001",
+          "start": 27,
+          "end": 29,
+          "severity": "error"
+        }
+      ],
+      "gpu_plan_status": "rejected",
+      "gpu_module_framed": false,
+      "gpu_module_size": 0
+    }
+  ]
+}

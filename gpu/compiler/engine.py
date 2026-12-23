@@ -338,6 +338,8 @@ class Engine:
                     "total_bytes": 0,
                     "unsupported": [],
                     "dispatches": 0,
+                    "frame_dispatches": 0,
+                    "total_dispatches": 0,
                     "adapter": self.adapter_info,
                     "lowering_order": "postorder",
                     "order": "left-right-root",
@@ -511,6 +513,8 @@ class Engine:
                     "total_bytes": 0,
                     "unsupported": [],
                     "dispatches": 0,
+                    "frame_dispatches": 0,
+                    "total_dispatches": 0,
                     "adapter": self.adapter_info,
                     "lowering_order": "postorder",
                     "order": "left-right-root",
@@ -537,7 +541,7 @@ class Engine:
                     f_result=f_result,
                     reverse_functions=reverse_functions,
                 )
-                dispatches += wasm_plan_result["dispatches"]
+                dispatches += wasm_plan_result["total_dispatches"]
                 if profile:
                     mark("wasm_plan_stage")
 
@@ -589,10 +593,26 @@ class Engine:
         5. ``wasm_totals``   per-function body sizes and global byte bases
         6. ``wasm_bytes``    actual instruction bytes (opcode + SLEB/ULEB)
 
-        The host then copies the GPU byte stream and only frames the Wasm
-        module (sections, export names, locals ``0x00`` and ``end``); see
-        ``wasm_wgsl.assemble_module`` and the ``gpu_computed`` /
-        ``cpu_computed`` lists in the returned plan.
+        The Wasm module frame is then written on the GPU as well:
+
+        7. ``wasm_frame_sizes``            per-function body/export entry lengths
+        8. ``scan_u32_*`` over functions   inclusive prefix sums of both lengths
+        9. ``wasm_frame_plan``             single invocation: magic/version, type
+                                           and memory sections, every section
+                                           header with ULEB payload lengths and
+                                           vector counts, the memory export
+                                           entry and the module layout/size
+        10. ``wasm_frame_function_section`` per-function function-section entry
+        11. ``wasm_frame_exports``          export name ULEB length + raw name
+                                            bytes + kind + ULEB index
+        12. ``wasm_frame_bodies``           body length ULEB, locals ``0x00``,
+                                            GPU expr byte copy, ``end`` ``0x0B``
+
+        Every returned module byte comes from the GPU module buffer; the host
+        only reads it back (no CPU framing helper is called).  ``dispatches``
+        keeps its historical meaning (lowering dispatches 1-6) for existing
+        callers; ``frame_dispatches`` counts 7-12 and ``total_dispatches`` is
+        their sum.
         """
         variant = "_rev" if reverse_functions else ""
         # ---- GPU buffers ---------------------------------------------------
@@ -617,6 +637,25 @@ class Engine:
         bytes_buf = self._storage(byte_capacity * 4, "wasm_bytes")
         table = [int(v) for pair in wasm_wgsl.OPCODE_TABLE for v in pair]
         table_buf = self._upload(np.asarray(table, dtype=U32).tobytes(), "wasm_opcode_table")
+        # ---- GPU module-framing buffers -----------------------------------
+        # The framing kernels read the function names straight from the raw
+        # source bytes (uploaded again as a zero-padded u32-per-byte buffer)
+        # and write the complete module into module_buf.
+        src_len = len(raw)
+        frame_src_words = np.zeros(max(4, ((src_len + 3) // 4) * 4), dtype=U32)
+        if src_len:
+            frame_src_words[:src_len] = np.frombuffer(raw, dtype=np.uint8).astype(U32)
+        frame_src_buf = self._upload(frame_src_words.tobytes(), "wasm_frame_src")
+        body_entry_len_buf = self._storage(F * 4, "wasm_frame_body_entry_len")
+        body_scan_buf = self._storage(F * 4, "wasm_frame_body_scan")
+        export_entry_len_buf = self._storage(F * 4, "wasm_frame_export_entry_len")
+        export_scan_buf = self._storage(F * 4, "wasm_frame_export_scan")
+        frame_info_buf = self._storage(wasm_wgsl.FRAME_INFO_FIELDS * 4, "wasm_frame_info")
+        # Upper bound: header 8 + type 8 + memory 5 + function section (11+F)
+        # + export section (25 + source bytes + 11*F) + code section
+        # (11 + 8*T + 7*F) <= source bytes + 32*T + 128 with F <= T.
+        module_capacity = src_len + 32 * T + 128
+        module_buf = self._storage(module_capacity * 4, "wasm_frame_module")
 
         enc = self.device.create_command_encoder(label="wasm_plan")
         cp = enc.begin_compute_pass(label="wasm_plan")
@@ -669,6 +708,56 @@ class Engine:
             [ops_buf, len_src, scan_final, f_start_buf, f_result_buf, bytes_buf], T,
         )
         stage_dispatches += 1
+        # ---- GPU module framing (7..12) -----------------------------------
+        # 7. per-function body/export entry lengths
+        self._encode(
+            cp, "wasm_frame_sizes" + variant, wasm_wgsl.frame_sizes_shader(reverse_functions),
+            ["ro", "ro", "rw", "rw"],
+            [totals_buf, f_result_buf, body_entry_len_buf, export_entry_len_buf], F,
+        )
+        frame_dispatches = 1
+        # 8. inclusive prefix sums over the functions (no step for F == 1)
+        frame_steps = self._scan_steps(F)
+        bcur, bother = body_entry_len_buf, body_scan_buf
+        for off in frame_steps:
+            self._encode(cp, f"scan_u32_{off}", wgsl.scan_u32_shader(off), ["ro", "rw"], [bcur, bother], F)
+            bcur, bother = bother, bcur
+            frame_dispatches += 1
+        body_prefix_buf = bcur
+        ecur, eother = export_entry_len_buf, export_scan_buf
+        for off in frame_steps:
+            self._encode(cp, f"scan_u32_{off}", wgsl.scan_u32_shader(off), ["ro", "rw"], [ecur, eother], F)
+            ecur, eother = eother, ecur
+            frame_dispatches += 1
+        export_prefix_buf = ecur
+        # 9. single invocation: layout, ULEB section lengths/headers, memory export
+        self._encode(
+            cp, "wasm_frame_plan" + variant, wasm_wgsl.frame_plan_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "rw", "rw"],
+            [body_prefix_buf, export_prefix_buf, f_result_buf, frame_src_buf, module_buf, frame_info_buf], 1,
+        )
+        frame_dispatches += 1
+        # 10. per-function function-section entries
+        self._encode(
+            cp, "wasm_frame_function_section" + variant,
+            wasm_wgsl.frame_function_section_shader(reverse_functions),
+            ["ro", "ro", "rw"], [totals_buf, frame_info_buf, module_buf], F,
+        )
+        frame_dispatches += 1
+        # 11. per-function export entries (ULEB name length + raw name + kind + index)
+        self._encode(
+            cp, "wasm_frame_exports" + variant, wasm_wgsl.frame_exports_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "ro", "rw"],
+            [totals_buf, f_result_buf, frame_src_buf, export_prefix_buf, frame_info_buf, module_buf], F,
+        )
+        frame_dispatches += 1
+        # 12. per-function code bodies (ULEB length, locals 0x00, expr copy, end 0x0B)
+        self._encode(
+            cp, "wasm_frame_bodies" + variant, wasm_wgsl.frame_bodies_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "ro", "rw"],
+            [totals_buf, bases_buf, body_prefix_buf, frame_info_buf, bytes_buf, module_buf], F,
+        )
+        frame_dispatches += 1
         cp.end()
         self.device.queue.submit([enc.finish()])
 
@@ -684,6 +773,9 @@ class Engine:
         total_bytes = int(np.frombuffer(self._read(scan_final, (T - 1) * 4, 4), dtype=U32)[0])
         if total_bytes > byte_capacity:
             raise RuntimeError(f"GPU byte stream of {total_bytes} bytes exceeds buffer capacity {byte_capacity}")
+        frame_info = np.frombuffer(
+            self._read(frame_info_buf, 0, wasm_wgsl.FRAME_INFO_FIELDS * 4), dtype=U32
+        )
         gpu_bytes = b""
         if total_bytes > 0:
             words = np.frombuffer(self._read(bytes_buf, 0, total_bytes * 4), dtype=U32)
@@ -738,10 +830,15 @@ class Engine:
             "function-relative exclusive offsets in postorder (wasm_offsets)",
             "function body sizes and global byte bases (wasm_totals)",
             "instruction bytes incl. SLEB/ULEB continuation bytes (wasm_bytes)",
+            "per-function body/export entry lengths incl. ULEB prefixes (wasm_frame_sizes)",
+            "module framing: magic/version, type/memory sections, section ids, payload ULEB lengths and vector counts, module layout and size (wasm_frame_plan)",
+            "export names: ULEB name lengths, raw UTF-8 name bytes and ULEB function indices (wasm_frame_exports); memory/$memory export entry (wasm_frame_plan)",
+            "function section entries (wasm_frame_function_section)",
+            "per-function code body lengths ULEB, locals 0x00, GPU-side expression byte copy and end 0x0B (wasm_frame_bodies)",
         ]
         cpu_computed = [
             "WebGPU host duties only: buffer allocation/upload, dispatch encoding, readback",
-            "Wasm module framing from GPU readback: magic/version, type/function/memory/export/code section headers and their ULEB lengths, export-name ULEB prefixes, per-function locals 0x00 and end 0x0B (wasm_wgsl.assemble_module)",
+            "No CPU module framing: magic/version, section headers and ULEB lengths, export names, locals 0x00, end 0x0B and the complete module bytes are written by GPU kernels and only read back",
         ]
 
         status = "ok" if not unsupported else "unsupported"
@@ -753,14 +850,19 @@ class Engine:
                 raise RuntimeError(
                     f"inconsistent GPU byte stream: scan total {total_bytes}, function totals {sum(int(t) for t in totals)}, readback {len(gpu_bytes)}"
                 )
-            parts: list[dict] = []
-            for f, fn in enumerate(functions):
-                gbase = int(bases[f])
-                size = int(totals[f])
-                if gbase + size > len(gpu_bytes):
-                    raise RuntimeError(f"function {f} byte slice [{gbase}, {gbase + size}) outside GPU stream of {len(gpu_bytes)} bytes")
-                parts.append({"name": fn["name"], "expr_bytes": gpu_bytes[gbase:gbase + size]})
-            module = wasm_wgsl.assemble_module(parts)
+            module_size = int(frame_info[wasm_wgsl.FRAME_MODULE_SIZE])
+            if module_size <= 0 or module_size > module_capacity:
+                raise RuntimeError(
+                    f"GPU module size {module_size} outside buffer capacity {module_capacity}"
+                )
+            module_words = np.frombuffer(self._read(module_buf, 0, module_size * 4), dtype=U32)
+            if int(module_words.max()) > 255:
+                raise RuntimeError("GPU module buffer contains a value larger than 255")
+            # Pure readback of the GPU-written module bytes: no CPU framing,
+            # re-encoding, patching or copying from a CPU-built module.
+            module = module_words.astype(np.uint8).tobytes()
+            if len(module) != module_size:
+                raise RuntimeError(f"GPU module readback size {len(module)} != reported {module_size}")
 
         return {
             "status": status,
@@ -768,6 +870,8 @@ class Engine:
             "total_bytes": total_bytes,
             "unsupported": unsupported,
             "dispatches": stage_dispatches,
+            "frame_dispatches": frame_dispatches,
+            "total_dispatches": stage_dispatches + frame_dispatches,
             "adapter": self.adapter_info,
             "lowering_order": "postorder",
             "order": "left-right-root",
@@ -868,12 +972,17 @@ def wasm_plan(source: str, rules: dict, *, reverse_functions: bool = False) -> d
     lowers each postorder slot to ``{opcode, imm, length, offset, state,
     prefix_slot, bytes}``, computes the exclusive byte offsets, per-function
     ``body_size`` / ``byte_base`` and the actual instruction bytes (opcode,
-    SLEB/ULEB continuation bytes).  The host copies the GPU byte stream and
-    frames the Wasm module (sections, export names, locals ``0x00`` and
-    ``end``); ``gpu_computed`` / ``cpu_computed`` record the split.
+    SLEB/ULEB continuation bytes).  The complete Wasm module frame (magic and
+    version, type/memory sections, section headers with ULEB payload lengths
+    and vector counts, function-section entries, export names, locals
+    ``0x00``, ``end`` ``0x0B`` and the final module bytes) is then written by
+    the ``wasm_frame_*`` GPU kernels; the host only reads the module buffer
+    back.  ``gpu_computed`` / ``cpu_computed`` record the split.
 
     Returned keys: ``status``, ``functions``, ``total_bytes``, ``unsupported``,
-    ``dispatches``, ``adapter``, ``lowering_order`` (``"postorder"``),
+    ``dispatches`` (lowering dispatches), ``frame_dispatches`` (module-framing
+    dispatches), ``total_dispatches`` (both), ``adapter``, ``lowering_order``
+    (``"postorder"``),
     ``order`` (``"left-right-root"``), ``bytes_emitted``, ``module_framed``,
     ``module`` (``bytes`` when status is ``"ok"``, else ``None``),
     ``module_size``, ``module_sha256``, ``gpu_computed``, ``cpu_computed`` and

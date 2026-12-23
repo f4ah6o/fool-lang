@@ -3,8 +3,10 @@
 The GPU computes the postorder placement, opcode/imm/length per postorder
 slot, the exclusive byte offsets, function body sizes / global byte bases and
 the actual instruction bytes (opcode + SLEB/ULEB continuation bytes).  The
-host only copies the GPU byte stream and frames the module (sections, export
-names, locals ``0x00``, ``end``).
+GPU also writes the module frame (sections, export names, locals ``0x00``,
+``end``); the host only reads the GPU buffers back.  ``dispatches`` keeps its
+historical lowering-only meaning; ``total_dispatches`` adds the framing
+dispatches.
 
 Expected values come from an independent CPU reference built from
 ``targets.wasm`` (``uleb``, ``sleb``, ``emit_wasm``) and the CPU contract

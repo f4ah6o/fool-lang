@@ -29,24 +29,28 @@ They compute, on the GPU:
                       prefix offset.  The buffer element type is u32; each
                       element holds one byte value 0..255.
 
-What the GPU does *not* frame
------------------------------
-The expression instruction bytes are produced by ``wasm_bytes`` on the GPU and
-copied verbatim by the host.  The surrounding Wasm module (magic/version,
-type/function/memory/export/code section headers and their ULEB lengths, the
-per-function ``locals`` declaration ``0x00`` and ``end`` opcode ``0x0B``, and
-the export-name ULEB prefixes) is assembled on the **CPU** by
-``assemble_module`` from the GPU readback.  ``engine.wasm_plan`` reports this
-honestly: ``bytes_emitted`` / ``module_framed`` are True only when every
-instruction byte came from the GPU byte buffer and the module was framed; the
-``gpu_computed`` / ``cpu_computed`` fields list the split.
+Module framing on the GPU
+-------------------------
+The expression instruction bytes are produced by ``wasm_bytes`` on the GPU.
+The surrounding Wasm module is *also* written on the GPU by the
+``wasm_frame_*`` kernels further down this file: magic/version, the
+type/memory sections, every section id with its ULEB payload length and vector
+count, function-section entries, export entries (ULEB name length, raw UTF-8
+name bytes, kind byte, ULEB index), the ``memory``/``$memory`` export entry,
+the per-function code-body length ULEB, the ``locals`` declaration ``0x00``,
+a GPU-side copy of the GPU-emitted expression bytes and the ``end`` opcode
+``0x0B``.  The host only reads the resulting module byte buffer back; it does
+not assemble, patch or re-encode any module byte.  ``engine.wasm_plan``
+reports this in ``gpu_computed`` / ``cpu_computed``.
 
-The same module also contains a pure-Python CPU reference path
+The same module also contains a pure-Python CPU reference path used for
+independent comparison and GPU-free reproduction
 (``uleb32``, ``sleb32``, ``encode_instruction``, ``assemble_module``,
 ``reference_module_from_ir``, ``reference_module``) and a GPU-free runner
 (``python -m gpu.compiler.wasm_wgsl``) so the Wasm bytes can be reproduced
 without wgpu.  The reference path is independent of the WGSL kernels: it
-walks the contract IR on the CPU.
+walks the contract IR on the CPU.  The GPU path never calls
+``assemble_module``.
 
 Semantic IDs follow CONTRACT.md 1.0 (1 = add, 2 = mul).  They are not baked
 into the shader: the host uploads ``OPCODE_TABLE`` as ``[sem, opcode]`` pairs
@@ -86,7 +90,7 @@ I32_TYPE = 0x7F
 # Contract 1.0 semantic ID -> Wasm opcode.  Uploaded to the GPU as u32 pairs.
 OPCODE_TABLE = ((1, OP_I32_ADD), (2, OP_I32_MUL))
 
-_HELPERS = """
+_LEB_HELPERS = """
 struct IrNode { kind: u32, sem: u32, ty: u32, val: u32, start: u32, end: u32 };
 struct WasmOp { opcode: u32, imm: u32, length: u32, state: u32 };
 
@@ -119,7 +123,10 @@ fn sleb32_len(value: i32) -> u32 {
   }
   return n;
 }
+"""
 
+# Extra helper for the lowering kernels that map a slot to its function.
+_HELPERS = _LEB_HELPERS + """
 // Owner function of token/IR slot i: the greatest f with f_start[f] <= i.
 // Function regions are contiguous and start at 0, so a binary search is enough.
 fn find_owner(i: u32) -> u32 {
@@ -314,8 +321,8 @@ def offsets_shader(reverse: bool = False) -> str:
     ``scan[i] - lengths[i]``; subtracting the exclusive offset at the function
     base removes everything before the function.  Because the slots are in
     postorder, this offset is the final byte position of the instruction in
-    the function's Wasm code body (after the locals declaration, which the
-    CPU framing adds).
+    the function's Wasm code body (after the locals declaration, which
+    ``wasm_frame_bodies`` writes on the GPU).
     """
     index = _slot_index("lengths", reverse)
     return _HELPERS + """
@@ -448,6 +455,400 @@ __INDEX__
 
 
 # ===========================================================================
+# GPU Wasm module framing
+# ===========================================================================
+#
+# The original GPU backend stopped at the expression instruction bytes and
+# let the host wrap them into a Wasm module.  The kernels below move the whole
+# module frame onto the GPU as well:
+#
+#   * ``wasm_frame_sizes``           per function: ULEB-prefixed body entry
+#                                    length and export entry length;
+#   * ``scan_u32_*`` (existing)      inclusive prefix sums over the functions;
+#   * ``wasm_frame_plan``            single invocation: section payload and
+#                                    ULEB section sizes, module offsets,
+#                                    magic/version, type/memory sections,
+#                                    section headers, the memory export entry
+#                                    (``memory`` / ``$memory``) and the
+#                                    module size, all written as bytes;
+#   * ``wasm_frame_function_section`` per function: its function-section entry
+#                                    (ULEB type index 0);
+#   * ``wasm_frame_exports``         per function: ULEB export-name length,
+#                                    raw UTF-8 name bytes, kind 0x00 and ULEB
+#                                    function index;
+#   * ``wasm_frame_bodies``          per function: ULEB body length, locals
+#                                    declaration 0x00, a GPU-side copy of the
+#                                    GPU-emitted expression bytes and the
+#                                    ``end`` opcode 0x0B.
+#
+# Every byte of the returned module is therefore written by a compute shader
+# into one flat u32-per-byte buffer; the host only reads that buffer back.
+# The only host-side value is the module length reported by
+# ``wasm_frame_plan`` in ``frame_info[0]``.
+
+# Offsets of the fields written by ``wasm_frame_plan`` into ``frame_info``.
+FRAME_MODULE_SIZE = 0
+FRAME_TYPE_OFFSET = 1
+FRAME_FUNC_OFFSET = 2
+FRAME_MEM_OFFSET = 3
+FRAME_EXPORT_OFFSET = 4
+FRAME_CODE_OFFSET = 5
+FRAME_FUNC_ENTRIES_START = 6
+FRAME_EXPORT_ENTRIES_START = 7
+FRAME_BODY_ENTRIES_START = 8
+FRAME_INFO_FIELDS = 16
+
+
+def frame_sizes_shader(reverse: bool = False) -> str:
+    """Per function: byte length of its code/export entries incl. ULEB prefixes."""
+    index = _function_index("totals", reverse)
+    return _LEB_HELPERS + """
+@group(0) @binding(0) var<storage, read> totals: array<u32>;
+@group(0) @binding(1) var<storage, read> f_result: array<u32>;
+@group(0) @binding(2) var<storage, read_write> body_entry_len: array<u32>;
+@group(0) @binding(3) var<storage, read_write> export_entry_len: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+__INDEX__
+  let name_start = f_result[f * 8u + 0u];
+  let name_end = f_result[f * 8u + 1u];
+  let name_len = name_end - name_start;
+  // Code body = locals declaration (1 byte) + expression bytes + end (1 byte).
+  let body_len = totals[f] + 2u;
+  body_entry_len[f] = uleb32_len(body_len) + body_len;
+  // Function export = ULEB(name len) + name + kind byte + ULEB(function index).
+  export_entry_len[f] = uleb32_len(name_len) + name_len + 1u + uleb32_len(f);
+}
+""".replace("__INDEX__", index)
+
+
+def frame_plan_shader(reverse: bool = False) -> str:
+    """Single invocation: module layout, section lengths/headers and memory export.
+
+    ``body_prefix`` and ``export_prefix`` are the inclusive u32 prefix sums of
+    the per-function entry lengths computed by ``wasm_frame_sizes``; their
+    last elements are the totals.  This kernel writes the fixed module bytes
+    (magic/version, type section, memory section), every section header with
+    its ULEB payload length and vector count, the memory export entry and the
+    layout record ``frame_info``.  ``reverse`` is accepted for pipeline-name
+    symmetry; the kernel has a single invocation and is order independent.
+    """
+    return _LEB_HELPERS + """
+@group(0) @binding(0) var<storage, read> body_prefix: array<u32>;
+@group(0) @binding(1) var<storage, read> export_prefix: array<u32>;
+@group(0) @binding(2) var<storage, read> f_result: array<u32>;
+@group(0) @binding(3) var<storage, read> src: array<u32>;
+@group(0) @binding(4) var<storage, read_write> module_bytes: array<u32>;
+@group(0) @binding(5) var<storage, read_write> frame_info: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x != 0u) { return; }
+  let F = arrayLength(&body_prefix);
+  // A function literally named "memory" would collide with the memory export,
+  // so the memory object is exported as "$memory" in that case (same rule as
+  // the CPU reference framing).
+  var has_memory = false;
+  for (var f = 0u; f < F; f += 1u) {
+    let ns = f_result[f * 8u + 0u];
+    let ne = f_result[f * 8u + 1u];
+    if (ne - ns == 6u) {
+      if (src[ns] == 109u && src[ns + 1u] == 101u && src[ns + 2u] == 109u
+          && src[ns + 3u] == 111u && src[ns + 4u] == 114u && src[ns + 5u] == 121u) {
+        has_memory = true;
+      }
+    }
+  }
+  let mem_len = select(6u, 7u, has_memory);
+  // Memory export entry: ULEB(mem name len) + name + kind 0x02 + ULEB(0).
+  let mem_entry_len = uleb32_len(mem_len) + mem_len + 2u;
+  let body_entry_total = body_prefix[F - 1u];
+  let export_entry_total = export_prefix[F - 1u];
+
+  // Payload lengths (bytes after each section's id + ULEB length).
+  let func_payload_len = uleb32_len(F) + F;
+  let export_payload_len = uleb32_len(F + 1u) + export_entry_total + mem_entry_len;
+  let code_payload_len = uleb32_len(F) + body_entry_total;
+  // Type section: vec(1) functype(0x60, vec(1) i32, vec(1) i32) = 6 bytes.
+  // Memory section: vec(1) limits(flags 0, min 1) = 3 bytes.
+  let type_size = 1u + uleb32_len(6u) + 6u;
+  let func_size = 1u + uleb32_len(func_payload_len) + func_payload_len;
+  let mem_size = 1u + uleb32_len(3u) + 3u;
+  let export_size = 1u + uleb32_len(export_payload_len) + export_payload_len;
+  let code_size = 1u + uleb32_len(code_payload_len) + code_payload_len;
+
+  let type_off = 8u;
+  let func_off = type_off + type_size;
+  let mem_off = func_off + func_size;
+  let export_off = mem_off + mem_size;
+  let code_off = export_off + export_size;
+  let module_size = code_off + code_size;
+
+  // ---- magic + version -------------------------------------------------
+  module_bytes[0] = 0u;
+  module_bytes[1] = 97u;
+  module_bytes[2] = 115u;
+  module_bytes[3] = 109u;
+  module_bytes[4] = 1u;
+  module_bytes[5] = 0u;
+  module_bytes[6] = 0u;
+  module_bytes[7] = 0u;
+
+  // ---- type section: 01 06 01 60 01 7f 01 7f ----------------------------
+  var p = type_off;
+  module_bytes[p] = 1u;
+  module_bytes[p + 1u] = 6u;
+  module_bytes[p + 2u] = 1u;
+  module_bytes[p + 3u] = 96u;
+  module_bytes[p + 4u] = 1u;
+  module_bytes[p + 5u] = 127u;
+  module_bytes[p + 6u] = 1u;
+  module_bytes[p + 7u] = 127u;
+
+  // ---- function section header: id 3, ULEB payload len, vec count F -----
+  p = func_off;
+  module_bytes[p] = 3u;
+  p += 1u;
+  var u1 = func_payload_len;
+  var k1 = 0u;
+  loop {
+    let b = u1 & 127u;
+    u1 = u1 >> 7u;
+    if (u1 == 0u) { module_bytes[p + k1] = b; k1 += 1u; break; }
+    module_bytes[p + k1] = b | 128u;
+    k1 += 1u;
+  }
+  p += k1;
+  var u2 = F;
+  var k2 = 0u;
+  loop {
+    let b = u2 & 127u;
+    u2 = u2 >> 7u;
+    if (u2 == 0u) { module_bytes[p + k2] = b; k2 += 1u; break; }
+    module_bytes[p + k2] = b | 128u;
+    k2 += 1u;
+  }
+  p += k2;
+  let func_entries_start = p;
+
+  // ---- memory section: 05 03 01 00 01 -----------------------------------
+  module_bytes[mem_off] = 5u;
+  module_bytes[mem_off + 1u] = 3u;
+  module_bytes[mem_off + 2u] = 1u;
+  module_bytes[mem_off + 3u] = 0u;
+  module_bytes[mem_off + 4u] = 1u;
+
+  // ---- export section header: id 7, ULEB payload len, vec count F+1 -----
+  p = export_off;
+  module_bytes[p] = 7u;
+  p += 1u;
+  var u3 = export_payload_len;
+  var k3 = 0u;
+  loop {
+    let b = u3 & 127u;
+    u3 = u3 >> 7u;
+    if (u3 == 0u) { module_bytes[p + k3] = b; k3 += 1u; break; }
+    module_bytes[p + k3] = b | 128u;
+    k3 += 1u;
+  }
+  p += k3;
+  var u4 = F + 1u;
+  var k4 = 0u;
+  loop {
+    let b = u4 & 127u;
+    u4 = u4 >> 7u;
+    if (u4 == 0u) { module_bytes[p + k4] = b; k4 += 1u; break; }
+    module_bytes[p + k4] = b | 128u;
+    k4 += 1u;
+  }
+  p += k4;
+  let export_entries_start = p;
+
+  // ---- code section header: id 10, ULEB payload len, vec count F ---------
+  p = code_off;
+  module_bytes[p] = 10u;
+  p += 1u;
+  var u5 = code_payload_len;
+  var k5 = 0u;
+  loop {
+    let b = u5 & 127u;
+    u5 = u5 >> 7u;
+    if (u5 == 0u) { module_bytes[p + k5] = b; k5 += 1u; break; }
+    module_bytes[p + k5] = b | 128u;
+    k5 += 1u;
+  }
+  p += k5;
+  var u6 = F;
+  var k6 = 0u;
+  loop {
+    let b = u6 & 127u;
+    u6 = u6 >> 7u;
+    if (u6 == 0u) { module_bytes[p + k6] = b; k6 += 1u; break; }
+    module_bytes[p + k6] = b | 128u;
+    k6 += 1u;
+  }
+  p += k6;
+  let body_entries_start = p;
+
+  // ---- memory export entry (after all function exports) ------------------
+  var q = export_entries_start + export_entry_total;
+  var u7 = mem_len;
+  var k7 = 0u;
+  loop {
+    let b = u7 & 127u;
+    u7 = u7 >> 7u;
+    if (u7 == 0u) { module_bytes[q + k7] = b; k7 += 1u; break; }
+    module_bytes[q + k7] = b | 128u;
+    k7 += 1u;
+  }
+  q += k7;
+  if (has_memory) {
+    module_bytes[q] = 36u;
+    module_bytes[q + 1u] = 109u;
+    module_bytes[q + 2u] = 101u;
+    module_bytes[q + 3u] = 109u;
+    module_bytes[q + 4u] = 111u;
+    module_bytes[q + 5u] = 114u;
+    module_bytes[q + 6u] = 121u;
+  } else {
+    module_bytes[q] = 109u;
+    module_bytes[q + 1u] = 101u;
+    module_bytes[q + 2u] = 109u;
+    module_bytes[q + 3u] = 111u;
+    module_bytes[q + 4u] = 114u;
+    module_bytes[q + 5u] = 121u;
+  }
+  q += mem_len;
+  module_bytes[q] = 2u;
+  module_bytes[q + 1u] = 0u;
+
+  frame_info[0] = module_size;
+  frame_info[1] = type_off;
+  frame_info[2] = func_off;
+  frame_info[3] = mem_off;
+  frame_info[4] = export_off;
+  frame_info[5] = code_off;
+  frame_info[6] = func_entries_start;
+  frame_info[7] = export_entries_start;
+  frame_info[8] = body_entries_start;
+}
+"""
+
+
+def frame_function_section_shader(reverse: bool = False) -> str:
+    """Per function: one function-section entry (ULEB type index 0)."""
+    index = _function_index("totals", reverse)
+    return _LEB_HELPERS + """
+@group(0) @binding(0) var<storage, read> totals: array<u32>;
+@group(0) @binding(1) var<storage, read> frame_info: array<u32>;
+@group(0) @binding(2) var<storage, read_write> module_bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+__INDEX__
+  // Every function shares type index 0, whose ULEB128 encoding is one byte.
+  module_bytes[frame_info[6] + f] = 0u;
+}
+""".replace("__INDEX__", index)
+
+
+def frame_exports_shader(reverse: bool = False) -> str:
+    """Per function: export entry = ULEB(name len) + name + kind + ULEB(index)."""
+    index = _function_index("totals", reverse)
+    return _LEB_HELPERS + """
+@group(0) @binding(0) var<storage, read> totals: array<u32>;
+@group(0) @binding(1) var<storage, read> f_result: array<u32>;
+@group(0) @binding(2) var<storage, read> src: array<u32>;
+@group(0) @binding(3) var<storage, read> export_prefix: array<u32>;
+@group(0) @binding(4) var<storage, read> frame_info: array<u32>;
+@group(0) @binding(5) var<storage, read_write> module_bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+__INDEX__
+  var off = frame_info[7];
+  if (f > 0u) { off += export_prefix[f - 1u]; }
+  let ns = f_result[f * 8u + 0u];
+  let name_len = f_result[f * 8u + 1u] - ns;
+  // ULEB128 export-name byte length.
+  var u1 = name_len;
+  var k1 = 0u;
+  loop {
+    let b = u1 & 127u;
+    u1 = u1 >> 7u;
+    if (u1 == 0u) { module_bytes[off + k1] = b; k1 += 1u; break; }
+    module_bytes[off + k1] = b | 128u;
+    k1 += 1u;
+  }
+  off += k1;
+  // Raw UTF-8 export-name bytes, straight from the uploaded source buffer.
+  for (var j = 0u; j < name_len; j += 1u) {
+    module_bytes[off + j] = src[ns + j];
+  }
+  off += name_len;
+  // Export kind: function.
+  module_bytes[off] = 0u;
+  off += 1u;
+  // ULEB128 export index (= function index in declaration order).
+  var u2 = f;
+  var k2 = 0u;
+  loop {
+    let b = u2 & 127u;
+    u2 = u2 >> 7u;
+    if (u2 == 0u) { module_bytes[off + k2] = b; k2 += 1u; break; }
+    module_bytes[off + k2] = b | 128u;
+    k2 += 1u;
+  }
+}
+""".replace("__INDEX__", index)
+
+
+def frame_bodies_shader(reverse: bool = False) -> str:
+    """Per function: ULEB body length, locals 0x00, GPU expr bytes, end 0x0B."""
+    index = _function_index("totals", reverse)
+    return _LEB_HELPERS + """
+@group(0) @binding(0) var<storage, read> totals: array<u32>;
+@group(0) @binding(1) var<storage, read> bases: array<u32>;
+@group(0) @binding(2) var<storage, read> body_prefix: array<u32>;
+@group(0) @binding(3) var<storage, read> frame_info: array<u32>;
+@group(0) @binding(4) var<storage, read> expr_bytes: array<u32>;
+@group(0) @binding(5) var<storage, read_write> module_bytes: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+__INDEX__
+  var off = frame_info[8];
+  if (f > 0u) { off += body_prefix[f - 1u]; }
+  let expr_size = totals[f];
+  let body_len = expr_size + 2u;
+  // ULEB128 code-body byte length.
+  var u1 = body_len;
+  var k1 = 0u;
+  loop {
+    let b = u1 & 127u;
+    u1 = u1 >> 7u;
+    if (u1 == 0u) { module_bytes[off + k1] = b; k1 += 1u; break; }
+    module_bytes[off + k1] = b | 128u;
+    k1 += 1u;
+  }
+  off += k1;
+  // Locals declaration: zero local groups (the parameter is implicit).
+  module_bytes[off] = 0u;
+  off += 1u;
+  // Copy the expression bytes that wasm_bytes already emitted on the GPU.
+  let gbase = bases[f];
+  for (var j = 0u; j < expr_size; j += 1u) {
+    module_bytes[off + j] = expr_bytes[gbase + j];
+  }
+  off += expr_size;
+  // end opcode.
+  module_bytes[off] = 11u;
+}
+""".replace("__INDEX__", index)
+
+
+# ===========================================================================
 # CPU reference path (no wgpu / numpy needed)
 # ===========================================================================
 
@@ -512,7 +913,7 @@ def _name(text: str) -> bytes:
 
 
 def assemble_module(functions: list[dict]) -> bytes:
-    """CPU framing of a complete Wasm 1.0 module around expression bytes.
+    """CPU reference framing of a Wasm 1.0 module around expression bytes.
 
     ``functions`` is a declaration-ordered list of ``{"name": str,
     "expr_bytes": bytes}`` where ``expr_bytes`` is the already encoded
@@ -521,7 +922,10 @@ def assemble_module(functions: list[dict]) -> bytes:
     ``(i32) -> i32``, one page of linear memory is exported as ``memory``
     (``$memory`` if a function is named ``memory``), and the function is
     exported under its IR name.  The locals declaration ``0x00`` and the
-    ``end`` opcode ``0x0B`` are added here by the CPU framing.
+    ``end`` opcode ``0x0B`` are added here by this CPU reference framing.
+    This helper is used by the CPU-only reference path and by independent
+    tests; the real-GPU path writes every module byte with the
+    ``wasm_frame_*`` WGSL kernels instead and never calls this function.
     """
     if not isinstance(functions, list):
         raise TypeError("assemble_module expects a list of function parts")
