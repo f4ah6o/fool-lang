@@ -93,10 +93,10 @@ Draft 10 の S は、規則表・字句・構文と型・Wasm 出力・モジュ
 
 ## 最終検証
 
-Draft 10 の変更を統合した作業ツリーで、ルートから `PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH" .venv/bin/python check.py` を実行し、**31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** を得た。群別の結果は [logs/summary.json](../logs/summary.json)、生ログは `logs/*.log` にある。
+Draft 10 の変更と Linux の argv 長修正を統合した最終作業ツリーで、ルートから `PATH="$PWD/.cache/lean/bin:$PWD/.venv/bin:$PATH" .venv/bin/python check.py` を再実行し、**31 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** を得た。群別の結果は [logs/summary.json](../logs/summary.json)、生ログは `logs/*.log` にある。
 
-- 追加・更新した群: `bootstrap-names` 7.457 秒、`stage` 23.870 秒、`host10` 2.119 秒、`draft10-qa` 27.218 秒、`FlatIRRoundTrip` 1.249 秒。すべて PASS。
-- 既存群: `seed` 8.893 秒、`bootstrap-control` 3.595 秒、`bootstrap-multi` 1.565 秒、`bootstrap-ops` 3.610 秒、`bootstrap-locals` 2.985 秒、`frontend` 0.855 秒、`tooling` 7.759 秒、`gpu.compiler` 32.879 秒（実 GPU 94 件）、`targets` 14.289 秒、`Mul32`・`RedAt`・`GeneratedExamples`、`integration` 6.101 秒（I04a/I04b を含む）、`hardware` 2.624 秒、`conformance` 8.654 秒、`p1` 9.405 秒、`e04` 24.893 秒、`mutations` 337.843 秒（**13 変異すべて KILLED**）。すべて PASS。
+- 追加・更新した群: `bootstrap-names` 7.351 秒、`stage` 23.374 秒、`host10` 2.052 秒、`draft10-qa` 26.608 秒、`FlatIRRoundTrip` 1.246 秒。すべて PASS。
+- 既存群: `seed` 8.900 秒、`bootstrap-control` 3.494 秒、`bootstrap-multi` 1.582 秒、`bootstrap-ops` 3.495 秒、`bootstrap-locals` 2.913 秒、`frontend` 0.857 秒、`tooling` 7.597 秒、`gpu.compiler` 33.303 秒（実 GPU 94 件）、`targets` 14.109 秒、`Mul32`・`RedAt`・`GeneratedExamples`、`integration` 5.972 秒（I04a/I04b を含む）、`hardware` 2.593 秒、`conformance` 8.986 秒、`p1` 10.152 秒、`e04` 25.765 秒、`mutations` 338.624 秒（**13 変異すべて KILLED**）。すべて PASS。
 - `python -m bootstrap.stage --out <new-empty-dir> --json` は終了値 0、`overall_status=success`、`self_hosted=true`、`fixed_point`・`seed_free`・`semantic_host_free`・`stage_conformance` すべて `ok`。Stage1 55,677 bytes、Stage2/Stage3 84,109 bytes 一致、Stage1/2/3 の適合試験は各 16/16、隔離ランチャーは `host10.mjs` 単独で smoke `f(3)=4`。
 - `qa/check_links.py --all-files` は 28 Markdown・283 相対リンク成功、`qa/run_conformance.py --freeze-check-only` は 5 PASS、`git diff --check` は成功。
 - Lean は `Mul32`・`RedAt`・`GeneratedExamples`・`FlatIRRoundTrip` を Lean 4.24.0 の実カーネルで実行し、`FlatIRRoundTrip` は 12 定理・`sorry`/`admit` なし。依存公理は `propext`・`Quot.sound` と `omega` 由来の `Classical.choice`。

@@ -1,4 +1,4 @@
 $ lean --version
 Lean (version 4.24.0, arm64-apple-darwin23.6.0, commit 797c613eb9b6d4ec95db23e3e00af9ac6657f24b, Release)
 
-lean: PASS (exit 0, 0.233s)
+lean: PASS (exit 0, 0.251s)

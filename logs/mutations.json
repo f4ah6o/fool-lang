@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T12:01:46+0900",
+  "generated_at": "2026-12-23T12:24:05+0900",
   "source_root": ".",
   "runner": "./qa/run_conformance.py",
   "summary": {
@@ -36,7 +36,7 @@
         "frontend.analyze.with_loaded_rules",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 9.56
+      "elapsed": 10.33
     },
     {
       "id": "M02",
@@ -73,7 +73,7 @@
         "lsp.diagnostics.linter_warning_x_times_1",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 38.55
+      "elapsed": 39.52
     },
     {
       "id": "M03",
@@ -97,7 +97,7 @@
       "matched_expected_prefixes": [
         "placement.layout.max_total."
       ],
-      "elapsed": 9.88
+      "elapsed": 9.79
     },
     {
       "id": "M04",
@@ -124,7 +124,7 @@
       "matched_expected_prefixes": [
         "placement.owners.section13_mixed_lengths"
       ],
-      "elapsed": 9.78
+      "elapsed": 9.64
     },
     {
       "id": "M05",
@@ -176,7 +176,7 @@
         "frontend.analyze.linter.x_times_2_no_warning",
         "lsp.diagnostics.linter_warning_x_times_1"
       ],
-      "elapsed": 131.19
+      "elapsed": 130.95
     },
     {
       "id": "M06",
@@ -201,7 +201,7 @@
       "matched_expected_prefixes": [
         "frontend.analyze.generalization.maximum_u32_literal"
       ],
-      "elapsed": 9.66
+      "elapsed": 9.57
     },
     {
       "id": "M07",
@@ -239,7 +239,7 @@
         "frontend.analyze.diagnostic.mul_type_mismatch_true",
         "lsp.diagnostics.type_mismatch_true_span"
       ],
-      "elapsed": 41.12
+      "elapsed": 40.81
     },
     {
       "id": "M08",
@@ -270,7 +270,7 @@
         "frontend.analyze.diagnostic.missing_rhs_of_plus",
         "lsp.diagnostics.missing_rhs_after_change"
       ],
-      "elapsed": 40.71
+      "elapsed": 40.98
     },
     {
       "id": "M09",
@@ -296,7 +296,7 @@
         "frontend.format.section11_base",
         "lsp.formatting.section11"
       ],
-      "elapsed": 9.78
+      "elapsed": 9.6
     },
     {
       "id": "M10",
@@ -322,7 +322,7 @@
       "matched_expected_prefixes": [
         "targets.wasm.section11_base"
       ],
-      "elapsed": 9.71
+      "elapsed": 9.49
     },
     {
       "id": "M11",
@@ -350,7 +350,7 @@
       "matched_expected_prefixes": [
         "targets.wgsl.section11_base"
       ],
-      "elapsed": 9.68
+      "elapsed": 9.72
     },
     {
       "id": "M12",
@@ -397,7 +397,7 @@
       "matched_expected_prefixes": [
         "seed.evaluate.section11_base"
       ],
-      "elapsed": 9.63
+      "elapsed": 9.62
     }
   ]
 }

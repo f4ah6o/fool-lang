@@ -10,12 +10,12 @@ test_I10_wrong_result_type (test_integration.Bootstrap.test_I10_wrong_result_typ
 test_I07_edit_to_execution (test_integration.Editor.test_I07_edit_to_execution) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 6.047s
+Ran 9 tests in 5.919s
 
 OK
-I01 b2ad9e4a6241a474b3788b344093d7c0b144cca9ea66a2479ec0f12d95d4b260 [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
-I01 b2ad9e4a6241a474b3788b344093d7c0b144cca9ea66a2479ec0f12d95d4b260 [[43, 20, 0, 1], [42, 10, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [2, 1, [1, 1, ['lit', 1, 1], ['arg', 1, 0]], ['lit', 1, 2]]}] [8, 2] 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n'
-I01 b2ad9e4a6241a474b3788b344093d7c0b144cca9ea66a2479ec0f12d95d4b260 [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
+I01 b398261d3bdf1ccbccee4a42593e3283fdc54a8fa5bdda9709a4b12e76ac03ae [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
+I01 b398261d3bdf1ccbccee4a42593e3283fdc54a8fa5bdda9709a4b12e76ac03ae [[43, 20, 0, 1], [42, 10, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [2, 1, [1, 1, ['lit', 1, 1], ['arg', 1, 0]], ['lit', 1, 2]]}] [8, 2] 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n'
+I01 b398261d3bdf1ccbccee4a42593e3283fdc54a8fa5bdda9709a4b12e76ac03ae [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
 I02 85 functions x 5 inputs; seed=12309
 I04a DOCUMENT: independent modules ['a', 'b'] cross-declaration call error 3
 I04b SELF-INPUT: Stage2 compiled 84109 bytes via the fool compiler ABI; f(41)=42
@@ -25,4 +25,4 @@ I07 3 []
 I07 4 []
 I07 formatted source 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n' Wasm [7, 1]
 
-integration: PASS (exit 0, 6.101s)
+integration: PASS (exit 0, 5.972s)

@@ -102,6 +102,6 @@ $ python qa/check_p1.py
 [PASS] p1.lsp.crlf_emoji.shutdown
 [PASS] p1.lsp.literal.huge_publish_ranges
 [PASS] p1.lsp.literal.shutdown
-SUMMARY PASS=103 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=9.37s
+SUMMARY PASS=103 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=10.11s
 
-p1: PASS (exit 0, 9.405s)
+p1: PASS (exit 0, 10.152s)

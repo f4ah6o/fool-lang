@@ -95,8 +95,8 @@ test_W15_unsupported_semantic_is_reported_not_silently_lowered (gpu.compiler.tes
 test_W16_analyze_detailed_opt_in_keeps_default_shape (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W16_analyze_detailed_opt_in_keeps_default_shape) ... ok
 
 ----------------------------------------------------------------------
-Ran 94 tests in 32.729s
+Ran 94 tests in 33.141s
 
 OK
 
-gpu.compiler: PASS (exit 0, 32.879s)
+gpu.compiler: PASS (exit 0, 33.303s)

@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_host10.py
 ...........................................
 ----------------------------------------------------------------------
-Ran 43 tests in 2.079s
+Ran 43 tests in 2.013s
 
 OK
 
-host10: PASS (exit 0, 2.119s)
+host10: PASS (exit 0, 2.052s)

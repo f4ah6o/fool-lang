@@ -2,4 +2,4 @@ $ lean proofs/Mul32.lean
 'Fool.Mul32.run_invariant' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Fool.Mul32.mul32_eq_mul' depends on axioms: [propext, Classical.choice, Quot.sound]
 
-Mul32: PASS (exit 0, 0.24s)
+Mul32: PASS (exit 0, 0.235s)
