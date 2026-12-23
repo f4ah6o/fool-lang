@@ -6,12 +6,6 @@ on:
     paths:
       - "index.html"
       - "web/**"
-      - "bootstrap/**"
-      - "seed/**"
-      - "language/**"
-      - "gpu/compiler/wgsl.py"
-      - "gpu/compiler/wasm_wgsl.py"
-      - "frontend/fixtures/v1_rules.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -24,7 +18,7 @@ concurrency:
 
 jobs:
   build-assets:
-    name: Build stage2.wasm & WGSL bundle on gh-pages
+    name: Build Draft 11 stage2.wasm & WGSL bundle from main
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -35,6 +29,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: gh-pages
+          fetch-depth: 1
+
+      - name: Check out main branch into _main_src
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: _main_src
           fetch-depth: 1
 
       - name: Set up Python 3.13
@@ -62,10 +63,13 @@ jobs:
           export PATH="$HOME/.moon/bin:$PATH"
           moon version --all
 
-      - name: Build Stage2 Wasm, compiler source S, and WGSL bundle into assets/
+      - name: Build Draft 11 Stage2 Wasm, source S, launcher.mjs, and WGSL bundle into assets/
         run: |
           set -euo pipefail
-          python web/build_site.py --assets-only --out assets
+          MAIN_SHA="$(git -C _main_src rev-parse --short=12 HEAD)"
+          echo "MAIN_SHA=${MAIN_SHA}" >> "$GITHUB_ENV"
+          python web/build_site.py --source-repo _main_src --assets-only --out assets
+          rm -rf _main_src
           ls -lh assets
 
       - name: Commit updated assets/ to gh-pages
@@ -78,6 +82,5 @@ jobs:
             echo "No asset changes to commit."
             exit 0
           fi
-          SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
-          git commit -m "chore(pages): build stage2.wasm and demo assets from ${SOURCE_SHA}"
+          git commit -m "chore(pages): build Draft 11 stage2.wasm and WGSL assets from main@${MAIN_SHA}"
           git push origin gh-pages

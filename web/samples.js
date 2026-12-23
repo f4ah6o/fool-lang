@@ -1,160 +1,153 @@
-// Curated fool-lang examples for the Playground, Self-Host suite, and WebGPU Compiler.
+// Curated Draft 11 interactive presets for GPU Control Flow & ABI v2 Labs.
 
-export const PLAYGROUND_SAMPLES = [
-  {
-    id: 'precedence',
-    label: '基本: 優先順位と u32 wrap (1 + x * 2)',
-    gpuCompatible: true,
-    defaultFn: 'f',
-    defaultArgs: { x: '3' },
-    source: `fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n`,
-  },
-  {
-    id: 'sum_loop',
-    label: '制御フロー: 0..x の総和 (let / for)',
-    gpuCompatible: false,
-    defaultFn: 'sum',
-    defaultArgs: { n: '10' },
-    source: `// Draft 10 拡張構文: let + 有界 for ループ\nfn sum(n: u32) -> u32 {\n  let acc: u32 = 0\n  for i in 0..n {\n    acc = acc + i\n  }\n  return acc\n}\n`,
-  },
+export const GPU_PRESETS = [
   {
     id: 'mul32',
-    label: 'ビット演算: shift-and-add 乗算 (v1.fool)',
-    gpuCompatible: false,
-    defaultFn: 'mul32',
-    defaultArgs: { a: '12345', b: '6789' },
-    source: `// language/v1.fool と同じ u32 shift-and-add 乗算\nfn mul32(a: u32, b: u32) -> u32 {\n  let acc: u32 = 0\n  for i in 0..32 {\n    if ((b >> i) & 1) == 1 {\n      acc = acc + (a << i)\n    }\n  }\n  return acc\n}\n`,
+    label: 'mul32 (v1.fool unmodified)',
+    badge: 'Draft 11 Hero',
+    description: 'language/v1.fool の mul32 を無改変でそのまま WebGPU 上でコンパイル → 116 bytes Wasm',
+    defaultArgs: [12345, 6789],
+    isMul32: true,
+    source: `// Unmodified mul32 from language/v1.fool (Draft 11 GPU Control Flow)
+fn mul32(a: u32, b: u32) -> u32 {
+  let acc: u32 = 0
+  for i in 0..32 {
+    if ((b >> i) & 1) == 1 {
+      acc = acc + (a << i)
+    }
+  }
+  return acc
+}`,
   },
   {
-    id: 'forward_call',
-    label: '複数関数 & 前方参照: f(x) -> g(x) + 1',
-    gpuCompatible: false,
-    defaultFn: 'f',
-    defaultArgs: { x: '7' },
-    source: `// 前方参照と関数呼び出しのリンク\nfn f(x: u32) -> u32 {\n  return g(x) + 1\n}\n\nfn g(x: u32) -> u32 {\n  return x * 3\n}\n`,
+    id: 'popcount32',
+    label: 'popcount32',
+    badge: 'for + if + bitops',
+    description: '32-bit 整数の立っているビット数を GPU 生成 Wasm ループでカウント',
+    defaultArgs: [0xdeadbeef],
+    source: `// Count set bits in a 32-bit unsigned integer
+fn popcount32(x: u32) -> u32 {
+  let count: u32 = 0
+  for i in 0..32 {
+    if ((x >> i) & 1) == 1 {
+      count = count + 1
+    }
+  }
+  return count
+}`,
   },
   {
-    id: 'slice_sum',
-    label: 'スライス引数: [u32] 配列の合計と添字参照',
-    gpuCompatible: false,
-    defaultFn: 'sum_slice',
-    defaultArgs: { xs: '10, 20, 30, 40' },
-    source: `// 読み取り専用スライス [u32] と len(xs), xs[i]\nfn sum_slice(xs: [u32]) -> u32 {\n  let total: u32 = 0\n  for i in 0..len(xs) {\n    total = total + xs[i]\n  }\n  return total\n}\n\nfn get_plus_one(xs: [u32], idx: u32) -> u32 {\n  return xs[idx] + 1\n}\n`,
+    id: 'bitrev32',
+    label: 'bit_reverse32',
+    badge: 'shift + branch',
+    description: '32 ビット左右反転を GPU 上の制御フロー解析で Wasm 化',
+    defaultArgs: [0x80000001],
+    source: `// Reverse all 32 bits of x
+fn bit_reverse32(x: u32) -> u32 {
+  let r: u32 = 0
+  for i in 0..32 {
+    r = r << 1
+    if ((x >> i) & 1) == 1 {
+      r = r + 1
+    }
+  }
+  return r
+}`,
   },
   {
-    id: 'unsigned_cmp',
-    label: 'bool 戻り値 & 符号なし比較 (x > 2147483647)',
-    gpuCompatible: false,
-    defaultFn: 'is_high_bit',
-    defaultArgs: { x: '2147483648' },
-    source: `// u32 符号なし比較と bool 戻り値\nfn is_high_bit(x: u32) -> bool {\n  if x > 2147483647 {\n    return true\n  }\n  return false\n}\n`,
+    id: 'fib_iter',
+    label: 'fib(n)',
+    badge: 'dynamic for bound',
+    description: '実行時変数 n を上限とする for 0..n ループ（隠し上限一時変数を GPU が自動割当）',
+    defaultArgs: [20],
+    source: `// Iterative Fibonacci with dynamic upper bound
+fn fib(n: u32) -> u32 {
+  let a: u32 = 0
+  let b: u32 = 1
+  for i in 0..n {
+    let next: u32 = a + b
+    a = b
+    b = next
+  }
+  return a
+}`,
   },
   {
-    id: 'diag_type_error',
-    label: '診断デモ: 型エラー (code 2)',
-    gpuCompatible: false,
-    defaultFn: 'f',
-    defaultArgs: { x: '1' },
-    source: `// u32 戻り値に bool 式を返すと ABI error 2 (type)\nfn f(x: u32) -> u32 {\n  return x == 1\n}\n`,
-  },
-  {
-    id: 'diag_readonly',
-    label: '診断デモ: 仮引数への代入 (code 7)',
-    gpuCompatible: false,
-    defaultFn: 'f',
-    defaultArgs: { x: '1' },
-    source: `// 仮引数は読み取り専用のため ABI error 7 (read_only_assignment)\nfn f(x: u32) -> u32 {\n  x = 1\n  return x\n}\n`,
+    id: 'rule_flip',
+    label: 'Rule Flip (+ > *)',
+    badge: 'Data-Driven Rules',
+    description: '演算子優先順位テーブルを GPU バッファ経由で反転し、同じソースから別 Wasm を生成',
+    defaultArgs: [10],
+    source: `// Flip (+ > *) toggle to change precedence on the GPU!
+// Normal: 2 + (3 * x) = 32  |  Flipped: (2 + 3) * x = 50
+fn expr(x: u32) -> u32 {
+  return 2 + 3 * x
+}`,
   },
 ];
 
-export const GPU_SAMPLES = [
+export const ABI_PRESETS = [
   {
-    id: 'gpu_prec',
-    label: '1 + x * 2（優先順位トグルで結果が変わる例）',
-    defaultX: '3',
-    source: `fn f(x: u32) -> u32 { return 1 + x * 2 }`,
-  },
-  {
-    id: 'gpu_wrap',
-    label: '(1 + x) * 2（括弧と mod 2^32 wrap）',
-    defaultX: '4294967295',
-    source: `fn f(x: u32) -> u32 { return (1 + x) * 2 }`,
-  },
-  {
-    id: 'gpu_square',
-    label: 'x * x（65536 で 0 にラップ）',
-    defaultX: '65535',
-    source: `fn sq(x: u32) -> u32 { return x * x }`,
-  },
-  {
-    id: 'gpu_multi',
-    label: '複数関数を GPU で並列コンパイル',
-    defaultX: '5',
-    source: `fn f(x: u32) -> u32 { return 1 + x * 2 }\nfn g(x: u32) -> u32 { return (x + 3) * (x + 5) }\nfn h(x: u32) -> u32 { return x * x + x + 41 }`,
-  },
-];
+    id: 'v1_mul32_redat',
+    label: 'mul32 + red_at (v1.fool)',
+    source: `// Full fool-lang functions compiled via ABI v2 (zero memgrow)
+fn mul32(a: u32, b: u32) -> u32 {
+  let acc: u32 = 0
+  for i in 0..32 {
+    if ((b >> i) & 1) == 1 {
+      acc = acc + (a << i)
+    }
+  }
+  return acc
+}
 
-// Independent conformance checks run against browser-generated Stage3 Wasm.
-export const SELF_HOST_CONFORMANCE = [
-  {
-    name: 'smoke_add_one',
-    kind: 'accept',
-    source: 'fn f(x: u32) -> u32 { return x + 1 }',
-    fn: 'f',
-    args: [3],
-    expected: 4,
+fn sum_squares(n: u32) -> u32 {
+  let acc: u32 = 0
+  for i in 1..n {
+    acc = acc + mul32(i, i)
+  }
+  return acc
+}`,
   },
   {
-    name: 'precedence_and_wrap',
-    kind: 'accept',
-    source: 'fn f(x: u32) -> u32 { return (1 + x) * 2 }',
-    fn: 'f',
-    args: [4294967295],
-    expected: 0,
+    id: 'unseen_probe',
+    label: 'unseen_probe (dist check)',
+    source: `// Same probe used by bootstrap.dist self-check
+fn unseen_probe(x: u32) -> u32 {
+  let acc: u32 = 0
+  for i in 1..x {
+    acc = acc + i * 3
+  }
+  return acc + 7
+}`,
   },
   {
-    name: 'mul_wraps_mod_2_32',
-    kind: 'accept',
-    source: 'fn f(x: u32) -> u32 { return x * x }',
-    fn: 'f',
-    args: [65535],
-    expected: 4294836225,
+    id: 'collatz',
+    label: 'collatz_steps (while + if)',
+    source: `// Count Collatz steps until reaching 1
+fn collatz_steps(n: u32) -> u32 {
+  let x: u32 = n
+  let steps: u32 = 0
+  while x > 1 {
+    if (x & 1) == 0 {
+      x = x >> 1
+    } else {
+      x = x * 3 + 1
+    }
+    steps = steps + 1
+  }
+  return steps
+}`,
   },
   {
-    name: 'loop_local_and_range',
-    kind: 'accept',
-    source: 'fn f(x: u32) -> u32 { let s: u32 = 0 for i in 0..x { s = s + i } return s }',
-    fn: 'f',
-    args: [100],
-    expected: 4950,
-  },
-  {
-    name: 'forward_call',
-    kind: 'accept',
-    source: 'fn f(x: u32) -> u32 { return g(x) + 1 }\nfn g(x: u32) -> u32 { return x * 3 }',
-    fn: 'f',
-    args: [7],
-    expected: 22,
-  },
-  {
-    name: 'slice_read_and_add',
-    kind: 'accept',
-    source: 'fn f(t: [u32], x: u32) -> u32 { return t[x] + 1 }',
-    fn: 'f',
-    args: [64, 2, 1],
-    memory: [{ offset: 64, values: [10, 20] }],
-    expected: 21,
-  },
-  {
-    name: 'reject_type_mismatch',
-    kind: 'reject',
-    source: 'fn f(x: u32) -> u32 { return x == 1 }',
-    expectedError: 2,
-  },
-  {
-    name: 'reject_readonly_param',
-    kind: 'reject',
-    source: 'fn f(x: u32) -> u32 { x = 1 return x }',
-    expectedError: 7,
+    id: 'fact_rec',
+    label: 'fact (recursion)',
+    source: `// Recursive factorial (wrapping u32)
+fn fact(n: u32) -> u32 {
+  if n <= 1 {
+    return 1
+  }
+  return n * fact(n - 1)
+}`,
   },
 ];
