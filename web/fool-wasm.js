@@ -4,6 +4,7 @@
 // inside the compiler, and optional dirty-scratch poisoning (0xA5 / 0xFF / random).
 
 const PAGE_SIZE = 65536;
+const HEADER_BYTES = 32;
 const SENTINEL = 0xffffffff;
 
 function align8(n) {
@@ -151,7 +152,9 @@ export class FoolWasmCompiler {
     }
 
     const hostGrewPages = this._ensureMemory(layout.totalBytes);
-    new Uint8Array(this.memory.buffer, layout.inputPtr, L).set(srcBytes);
+    if (L > 0) {
+      new Uint8Array(this.memory.buffer, layout.inputPtr, L).set(srcBytes);
+    }
     this._poisonScratch(layout.scratchPtr, layout.scratchLen, scratchMode);
 
     const pagesBeforeCall = this.memory.buffer.byteLength / PAGE_SIZE;
@@ -194,8 +197,9 @@ export class FoolWasmCompiler {
     }
 
     const outLen = this.exports.result_len(layout.workspacePtr) >>> 0;
+    const outStart = layout.workspacePtr + HEADER_BYTES;
     const wasmBytes = new Uint8Array(
-      this.memory.buffer.slice(layout.workspacePtr, layout.workspacePtr + outLen)
+      this.memory.buffer.slice(outStart, outStart + outLen)
     );
     const hash = await sha256Hex(wasmBytes);
 
