@@ -202,6 +202,18 @@ jobs:
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft13-stage.json"
           FOOL_D13_BASELINE="$baseline" python qa/draft13_independent.py --group model --group struct --json "$RUNNER_TEMP/draft13-cpu.json"
 
+      - name: Draft 14 independent QA on CPU + saved GPU Wasm replay (67-fn lexer+parser exec)
+        # Runs fresh CPU Stage2/3 67-function lexer+parser execution and saved
+        # GPU Wasm replay (explicitly separated from live GPU compilation).
+        # Exit 77/124 is a failure, never a pass.
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d14-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft14-stage.json"
+          FOOL_D14_BASELINE="$baseline" python qa/draft14_independent.py --group model --group struct --group replay --json "$RUNNER_TEMP/draft14-cpu-replay.json"
+          FOOL_D14_BASELINE="$baseline" python bootstrap/tests/test_draft14_qa.py --group model --group struct --group replay -v
+
   gpu-optional:
     name: Optional real GPU hardware
     if: >-
@@ -276,3 +288,12 @@ jobs:
           rm -rf "$baseline"
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft13-stage.json"
           FOOL_D13_BASELINE="$baseline" python qa/draft13_independent.py --group gpu --json "$RUNNER_TEMP/draft13-gpu.json"
+
+      - name: Draft 14 independent QA on real GPU (live 67-fn compile + full parser execution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d14-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft14-stage.json"
+          FOOL_D14_BASELINE="$baseline" python qa/draft14_independent.py --group gpu --json "$RUNNER_TEMP/draft14-gpu.json"

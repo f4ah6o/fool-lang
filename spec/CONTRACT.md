@@ -147,3 +147,18 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 - `resume_at(s, len(s))` のような `i == len` での直接呼び出しは CPU Stage2/3 と GPU の両方で trap する共有境界であり、ホストは `i < len` を保証する。QA の直接呼び出しは PASS 分母に含めない。
 - `program_ir` の 1 関数命令上限は 4096（WGSL `MAX_OUT` と一致）、呼び出し箇所は 128、論理引数は 32。`calls` は呼び出し出現順の 1 件ごと。`else if` は未対応（E0001）。
 - 生成 lexer/parser の実行は CPU の Node/V8 Wasm ランタイム上で行い、GPU 上での実行ではない。Draft 13 QA の最終件数は [docs/DRAFT13-QA.md](../docs/DRAFT13-QA.md) を正とする。
+
+## Draft 14 追記（2026-12-24）
+
+- **字句→構文入力配列 ABI (`s, a, b, t`)**:
+  - `s: [u32]` は UTF-8 生バイト列を 1 バイト = 1 u32（リトルエンディアン）で配置した配列、長さは要素数（= バイト数）。
+  - `a, b, t: [u32]` はトークン添字の配列。`a[k]` は開始バイト、`b[k]` は排他的終了バイト（半開区間 `[a[k], b[k])`）、`t[k]` は `symbol(s, a[k], b[k])` の符号値。
+  - `t` の符号化（`bootstrap/parser.fool:symbol`）: `0` 不正文字、`1` 数字、`2` 識別子、`3` `fn`、`4` `u32`、`5` `return`、`6` `true`、`7` `->`、`8` `bool`、`9` `==`、`10` `!=`、`11` `<=`、`12` `>=`、`13` `false`、`14` `if`、`15` `else`、`16` `for`、`17` `in`、`18` `let`、`19` `<<`、`20` `>>`、`21` `len`、`22` `..`、単一文字記号はその ASCII バイト値。
+  - 配列の寿命は次の `memory.grow` または上書きまで有効。`memory.grow` 後は `Uint32Array` / `DataView` を再取得する。`at(t, i)` は `i >= len(t)` で番兵 `0` を返す。`resume_at(s, i)` は `i < len(s)` でのみ呼び、戻り値 `> len(s)` は失敗とする。
+  - 構築規則は本番 [`bootstrap/host.mjs`](../bootstrap/host.mjs) と同一とし、`token_end(s, i) == 0`（空白・改行・語継続・2 文字演算子の 2 文字目）のみをスキップする。`kind == 4` の一括削除は禁止であり、無効文字は `t[k] = 0` として残し `validate` / `ext_validate` で診断する。`decimal(s, i, end, check)` は `check=false` の値 `1` と `check=true` のオーバーフロー通知 `1` を区別する。
+- **範囲版と全体ラッパーの添字契約**:
+  - `depth_at_r(t, lo, hi, i)`・`parent_at_r(t, d, lo, hi, i)`・`next_post_r(t, parents, lo, hi, i)` は半開区間 `[lo, hi)` を対象とし、`d` および `parents` は `lo` 起点（長さ `hi - lo`、`i - lo` 添字）である。
+  - `parent_at(t, d, start, i)` は `parent_at_r(t, d, start, len(t), i)` へ委譲するため `d` は `start` 起点（長さ `len(t) - start`）、一方 `next_post(t, parents, i)` は `next_post_r(t, parents, 0, len(t), i)` へ委譲するため `parents` は `0` 起点（長さ `len(t)`）である。
+- **空入力・診断優先順位・ホスト分担**:
+  - 空入力（`len(t) == 0`）は `validate` により構文エラー `1`・位置 `0` を返す。診断優先順位は宣言ごとに `validate` / `ext_validate`（構文 1・数値範囲 4・重複仮引数 5・通常経路の未定義仮引数 3）が先で、後段の型検査（エラー 2）とは分離される。
+  - ホスト（[`qa/draft14_runner.mjs`](../qa/draft14_runner.mjs)）は線形メモリ配置・配列マーシャリング・進行/循環/カナリア検査・結果正規化のみを担当し、字句・構文判定を JS で再実装せず、CPU 側の結果を GPU 側 Wasm へ渡さない。詳細は [docs/DRAFT14-GPU-PARSER-EXEC.md](../docs/DRAFT14-GPU-PARSER-EXEC.md)。
