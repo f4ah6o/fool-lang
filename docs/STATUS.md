@@ -1,68 +1,72 @@
-# 統合記録 ｜ 草案08（2026-12-23）
+# 統合記録 ｜ 草案09（2026-12-23）
 
-実行基点はリポジトリ直下（旧 `fool/` ではない）。ブランチは `main`。
-基準版は `4735bab6397fa3a4efc68a9c559a374af16d02c5`（Draft 07）、今回の実装は `5745e09` までのローカルコミットである。
-マスタープロンプトのモデル選択は親セッションのモデルを継承し、別モデルへ切り替えていない。サブエージェントへの明示モデル指定は設定で拒否されたため、既定の継承を使用した。
+実行基点はリポジトリ直下、ブランチは `main`。Draft 08 の基準は `67313354bc37ccc636dd67902ab2b7b33a1b2219`、Draft 09 の作業はこの文書を書いた時点の main に積んでいる。
+全担当は親セッションのモデル（DeepSeek V4.1 Flash 1214）を継承し、別モデルへ切り替えていない。
 
-## 現在の状態
+## 最重要の到達点
 
-| 工程 | 状態 | 実測・残る問題 |
-|---|---|---|
-| 移動前の基準試験 | completed | 隔離 worktree `/tmp/fool-lang-baseline-4735bab/fool`（`4735bab`）で `check.py` を実行し、**21 群 PASS / FAIL 0 / UNAVAILABLE 0、終了値 0**。生ログは `/tmp/fool-baseline-evidence/check-before.log` と `baseline-summary.json` に保存。 |
-| M0 移動 | completed | `20c8508`。追跡 164 ファイルを `git mv` でルート直下へ移動し、すべて R100（内容差分なし）。旧 `fool/` の無視キャッシュは内容確認後に削除。 |
-| M0 パス・文書 | completed | `0898409` で実行基点をルートに統一、`d0984b1` で `spec/fool-spec.md`、`spec/CONTRACT.md`、`docs/STATUS.md` に集約。Markdown 相対リンク・アンカーは 176 件すべて解決。 |
-| M0 クリーンコピー再試験 | completed | `d0984b1` を `/tmp/fool-lang-m0-d0984b1` に展開し、`.venv` と `.cache` をルートから共有して `check.py` を実行。**21 群 PASS / FAIL 0 / UNAVAILABLE 0、終了値 0**。移動前基準と同じ群別結果で、試験数の減少はない。 |
-| M1 深い式 | completed | `b05dca6`。`targets` の検証・評価・Wasm/WGSL/Lean 生成を非再帰化。WGSL は木の高さ 192 以下で従来形、193 以上で `let tN` 一時変数形。`targets.test_targets` は 34 PASS / 0 FAIL / 0 SKIP。 |
-| M1 巨大リテラル | completed | `2996df4`。一括 `int()` を上限付き逐次変換に置換。5,000 桁の 0 は値 0、5,000 桁の 9 は `E0004`。frontend 53 件成功、`PYTHONINTMAXSTRDIGITS=640` でも成功。 |
-| M1 LSP | completed | `2996df4`。受理済みスナップショットと同期バッファを分離。同じ版・古い版・不正な版・無効編集は無視、解析失敗時は新版で空診断を publish し hover `null`・formatting `[]`、次の正常編集で復帰。tooling 37 件成功。 |
-| 独立 P1 回帰 | completed | `8b8df53`。`qa/check_p1.py` は **97 PASS / FAIL 0 / UNAVAILABLE 0、終了値 0**（deep 35、literal 33、lsp 29）。既存の凍結 5 ファイルと `FREEZE.sha256` は不変。 |
-| CI・リンク検査 | completed（実ランナー未実行） | `7f0aaff`。`.github/workflows/ci.yml` は CPU 必須群と任意の実 GPU 群を分離。`qa/check_links.py` はローカルで 22 Markdown / 176 相対リンク成功。GitHub 上の実ランナー実行は未実施。 |
-| Stage1/2/3 再現 | completed（Stage2 は失敗、Stage3 未実行） | `2e06c2b`。Stage1 = C0(S) は成功（5,596 bytes）。Stage2 は文書モード byte 632 の `if`、単一モジュール経路は byte 592 で停止。Stage3 は未実行。 |
-| GPU 上の Wasm 命令長 | partial / completed slice | `dfecbfc`。実 GPU で opcode・SLEB/ULEB 長・排他オフセット・body 合計を計算し、`gpu.compiler.tests.test_wasm_plan` 16 件成功（gpu 全体 76 件）。後置配置・命令バイト出力・モジュール枠は未実装。 |
-| 最終全群検証 | completed | ルート（`1fce752`、未コミットの文書・ログ更新を含む作業ツリー）で `check.py` を実行。**23 群 PASS / FAIL 0 / UNAVAILABLE 0、終了値 0**。13 変異すべて KILLED。 |
+**同じ fool ソース S から Stage1 = C0(S)、Stage2 = Stage1(S)、Stage3 = Stage2(S) を別々に生成し、Stage2 と Stage3 の生バイトが一致した。両方 wasm-validate とスモークに成功し、Stage2 の Wasm を Node だけで実行して S を再構築したバイトも一致した。** C0 と MoonBit はこの再構築に使っていない。
+
+| 段 | 生成元 | サイズ | SHA-256 |
+|---|---|---:|---|
+| S | `bootstrap.compiler_source()` | 52,842 bytes | `c569cf4f9584311585c655d38b9b9dd0f9ddf196502be9e0e821f58d4fa0a0ea` |
+| Stage1 | C0(S) | 20,267 bytes | `3e46d555679aeea692fb86596e9e6bf9a20cafdf5573319f62845221550ddccd` |
+| Stage2 | Stage1(S) | 29,910 bytes | `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c` |
+| Stage3 | Stage2(S) | 29,910 bytes | `5ef455c0cf1797192ab0f1b6afec815e6e45a2d17f834803f33434061cacae4c` |
+
+`python -m bootstrap.stage` は終了値 0、`overall_status=success`、`self_hosted=true`、`comparison.status=identical`。生データは `logs/stage.log` と再実行時の manifest に保存する。文書ドライバは宣言ごとに独立モジュールを作るため、S の `meaning_of` が `op_rows()` を呼ぶ byte 1,131 でコード 3 になる。これは単一モジュール経路の失敗ではなく、既存の文書ドライバの制約として残る。
+
+## 新しく fool 自身がコンパイル・実行できるソース
+
+- 比較 `== != < <= > >=`（符号なし）、bool 型・`true`/`false`、bool 引数・戻り値、`if`/`else`/`else if`、早期 return、複数文、全経路戻り値、到達不能（コード 6）。
+- `let name: u32|bool = expr`、代入、ブロックスコープ、外側変数・仮引数のシャドウ、仮引数と `for` 変数の読み取り専用（コード 7）、同一ブロック重複（5）、未定義（3）、型不一致（2）。
+- 複数宣言、前方参照、呼び出し、0 引数・複数引数、引数個数・型検査、重複名・予約名 `memory`（5）、直接・相互・間接再帰（6）、宣言順の関数番号、単一モジュールの type/function/memory/export/code 結合と `memory` export。
+- `<<`、`>>`、`&`、有界 `for i in a..b`、読み取り専用 `[u32]` 引数、`len(s)`、境界検査付き `s[i]`、0 回反復、上限の開始時評価、シフト量 31/32/33、u32 最大、空バッファ・末尾・境界外 trap。
+- 生成 Wasm は実際に `language/v1.fool` の `mul32` をコンパイルして固定・乱数 369 組で `(a*b) mod 2^32` と照合し、for・シフト・バッファも実行した。
 
 ## 担当と成果
 
-全担当が共有タスクを取得し、書込み範囲を分離して実装した。設計・統合・最終再実行は lead が行った。
-
-| 担当 | モデル | 主な成果 |
+| 担当 | モデル | 成果 |
 |---|---|---|
-| lead | DeepSeek V4.1 Flash 1214 | M0 の移動・パス監査・文書集約、統合、差分レビュー、最終検証、仕様同期 |
-| A | 親から継承 | 移動衝突・パス監査、`qa/check_links.py`、CPU/GPU 分離 CI、再現入口の点検 |
-| B | 親から継承 | `targets` の非再帰化と WGSL 一時変数形、深い式の回帰 13 件、`targets` 文書・証跡同期 |
-| C | 親から継承 | 自己入力の実測、`bootstrap/stage.py` と Stage1/2/3 証跡ランナー、回帰 5 件 |
-| D | 親から継承 | GPU 上の Wasm lower・命令長・排他オフセット・body 合計、実 GPU 回帰 16 件 |
-| E | 親から継承 | 上限付き整数パーサ、LSP の原子的公開と同期バッファ、stdio 回帰 |
-| F | 親から継承 | 既知失敗の独立再現、`conformance/p1_expected.json` と `qa/check_p1.py` 97 件 |
-| G | 親から継承 | Lean 証明の依存公理・範囲監査、B 差分の独立レビュー（重大欠陥なし） |
+| lead | 親と同一 | 統合、差分レビュー、I04 更新、仕様・文書同期、最終検証、push、Actions 追跡 |
+| A | 親から継承 | 比較・bool・if/else・早期 return、コード 6、`bootstrap/tests/test_control.py` 27 件 |
+| B | 親から継承 | let・代入・スコープ・local の隔離実装（`d09/b-locals`）、独立レビュー用 `test_locals.py` 39 件。main は D の統一経路を採用し、B のテストを独立回帰として追加 |
+| C | 親から継承 | 宣言表、呼び出し、再帰拒否、`module.fool` のリンカー、単一モジュール経路、`test_multi.py` 25 件 |
+| D | 親から継承 | シフト・`&`・有界 for・`[u32]`・`len`・添字、統一拡張経路、`test_ops.py` 30 件。Stage2/3 成功まで到達 |
+| E | 親から継承 | `targets/flat_ir.py` v2、GPU 後置配置・命令バイト・モジュール組み立て、`gpu.compiler` 86 件 |
+| F | 親から継承 | LSP 不正編集の原子的拒否、stage テストの後退検出、CI CPU 必須群の分離、`qa/check_p1.py` の deep-cpu/deep-gpu 分割 |
+| G | 親から継承 | `proofs/IrSemantics.lean` 583 行、旧式木・生成 Lean 定義・Flat IR の評価一致、23 定理 |
 
-## 主な変更
+## 検証結果
 
-1. 追跡 164 ファイルを `fool/` からルートへ移動し、旧パスに依存する実行例・docstring・テスト探索・出力先を更新した。
-2. 深い式の `RecursionError` を、再帰上限の引き上げや受理上限の引き下げなしで解消した。Wasm バイトと Lean 文字列は従来と同一で、WGSL だけが高さ 192 超で意味を保つ一時変数形になる。
-3. `int(tok.text)` の Python 桁数上限依存を除去した。先頭ゼロと桁数を混同せず、値の上限だけで `E0004` を判定する。
-4. LSP の `didChange` が本文・版・解析結果を別々に更新していた問題を、成功時だけ一括公開する設計に変更した。解析失敗中も同期バッファは前進し、次の正常編集で復帰する。
-5. 凍結済みの独立オラクルと期待値は変更せず、P1 の新しい独立期待値とランナーを追加した。
-6. 自己ホストの Stage1 成功と Stage2/3 未達を、再現可能な manifest として残すランナーを追加した。
-7. GPU の正規化 IR から Wasm 命令長・排他オフセットを計算する最小スライスを追加し、未実装のバイト出力を明示した。
-8. 非再帰化で移動した Wasm・WGSL・Lean の実装文字列に合わせて変異試験の対象行を更新し、13 変異すべてが引き続き検出されることを確認した（`1fce752`）。
+| コマンド | 結果 |
+|---|---|
+| Draft 09 基準 `check.py`（隔離 worktree、6731335） | **23 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0** |
+| `bootstrap/tests/test_control.py` + `test_multi.py` + `test_ops.py` + `test_locals.py` | **121 tests OK**（27+25+30+39） |
+| `bootstrap/tests/test_stage.py` | **16 tests OK**（実コンパイラ 7 + ダブル 9） |
+| `test_integration.Bootstrap` | **7 tests OK**（I01〜I04, I08〜I10。I04 は単一モジュール成功と文書ドライバ byte 1,131 を記録） |
+| `python -m bootstrap.stage --json` | **終了値 0、Stage2=Stage3、self_hosted=true** |
+| Stage2 Wasm を Node のみで実行した再構築 | **29,910 bytes、Stage2/Stage3 と完全一致** |
+| `targets.test_targets --cpu` | **41 PASS / 0 FAIL / 0 SKIP**（GPU 探索なし） |
+| `targets.test_targets` 全件（実 GPU） | **49 PASS / 0 FAIL / 0 SKIP** |
+| `qa/check_p1.py` 全件 | **103 PASS / 0 FAIL / 0 UNAVAILABLE**（deep-cpu 27、deep-gpu 8、literal 33、lsp 35） |
+| `gpu.compiler` テスト | **86 tests OK**（既存 60 + Wasm plan 16 + Wasm bytes 10） |
+| `tooling` unittest | **43 tests OK** |
+| `qa/run_conformance.py --freeze-check-only` | **5 PASS / 0 FAIL**、凍結 5 ファイル不変 |
+| Lean `IrSemantics.lean` | 23 定理、依存公理 `propext`/`Quot.sound`、`sorry`/`admit` なし |
+| 最終 `check.py` | 下の「最終検証」に実測を記録 |
 
-## 最終検証
-
-- ルート最終実行: `/tmp/fool-final-evidence/check-final.log`、`logs/summary.json`。**23 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0**。群別の実行時間は `logs/summary.json` に保存した。主な内訳は seed 8.304 秒、stage 0.548 秒、frontend 0.814 秒（53 件）、tooling 7.304 秒（37 件）、gpu.compiler 26.141 秒（76 件）、targets 9.824 秒（34 件）、Lean 3 件、integration 1.335 秒、hardware 2.513 秒、conformance 8.471 秒（195 件）、p1 9.386 秒（97 件）、e04 24.931 秒、mutations 327.944 秒（13 件すべて KILLED）。
-- 途中で一度、変異 M10〜M12 の置換対象が非再帰化前の文字列のままで `NOT_APPLICABLE` になった。`qa/mutation_check.py` の対象行を新しい実装に合わせ、`--only M10 --only M11 --only M12` で 3 件とも KILLED を確認してから全群を再実行し、上記の 23 PASS を得た。
-- M0 クリーンコピー: `/tmp/fool-m0-evidence/check-m0.log`、21 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0。mutations は 338.279 秒。
-- 移動前基準: `/tmp/fool-baseline-evidence/check-before.log`、21 PASS / 0 FAIL / 0 UNAVAILABLE、終了値 0。
-
-## 未達・未実行・次の最小課題
+## 未達・境界
 
 | 項目 | 状態 | 次の最小手 |
 |---|---|---|
-| Flat IR | 未実装 | B の契約案（`ir_version`、安定 ID、operands、span、関数境界、旧形式との非再帰変換）を共有契約として確定し、CPU・GPU・fool の境界へ接続する。 |
-| GPU 上の Wasm 完全生成 | 命令長と排他オフセットまで | 後置順への配置、1 バイト出力、`end`・locals・セクション枠、Node V8 実行との完全一致を追加する。 |
-| 自己ホスト | Stage1 成功、Stage2 失敗、Stage3 未実行 | Stage2 の最小障害は byte 632 の `if`。型考慮の比較・bool・分岐・早期 return から順に、正常例・拒否例・ツール・仕様差分を一組で追加する。 |
-| Lean の変換意味保存 | 未証明 | Flat IR 確定後、旧式木と新 IR の評価対応、生成 Lean 定義との全入力対応を別ファイルで証明する。既存の `sorry`/`admit` なしの範囲は維持する。 |
-| CPU/GPU 診断差 | 既知の差が残る | 余剰 `}` の後続スキャン、同一関数で構文エラー確定時の意味エラー抑制、複合ヘッダエラーの回復規則を合意して固定する。 |
-| 実 GPU 以外 | ソフトウェアアダプタ未実行 | 実機ランナーで GPU 任意ジョブを初回実行し、ソフトウェア経路と比較する場合は実機証跡と分離する。 |
-| CPU CI の `targets` | CPU 必須ジョブから除外 | `targets.test_targets` の Wasm/Lean 部分を GPU なしで実行できる入口に分離する。 |
-| CI 実ランナー | 未実行 | GitHub 上で `cpu-required` を初回実行し、依存導入と終了値を確認する。 |
+| 文書ドライバの複数宣言 | 独立モジュール化のため S の byte 1,131 でコード 3 | 文書ドライバをリンク方式へ変えるかを別の設計判断とし、既存利用者の移行を確認する。 |
+| GPU の完全な Wasm モジュール生成 | 後置配置・命令バイトは実 GPU。セクション枠・長さ・export 名・locals・end は CPU | セクション ULEB 長・export 名 ULEB・locals/end を GPU 化し、CPU 参照との完全一致を追加する。 |
+| CPU/GPU 診断差 | 余剰 `}`、複合エラー時の意味エラー抑制、コメント等 | 回復規則を合意して固定する。 |
+| ソフトウェア GPU アダプタ | 未実行 | 実機と分離して再現ランナーを整備する。 |
+| Lean の実装精緻化 | 数式モデル・式木・生成 Lean 定義・Flat IR の評価一致まで | Python 実装、Wasm/WGSL/GPU 命令、`mul32` ソースとの対応は別証明。 |
+| GitHub Actions | 下の「push と Actions」に記録 | CPU 必須・任意 GPU の実ランナー結果を確認する。 |
+
+## 最終検証
+
+最終 HEAD と `check.py` の結果、push した SHA、GitHub Actions の Run URL は、この節を書いた後に実測で追記する。

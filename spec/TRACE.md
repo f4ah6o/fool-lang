@@ -59,3 +59,18 @@ I01〜I10 は [実結合試験](../test_integration.py)、M01〜M13 は [隔離�
 | 移動と文書の整合 | [check_links](../qa/check_links.py)、[CI](../.github/workflows/ci.yml) | 追跡 Markdown の相対リンクとアンカー、CPU 必須群と GPU 任意群の分離。 |
 | 自己ホストの再現と証跡 | [Stage runner](../bootstrap/stage.py) | `bootstrap/tests/test_stage.py` 5 件。Stage1 成功、Stage2 は byte 632 の `if` で停止、Stage3 未実行を固定し、成功に読み替えない。 |
 | GPU 上の Wasm 命令長 | [wasm_wgsl](../gpu/compiler/wasm_wgsl.py)、[engine](../gpu/compiler/engine.py) | `gpu.compiler.tests.test_wasm_plan` 16 件。SLEB 境界、規則入替え、複数関数、reverse、16,384 項、空・エラー・未対応。バイト出力とモジュール枠は未実装。 |
+
+## 草案09で追加した要求と試験
+
+| 要求 | 実装 | 正常例・拒否例・試験 |
+|---|---|---|
+| 比較・bool・if/else・早期 return | [lexer](../bootstrap/lexer.fool)、[parser](../bootstrap/parser.fool)、[wasm](../bootstrap/wasm.fool)、[host](../bootstrap/host.mjs) | [test_control.py](../bootstrap/tests/test_control.py) 27 件。符号なし比較 6 種の境界、bool 引数・戻り値、両枝実行、入れ子、else-if、片側 return、全経路戻り値不足・到達不能（コード 6）、条件非 bool・戻り値型不一致（2）。 |
+| 複数宣言・呼び出し・単一モジュール | [module.fool](../bootstrap/module.fool)、[parser](../bootstrap/parser.fool)、[host](../bootstrap/host.mjs) | [test_multi.py](../bootstrap/tests/test_multi.py) 25 件。前方参照、0 引数・複数引数、入れ子呼び出し、40 関数、決定的番号、`memory` export。重複・予約名（5）、未定義（3）、引数不一致（2）、再帰（6）。 |
+| let・代入・スコープ・locals | [parser](../bootstrap/parser.fool)、[wasm](../bootstrap/wasm.fool)、[host](../bootstrap/host.mjs) | [test_locals.py](../bootstrap/tests/test_locals.py) 39 件（独立レビュー）、[test_ops.py](../bootstrap/tests/test_ops.py) の拒否例。未定義（3）、同一ブロック重複（5）、読み取り専用代入（7）、型不一致（2）、120 引数+10 local の ULEB。 |
+| シフト・`&`・有界 for・バッファ | [parser](../bootstrap/parser.fool)、[wasm](../bootstrap/wasm.fool)、[host](../bootstrap/host.mjs) | [test_ops.py](../bootstrap/tests/test_ops.py) 30 件。シフト 31/32/33、u32 最大、0 回反復、上限の開始時評価、`[u32]` ABI、`len`、末尾・境界外 trap、`mul32` 固定+乱数 369 組。 |
+| Stage1/2/3 と C0 なし再構築 | [stage.py](../bootstrap/stage.py) | [test_stage.py](../bootstrap/tests/test_stage.py) 16 件。実コンパイラで Stage1/2/3 成功、Stage2=Stage3 29,910 bytes、`self_hosted=true`。Stage2 Wasm を Node のみで実行した再構築も同一バイト。失敗・後退・byte 不一致はテストダブルで FAIL。 |
+| Flat IR v2 | [flat_ir.py](../targets/flat_ir.py) | [test_flat_ir.py](../targets/tests/test_flat_ir.py) 11 件。旧式木との往復、旧 3 出力のバイト一致、DAG、深さ 10,000 項、版違い・非正準順・不正参照の拒否。 |
+| GPU の後置配置・命令バイト・モジュール | [wasm_wgsl.py](../gpu/compiler/wasm_wgsl.py)、[engine.py](../gpu/compiler/engine.py) | `gpu.compiler` 86 件、[test_wasm_bytes.py](../gpu/compiler/tests/test_wasm_bytes.py) 10 件。SLEB/ULEB 境界、非可換でない演算の順序をバイト列で確認、GPU モジュールと CPU 参照・Node 実行の一致、複数関数、reverse。 |
+| Lean の評価一致 | [IrSemantics.lean](../proofs/IrSemantics.lean) | Lean 4.24.0 で 23 定理、依存公理は `propext`/`Quot.sound` のみ、`sorry`/`admit` なし。旧式木・生成 Lean 定義・Flat IR の評価一致。 |
+| LSP の不正編集拒否 | [lsp_positions.py](../tooling/lsp_positions.py) | [test_positions.py](../tooling/tests/test_positions.py) 単体追加、[test_lsp.py](../tooling/tests/test_lsp.py) 実 stdio。`[{}]` と逆転 range を拒否し、通知全体を原子的拒否。明示空文字削除は維持。 |
+| CI の CPU 必須群 | [ci.yml](../.github/workflows/ci.yml)、[check_p1.py](../qa/check_p1.py)、[test_targets.py](../targets/test_targets.py) | `targets.test_targets --cpu` 41 件（GPU 探索なし）、P1 CPU 群 95 件、IrSemantics 2 段検査を CPU 必須へ追加。実 GPU 群は独立。 |
