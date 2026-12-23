@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_draft10_qa.py --require
 ......................
 ----------------------------------------------------------------------
-Ran 22 tests in 27.113s
+Ran 22 tests in 32.751s
 
 OK
 
-draft10-qa: PASS (exit 0, 27.564s)
+draft10-qa: PASS (exit 0, 33.253s)

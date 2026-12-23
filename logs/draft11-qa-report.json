@@ -48,11 +48,11 @@
       "scratch": "0xffffffff if n > 4194304 else 672+386*n"
     },
     "pages_after_queries": 1,
-    "checked_at": 1798004357.267606
+    "checked_at": 1798026076.640247
   },
   "reuse": {
     "calls": 1227,
-    "elapsed_seconds": 0.043,
+    "elapsed_seconds": 0.045,
     "pages_first": 1,
     "pages_peak": 1,
     "peak_at_call": 0,
@@ -3780,7 +3780,7 @@
     "module_bytes": 116,
     "module_sha256": "990433418a19aa46e66b106bf2b8d94cf17e31f30cf7a6503aba48511f04e1e2",
     "source_sha256": "c038aef2fd9ea1873556ef0ee623eda046fb87d29ce9c8400dba8e0121af3b80",
-    "compile_seconds": 5.2126,
+    "compile_seconds": 36.3385,
     "adapter": {
       "vendor": "",
       "architecture": "",

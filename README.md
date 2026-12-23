@@ -1,6 +1,6 @@
-# fool-lang ｜ 草案11 実装
+# fool-lang ｜ 草案12 実装
 
-前版の規則から次版の解析・実行・編集支援・GPU 解析・Lean 検証までを、u32 の加算と乗算を題材に縦断して確かめる言語処理系の試作である。Draft 11 は、呼び出し側が作業領域を渡す ABI v2、同じインスタンスでの高水位再利用、Node だけの配布物での自己再構築を実装した。実 GPU で、未加工 `mul32` の GPU 解析から完成 Wasm と Node 実行までを確認した。線形メモリプリミティブの言語プロファイル分離は提案であり、Astra の判断待ちで、既定の意味は変えていない。
+前版の規則から次版の解析・実行・編集支援・GPU 解析・Lean 検証までを、u32 の加算と乗算を題材に縦断して確かめる言語処理系の試作である。Draft 11 は ABI v2・高水位再利用・Node 単独配布物・実 GPU の `mul32` 制御フローを実装した。Draft 12 は、GPU 制御フローの全経路 return 判定を修正し（A）、複数宣言・名前解決・関数呼び出し・複数シグネチャの GPU エンコーダを追加し（B/C）、通常の `bootstrap.run` を ABI v2 に統一し（D）、全経路 return 判定の Lean 健全性証明を加えた（G）。`v1.fool` 全体の GPU 生成・実行の最終到達範囲は [docs/STATUS.md](docs/STATUS.md) を正とする。線形メモリプリミティブの能力分離は実験モードとして実装し、採用は Astra の判断待ちで、既定の意味は変えていない。
 現在の実装と照合した仕様は [spec/fool-spec.md](spec/fool-spec.md)、共有 API と診断は [spec/CONTRACT.md](spec/CONTRACT.md)、設計判断は [spec/ADR.md](spec/ADR.md)、試験と実装の対応は [spec/TRACE.md](spec/TRACE.md)、最新の実測と未達は [docs/STATUS.md](docs/STATUS.md) にある。
 草案06の原本と過去の実験記録は [original/](original/) と [logs/](logs/) に保持し、再実行で上書きしない。
 
@@ -30,7 +30,8 @@ lean proofs/CapacityBounds.lean                       # Lean 4 の実カーネ�
 - **配布物と自己再構築**: `.venv/bin/python -m bootstrap.dist --out /tmp/fool-dist-draft11` は Stage2 `compiler.wasm`、S `compiler.fool`、ランチャー `launcher.mjs`、利用説明 `README.md`、`manifest.json`、`SHA256SUMS` を作る。別ディレクトリで `node launcher.mjs --wasm compiler.wasm --source compiler.fool --out rebuilt.wasm` を実行し、`cmp compiler.wasm rebuilt.wasm` で生バイト一致を確認する。配布物の利用に Python・MoonBit・開発ツリー・ネットワークは要らない。コマンドと詳細は [bootstrap/README.md](bootstrap/README.md)、テストは [test_distribution.py](bootstrap/tests/test_distribution.py)（11 tests OK）。
 - **純粋性の測定と提案**: 通常ソースから線形メモリの五つのプリミティブを直接・間接に呼べること、呼び出し間の状態、同名利用者関数が組込みに隠れることを [test_purity.py](bootstrap/tests/test_purity.py)（定義 8 件）と [docs/DRAFT11-PURITY.md](docs/DRAFT11-PURITY.md) に記録した。`program` / `compiler` の能力分離は提案であり、既定のコンパイル意味・Stage は変更しない（[ADR §13](spec/ADR.md)）。
 - **容量モデルの Lean 証明**: [proofs/CapacityBounds.lean](proofs/CapacityBounds.lean) は上限内の容量クエリが u32 に収まり、上限超過が sentinel になることを Lean の `Nat` モデルで示す。実 Wasm との対応は独立 QA が確認する。範囲と依存公理は [proofs/README.md](proofs/README.md) §6。
-- **GPU 制御フロー**: `gpu.compiler.control_ir` は GPU で生ソースを型付き Wasm 風命令列にし、`gpu.compiler.control_wasm` はその計画から GPU で命令長・命令バイト・locals・セクション枠を生成する。既存の式関数 API は維持する。実 GPU の Apple M4 / Metal で `language/v1.fool` 88〜96 行の未加工 `mul32` を 37 命令・13 dispatch の経路で **116 bytes** の Wasm にし、独立 CPU 参照とバイト一致、`wasm-validate` 成功、Node の 1,200 組の検証を確認した。GPU フロントの `gpu.compiler` は 114 tests OK（式関数 94、注入計画 10、未加工 `mul32` のエンドツーエンド 1、制御フローの境界 9）。`v1.fool` 全体は呼び出しを含むため対象外、`else if` と 8 local 超は未対応。計画と受理範囲は [docs/DRAFT11-GPU-CONTROL-IR.md](docs/DRAFT11-GPU-CONTROL-IR.md)、実測・計測と限界は [gpu/compiler/README.md](gpu/compiler/README.md)。S 全体の GPU セルフホストは対象外。
+- **GPU 制御フロー（Draft 11 から継続）**: `gpu.compiler.control_ir` と `gpu.compiler.control_wasm` は維持する。実 GPU の Apple M4 / Metal で未加工 `mul32` を **116 bytes** の Wasm にし、独立 CPU 参照とバイト一致、`wasm-validate` 成功、Node の 1,200 組を確認した。Draft 12 で全経路 return 判定を CPU ドライバに合わせて修正した（A）。
+- **Draft 12 の変更（A/B/C/D/G）**: 詳細と実測は [docs/STATUS.md](docs/STATUS.md)、GPU の共有契約は [docs/DRAFT12-GPU-CONTROL-IR.md](docs/DRAFT12-GPU-CONTROL-IR.md)、ABI は [docs/DRAFT12-ABI.md](docs/DRAFT12-ABI.md)、独立 QA は [docs/DRAFT12-QA.md](docs/DRAFT12-QA.md)、E の棚卸しは [docs/DRAFT12-E-NEXT-SOURCE.md](docs/DRAFT12-E-NEXT-SOURCE.md)、G は [docs/DRAFT12-G-EVIDENCE.md](docs/DRAFT12-G-EVIDENCE.md) を正とする。
 
 Stage の実測（2026-12-23、`python -m bootstrap.stage --json`、終了値 0、manifest schema `fool-stage-manifest/2`）:
 
@@ -111,11 +112,13 @@ except ValueError as e:
     print(e)  # byte 27: ...
 for rules in (None, Path('language/v1_precedence_flipped.fool'), None):
     result, = bootstrap.run([{'source': src, 'xs': [3, 2147483648]}], rules)
-    print(result['ir'], result['values'])  # [7, 1] → [8, 2] → [7, 1]
+    print(result['values'])  # [7, 1] → [8, 2] → [7, 1]
+    legacy, = bootstrap.run_legacy([{'source': src}], rules)
+    print(legacy['ir'])      # 旧式木が必要な比較用の明示的な互換入口
 PY
 ```
 
-この例は GPU と Lean を使わず、比較用に残した旧 `bootstrap/host.mjs` 経由で [v0 で書いた解析器と Wasm 生成器](bootstrap/README.md) を呼ぶ。通常のコンパイルは host10.mjs と ABI v2 を使う。ABI v2・配布物・純粋性の確認コマンドは [bootstrap/README.md](bootstrap/README.md) と [docs/STATUS.md](docs/STATUS.md)。
+この例は GPU と Lean を使わず、`bootstrap.run` は C0 で作った Stage1 コンパイラを `host10.mjs` と ABI v2 で呼ぶ。旧 `ir`/`post`/トークンが必要な比較は `run_legacy`、`document=True` の独立宣言契約は `run_document` を明示的に使う（[docs/DRAFT12-ABI.md](docs/DRAFT12-ABI.md)）。ABI v2・配布物・純粋性の確認コマンドは [bootstrap/README.md](bootstrap/README.md) と [docs/STATUS.md](docs/STATUS.md)。
 生ソースを GPU に送る経路と、型付き IR を WGSL にする経路を両方試すには `python -m unittest -v test_integration.Hardware` を実行する。
 LSP サーバーは `python -m tooling.lsp` で起動し、標準入出力で JSON-RPC を受け付ける。
 自動クライアントで試すには `python -m unittest -v test_integration.Editor` を使う。
@@ -180,4 +183,5 @@ E04 の [CSV](research/e04/results/e04_bench.csv) と [全サンプル](research
 - ABI v2 は呼び出し側の配置・容量・scratch の義務を前提とする。上限超過・過小 scratch・折り返しは失敗で、呼び出し側が範囲外を勝手に読み書きできる前提にはしない。v1 は互換経路であり、毎回 `memgrow` で成長する。旧ホスト・文書モードの独立宣言契約と CPU フロント/LSP/Formatter/Linter の受理範囲は拡張していない。
 - `mload*` / `mstore*` / `memgrow` の能力分離は未実装の提案であり、通常ソースの副作用・組込みシャドウを禁止した仕様ではない。Astra の判断待ち。
 - 配布物は Node で利用でき、再構築は同じ S の固定点と未見プログラムの実行で確かめる。Stage サイズ・ハッシュは実行ごとの manifest の記録であり、全入力の正しさの機械証明ではない。CI の最新状態は [docs/STATUS.md](docs/STATUS.md) を参照。
-- `CapacityBounds.lean` は容量クエリの Lean モデルを証明し、Wasm の割当・ポインタ重なり・コンパイル結果の正しさは対象外。GPU 制御フローで実機確認したのは抽出した未加工 `mul32` と境界ケースで、`v1.fool` 全体（呼び出しを含む）、`else if`、8 local スロット超は未対応。型・重複診断は粗く、ソフトウェア GPU アダプタは未実行。S 全体の GPU セルフホストは未達である。
+- `CapacityBounds.lean` は容量クエリの Lean モデルを証明し、Wasm の割当・ポインタ重なり・コンパイル結果の正しさは対象外。`ReturnPaths.lean` は全経路 return 判定の手書きモデルについての健全性証明で、CPU/GPU 実装との対応は独立試験で検査する。
+- Draft 12 の GPU プログラム経路の到達範囲（`v1.fool` 全体の成否、`else`/`else if` の扱い、実 GPU フロントの Metal コンパイラ制約）、CPU frontend/LSP/Formatter/Linter の未対応範囲は [docs/STATUS.md](docs/STATUS.md) を正とする。未達を PASS に読み替えない。S 全体の GPU セルフホストは対象外である。

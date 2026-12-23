@@ -9,8 +9,8 @@ test_store_is_observable_from_a_later_call (__main__.PrimitivePurity.test_store_
 test_user_declaration_does_not_shadow_a_primitive (__main__.PrimitivePurity.test_user_declaration_does_not_shadow_a_primitive) ... ok
 
 ----------------------------------------------------------------------
-Ran 8 tests in 0.937s
+Ran 8 tests in 0.904s
 
 OK
 
-bootstrap-purity: PASS (exit 0, 0.98s)
+bootstrap-purity: PASS (exit 0, 0.94s)

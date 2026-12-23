@@ -128,3 +128,13 @@ Draft 10 の `compile` v1 は呼び出しのたびに `memgrow` で内部領域�
 既存の `analyze` / `wasm_plan` / `wasm_module` は式関数の契約を維持する。追加の `control_ir` は GPU で生ソースを字句・構文・型検査し、型付きの Wasm 風命令列にする。`control_wasm` はその計画を受け、命令長・オフセット・命令バイト・locals・セクション枠を GPU で生成する。共有表現は [DRAFT11-GPU-CONTROL-IR.md](../docs/DRAFT11-GPU-CONTROL-IR.md)、分担と API は [gpu/compiler/README.md](../gpu/compiler/README.md) を参照。
 
 この経路は `language/v1.fool` の未加工 `mul32` を実 GPU の Apple M4 / Metal で処理し、37 命令から 116 bytes の Wasm を生成、独立 CPU 参照とのバイト一致、`wasm-validate`、Node の 1,200 組の検算で確かめた。注入計画の GPU 符号化試験と実 GPU のエンドツーエンドは別の判定とする。GPU が受理する文法は CPU や bootstrap と同一ではなく、`v1.fool` 全体の呼び出し、`else if`、8 local スロット超は未対応、診断も粗い。確認範囲は [gpu/compiler/README.md](../gpu/compiler/README.md) と [docs/STATUS.md](../docs/STATUS.md) を正とする。`S` 全体の GPU セルフホストも別目標である。
+
+## 16　GPU プログラム IR v12 を追加し、既存の式関数・制御 API を残す（Draft 12）
+
+Draft 11 の `control_ir` は一関数・単一シグネチャ・呼び出しなしの制御フローだけを扱い、実 GPU で未加工 `mul32` を完成 Wasm にした。Draft 12 では、`gpu.compiler.program_ir(source, rules)` と `gpu.compiler.program_wasm`（`encode_program_gpu` / `program_compile` / `program_wasm` / テスト専用の `program_reference_module`）を**追加の API**として設け、複数宣言・前方参照を含む名前解決・引数個数と型・関数呼び出し（`call` opcode `0x10`、即値は宣言順の関数 ID）・複数シグネチャの型セクション・全関数 export・可変長 ULEB/SLEB のセクション結合を GPU で行う設計とした。**到達状況（2026-12-23）**: 全経路 return の修正（A）、GPU エンコーダの注入計画試験（C）、通常 API の ABI v2 統一（D）、Lean 証明（G）は到達。GPU フロント `program_ir`（B）は split カーネルが Metal でコンパイル・実行できるところまで進んだが、式カーネルの Metal 誤コンパイルと見られる挙動で最小の `fn f()->u32 { return 1 }` を `E0001 (23..24)` と誤拒否し、`v1.fool` 全体（M3）と前方参照二関数（M2）は**未達**である。未達試験は `gpu/compiler/tests/pending/` に置き、PASS に数えない。既存の `analyze` / `wasm_plan` / `wasm_module` と Draft 11 の `control_ir` / `control_wasm` の名前と結果形は維持する。
+
+関数 ID は GPU の完了順ではなく宣言順で固定する。制御フローの全経路 return 判定は、末尾の Wasm `unreachable` を型整合のためだけに使い、ソース構造で判定する。`return` の後の到達不能文、`else` のない `if`、ゼロ回反復があり得る `for` は「確実に return する」と扱わず、関数末尾までに全経路が return しなければ E0006 を返して有効なモジュールを公開しない。Draft 11 の `control_ir` も同じ規則に修正した。
+
+GPU エンコーダは **正準の最小 ULEB/SLEB** でモジュールを書く。CPU Stage2/3 の既存生成器は section 長や命令即値を 5 バイト固定の LEB で書くため、`v1.fool` 全体の GPU 生成物は Stage2 と**生バイト一致しない**。したがって比較は (1) GPU 生成物と独立 CPU 参照エンコーダのバイト一致（注入計画・v1.fool の計画）、(2) `wasm-validate`、(3) Node/V8 での全公開関数の実行値と CPU Stage2/3・独立期待値の一致、に分ける。CPU Stage2/3 の生バイト一致は Stage 固定点の判定として別に維持する。
+
+`bootstrap.run` の通常単一モジュール経路は `host10.mjs` + ABI v2 に統一し、旧 `host.mjs` を使う経路は `run_legacy` / `run_document` という明示的な互換関数に移した（[docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)）。`document=True` の独立宣言契約は別契約として残す。ADR §13 の能力分離は既定の公開 ABI を変えない実験モード（`compile_pure` / `check_purity`）として実装し、採用判断は Astra に残す。GPU 側の言語判断を CPU に移して成功を装わず、`S` 全体の GPU セルフホストは別目標として未達のまま記録する。

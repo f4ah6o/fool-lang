@@ -1,31 +1,31 @@
 {
   "counts": {
     "PASS": 36,
-    "FAIL": 0,
+    "FAIL": 1,
     "UNAVAILABLE": 0
   },
-  "exit": 0,
+  "exit": 1,
   "runs": [
     {
       "name": "original",
       "command": "python -c 'from check import original; original()'",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.023
+      "seconds": 0.025
     },
     {
       "name": "moon",
       "command": "moon version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.108
+      "seconds": 0.08
     },
     {
       "name": "moonc",
       "command": "moonc -v",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.007
+      "seconds": 0.006
     },
     {
       "name": "wasm-validate",
@@ -46,217 +46,224 @@
       "command": "lean --version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.242
+      "seconds": 0.26
     },
     {
       "name": "adapter",
       "command": "python -c 'import numpy,wgpu; print(numpy.__version__,wgpu.__version__); a=wgpu.gpu.request_adapter_sync(power_preference=\"high-performance\"); print(dict(a.info)); a.request_device_sync()'",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.434
+      "seconds": 0.474
     },
     {
       "name": "probe",
       "command": "python fool-probe.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 2.566
+      "seconds": 2.577
     },
     {
       "name": "seed",
       "command": "python seed/tests/test_seed.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 9.029
+      "seconds": 8.637
     },
     {
       "name": "bootstrap-control",
       "command": "python bootstrap/tests/test_control.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 3.603
+      "seconds": 6.402
     },
     {
       "name": "bootstrap-multi",
       "command": "python bootstrap/tests/test_multi.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 1.602
+      "seconds": 2.16
     },
     {
       "name": "bootstrap-ops",
       "command": "python bootstrap/tests/test_ops.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 3.626
+      "seconds": 4.298
     },
     {
       "name": "bootstrap-locals",
       "command": "python bootstrap/tests/test_locals.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 2.952
+      "seconds": 3.86
     },
     {
       "name": "bootstrap-names",
       "command": "python bootstrap/tests/test_names.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 7.427
+      "seconds": 7.583
     },
     {
       "name": "stage",
       "command": "python bootstrap/tests/test_stage.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 24.919
+      "seconds": 25.944
     },
     {
       "name": "host10",
       "command": "python bootstrap/tests/test_host10.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 4.176
+      "seconds": 4.491
     },
     {
       "name": "draft10-qa",
       "command": "python bootstrap/tests/test_draft10_qa.py --require",
       "status": "PASS",
       "exit": 0,
-      "seconds": 27.564
+      "seconds": 33.253
     },
     {
       "name": "bootstrap-purity",
       "command": "python bootstrap/tests/test_purity.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.98
+      "seconds": 0.94
     },
     {
       "name": "draft11-abi",
       "command": "python bootstrap/tests/test_draft11_abi.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 1.428
+      "seconds": 1.448
     },
     {
       "name": "distribution",
       "command": "python bootstrap/tests/test_distribution.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 27.053
+      "seconds": 28.686
     },
     {
       "name": "draft11-qa",
       "command": "python bootstrap/tests/test_draft11_qa.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 70.1
+      "seconds": 108.659
     },
     {
       "name": "frontend",
       "command": "python -m unittest discover -v -s frontend/tests -t .",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.861
+      "seconds": 1.032
     },
     {
       "name": "tooling",
       "command": "python -m unittest discover -v -s tooling/tests -t .",
       "status": "PASS",
       "exit": 0,
-      "seconds": 7.535
+      "seconds": 12.895
     },
     {
       "name": "gpu.compiler",
       "command": "python -m unittest discover -v -s gpu/compiler/tests -t .",
-      "status": "PASS",
-      "exit": 0,
-      "seconds": 37.924
+      "status": "FAIL",
+      "exit": -9,
+      "seconds": 1885.394
     },
     {
       "name": "targets",
       "command": "python -m targets.test_targets",
       "status": "PASS",
       "exit": 0,
-      "seconds": 13.609
+      "seconds": 28.175
     },
     {
       "name": "Mul32",
       "command": "lean proofs/Mul32.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.239
+      "seconds": 0.232
     },
     {
       "name": "RedAt",
       "command": "lean proofs/RedAt.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.196
+      "seconds": 0.19
     },
     {
       "name": "GeneratedExamples",
       "command": "lean proofs/GeneratedExamples.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.169
+      "seconds": 0.173
     },
     {
       "name": "CapacityBounds",
       "command": "lean proofs/CapacityBounds.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.176
+      "seconds": 0.175
+    },
+    {
+      "name": "ReturnPaths",
+      "command": "lean proofs/ReturnPaths.lean",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.189
     },
     {
       "name": "FlatIRRoundTrip",
       "command": "bash -c 'tmp=$(mktemp -d); trap '\"'\"'rm -rf \"$tmp\"'\"'\"' EXIT; lean -o \"$tmp/GeneratedExamples.olean\" proofs/GeneratedExamples.lean && LEAN_PATH=\"$tmp\" lean -o \"$tmp/IrSemantics.olean\" proofs/IrSemantics.lean && LEAN_PATH=\"$tmp\" lean proofs/FlatIRRoundTrip.lean'",
       "status": "PASS",
       "exit": 0,
-      "seconds": 1.244
+      "seconds": 1.232
     },
     {
       "name": "integration",
       "command": "python -m unittest -v test_integration.Bootstrap test_integration.Editor",
       "status": "PASS",
       "exit": 0,
-      "seconds": 6.219
+      "seconds": 6.366
     },
     {
       "name": "hardware",
       "command": "python -m unittest -v test_integration.Hardware",
       "status": "PASS",
       "exit": 0,
-      "seconds": 2.592
+      "seconds": 64.103
     },
     {
       "name": "conformance",
       "command": "python qa/run_conformance.py --json logs/qa.json",
       "status": "PASS",
       "exit": 0,
-      "seconds": 8.658
+      "seconds": 207.224
     },
     {
       "name": "p1",
       "command": "python qa/check_p1.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 9.355
+      "seconds": 9.423
     },
     {
       "name": "e04",
       "command": "python -m unittest -v research.e04.tests.test_e04",
       "status": "PASS",
       "exit": 0,
-      "seconds": 24.834
+      "seconds": 25.055
     },
     {
       "name": "mutations",
       "command": "python qa/mutation_check.py --json logs/mutations.json",
       "status": "PASS",
       "exit": 0,
-      "seconds": 332.717
+      "seconds": 1502.106
     }
   ]
 }

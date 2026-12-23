@@ -10,7 +10,7 @@ test_I10_wrong_result_type (test_integration.Bootstrap.test_I10_wrong_result_typ
 test_I07_edit_to_execution (test_integration.Editor.test_I07_edit_to_execution) ... ok
 
 ----------------------------------------------------------------------
-Ran 9 tests in 6.168s
+Ran 9 tests in 6.313s
 
 OK
 I01 b398261d3bdf1ccbccee4a42593e3283fdc54a8fa5bdda9709a4b12e76ac03ae [[43, 10, 0, 1], [42, 20, 0, 2]] [{'name': 'f', 'param': 'x', 'body': [1, 1, ['lit', 1, 1], [2, 1, ['arg', 1, 0], ['lit', 1, 2]]]}] [7, 1] 'fn f(x: u32) -> u32 {\n  return (1 + x) * 2\n}\n'
@@ -25,4 +25,4 @@ I07 3 []
 I07 4 []
 I07 formatted source 'fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n' Wasm [7, 1]
 
-integration: PASS (exit 0, 6.219s)
+integration: PASS (exit 0, 6.366s)

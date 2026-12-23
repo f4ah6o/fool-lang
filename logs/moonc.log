@@ -1,4 +1,4 @@
 $ moonc -v
 v1.0.0-rc1+3c0520448 (2026-11-26)
 
-moonc: PASS (exit 0, 0.007s)
+moonc: PASS (exit 0, 0.006s)

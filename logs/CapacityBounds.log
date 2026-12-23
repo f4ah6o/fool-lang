@@ -3,4 +3,4 @@ $ lean proofs/CapacityBounds.lean
 'Fool.Capacity.scratchRequired_lt_u32' depends on axioms: [propext, Quot.sound]
 'Fool.Capacity.over_limit_is_sentinel' does not depend on any axioms
 
-CapacityBounds: PASS (exit 0, 0.176s)
+CapacityBounds: PASS (exit 0, 0.175s)

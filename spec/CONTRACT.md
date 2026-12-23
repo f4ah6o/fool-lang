@@ -124,3 +124,17 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 `gpu.compiler.control_ir(source, rules)` は GPU の制御フローフロントが生ソースを型付き Wasm 風命令列にする追加 API。`gpu.compiler.control_wasm` の `encode_plan_gpu(plan, engine)`・`wasm_plan_control(source, rules)`・`wasm_module_control(source, rules)` は、その計画から GPU で命令長・排他オフセット・命令バイト・locals・セクション枠を含むモジュールを符号化する。既存の `analyze` / `wasm_plan` / `wasm_module` の式関数経路は維持する。計画の形・受理範囲・診断は [docs/DRAFT11-GPU-CONTROL-IR.md](../docs/DRAFT11-GPU-CONTROL-IR.md) を正とし、CPU の一般の受理範囲や `S` 全体の GPU セルフホストとは区別する。実 GPU の対象は未加工 `mul32` と境界ケースで、呼び出しを含む `v1.fool` 全体、`else if`、8 local スロット超は未対応である。
 
 `proofs/CapacityBounds.lean` は `workspace_required` / `scratch_required` の Lean `Nat` モデルについて、上限内の u32 収束と上限超過の sentinel を証明する。Wasm 実装との対応は実 export に対する独立 QA の算術検査であり、証明から自動的に得られるものではない。[proofs/README.md](../proofs/README.md) §6 と [spec/TRACE.md](TRACE.md) を参照。
+
+## Draft 12 で追加した契約
+
+### GPU プログラム IR v12（複数宣言・呼び出し・複数シグネチャ）
+
+`gpu.compiler.program_ir(source, rules)` は未加工のソースと規則表を GPU に渡し、宣言順の関数 ID を持つ型付き命令計画を返す設計の追加 API である。**現状（2026-12-23）は B/M2/M3 未達**: `program_ir` は全入力を E0001 で拒否する。GPU エンコーダの `encode_program_gpu` は注入計画に対して実装・検証済み（C PASS）。計画は `status`（`ok` / `empty` / `rejected` / `unsupported`）、`diagnostics`、`functions`（`name`・`param_count`・`param_names`・`local_count`・`instructions`・`instruction_count`・`calls`・`name_range`・`param_ranges`）、`tokens`、`adapter`、`dispatches`、`gpu_computed`、`cpu_computed` を持つ。命令集合は Draft 11 の制御命令に `0x10 call`（即値は宣言順の関数 ID）を加えたもので、`else if` の扱いと受理範囲は [docs/DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR.md) を正とする。
+
+`gpu.compiler.encode_program_gpu(plan, engine)` は GPU カーネルだけで type/function/memory/export/code セクションを書き、`program_compile(source, rules)` は前段と符号化をまとめる。`program_wasm(source, rules)` は受理時だけモジュールバイト列を返す。型セクションは関数ごとに一つの `(i32 x P)->i32` エントリを持ち、全関数を宣言順に export し、`memory` も export する。すべての ULEB/SLEB は正準の最小表現である。CPU の `program_reference_module(plan)` はテスト比較専用で、GPU 経路の代行に使わない。
+
+全経路 return 判定は CPU ドライバと同じく、`return` の後の到達不能文、`else` のない `if`、ゼロ回反復があり得る `for` を「確実に return」と数えない。関数本体が確実に return しないときは E0006 を関数末尾の `}` の開始バイトで返す。GPU が受理したソースについて、`v1.fool` の全公開関数の実行値を CPU Stage2/Stage3 と独立期待値で比較する。CPU Stage2/3 の LEB は 5 バイト固定なので、GPU の正準 LEB 出力とは生バイト一致を要求しない。
+
+### 通常 API の ABI v2 統一と実験的な能力分離
+
+`bootstrap.run` は C0 が S から作った Stage1 コンパイラを `bootstrap.abi`（`host10.mjs`）経由で呼び、通常の単一モジュール処理を ABI v2 に統一する。`bootstrap/host.mjs` を使う旧経路は `run_legacy`（旧 `ir`/`post`/トークンが必要な比較用）と `run_document`（`document=True` の独立宣言契約）に明示的に分ける。既定の `compile` / `compile_v2` の意味、Stage、配布物は変えない。`compile_pure` / `check_purity` は ADR §13 の能力分離を明示的に選ぶ実験モードで、解決済みの呼び出し先に基づき直接・間接の線形メモリプリミティブを拒否する。採用判断は Astra に残す。詳細は [docs/DRAFT12-ABI.md](../docs/DRAFT12-ABI.md)。

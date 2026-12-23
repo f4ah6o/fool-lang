@@ -255,3 +255,13 @@ CPU は字句解析、優先順位判断、構文木構築、親探索、型判�
 - コメント保持・コメントスキップ、非 ASCII 識別子、bool 型演算子、可変長引数は GPU 経路の対象外。
 - 複数エラー回復（同一関数内の複数構文エラー、余剰 `}` の追加診断、欠損 `}` 後の次関数回復）は CPU と完全一致しない。単一エラーと合意済み連続演算子の列は一致。
 - GPU ハードウェアタイムスタンプによるカーネル別時間、ソフトウェアアダプタとの比較、CPU 実装との速度比較は未実施。速度向上は主張しない。
+
+## Draft 12: GPU プログラム IR v12（複数宣言・呼び出し・複数シグネチャ）
+
+Draft 12 は既存の式関数 API と Draft 11 の制御 API を維持したまま、追加モジュールで複数宣言のプログラムを扱う設計である。**現状（2026-12-23）**: A（`control_ir` の全経路 return 修正）と C（GPU エンコーダの注入計画試験）は実 GPU で PASS。B の `program_ir.py` は split カーネルとして実装・Metal でコンパイル可能だが、式カーネルで Metal の誤コンパイルと見られる挙動により `fn f()->u32 { return 1 }` すら `E0001 (23..24)` で拒否される。M2/M3 は**未達**で、未達試験は [tests/pending/](tests/pending/) に保存している。
+
+- [program_ir.py](program_ir.py): `program_ir(source, rules)`。生ソースを GPU の字句解析（既存 phase 1）に渡し、GPU の宣言カーネル（ヘッダ・仮引数名・個数・予約名/重複）、呼び出しグラフカーネル（前方参照を含む名前解決、未定義・引数個数、直接/相互/間接再帰のビットセット推移閉包）、関数ごとの文・式カーネル（呼び出しを primary 式として左から右へ引数を評価し `call 0x10` を生成、型検査、局所番号、スコープ、全経路 return 判定、命令出力）を実行する。関数 ID は宣言順。GPU の完了順には依存しない。CPU は UTF-8 符号化、バッファ確保・転送、dispatch、読み戻し、JSON 整形だけを行う。
+- [program_wasm.py](program_wasm.py): `encode_program_gpu(plan, engine)`、`program_reference_module(plan)`（テスト専用の独立 CPU 参照）、`program_compile(source, rules)`、`program_wasm(source, rules)`。GPU カーネルだけで type/function/memory/export/code を書き、型セクションは関数ごとに一つの `(i32 x P)->i32` エントリ、function section は型 index = 関数 index、export は全関数と `memory`、code は locals 宣言と GPU が書いた命令バイト列を持つ。`call 0x10` の即値は ULEB の関数 ID。i32.const は SLEB。すべて正準の最小 LEB。CPU の `program_reference_module` は GPU 経路から呼ばない。
+- [tests/test_program_wasm.py](tests/test_program_wasm.py): 注入計画のエンコーダ試験。call の前後参照、0/3 引数、7/8/9/128/129 locals、i32.const の SLEB 境界、call 先 0/128、関数数 63/64/65/127/128/129、名前長 126/127/128/129/255、body 長 127 境界、セクション offset/size、負例（不正 opcode/local/call/深さ）でモジュールを公開しないこと、GPU バッファ資源を検査する。`program_wasm.py` の `program_frame_layout` は wgpu 0.33 / naga が大きなシェーダ内で可変長 ULEB を書く `for` ループを誤コンパイルするため、各 u32 を 5 バイト分岐なしの直線コードで書く（それでも全バイトは GPU が書く）。
+- [wgsl.py](wgsl.py) の Draft 11 制御シェーダには全経路 return 判定を追加した。`return` の後の文は E0006（その文の開始バイト）、`else` のない `if` と `for` は確実に return しないと扱い、関数末尾までに return しなければ E0006（本体末尾 `}` の開始バイト）。末尾の `unreachable,end` は型整合のためだけに残す。[tests/test_control_flow_d12.py](tests/test_control_flow_d12.py) が 5 反例・入れ子・到達不能・実行値・拒否時のモジュール非公開を実 GPU で検査する。
+- 共有契約は [docs/DRAFT12-GPU-CONTROL-IR.md](../../docs/DRAFT12-GPU-CONTROL-IR.md)。Draft 11 の制御シェーダは `else if` の lowering が構造的に不正なまま残る（判定は CPU と一致するが Wasm は未対応）。`v1.fool` 全体の GPU 生成・実行の到達範囲と未達は [docs/STATUS.md](../../docs/STATUS.md) を正とする。

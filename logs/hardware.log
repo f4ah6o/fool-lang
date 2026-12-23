@@ -3,7 +3,7 @@ test_I05_execution (test_integration.Hardware.test_I05_execution) ... ok
 test_I06_order (test_integration.Hardware.test_I06_order) ... ok
 
 ----------------------------------------------------------------------
-Ran 2 tests in 2.532s
+Ran 2 tests in 64.049s
 
 OK
 I05 fn f(x:u32)->u32{return 1+x*2} [[43, 10, 0, 1], [42, 20, 0, 2]] [7, 1] {'vendor': '', 'architecture': '', 'device': 'Apple M4', 'description': '', 'stackgroup_min_size': 4, 'stackgroup_max_size': 128, 'vendor_id': 0, 'device_id': 0, 'adapter_type': 'IntegratedGPU', 'backend_type': 'Metal'} dispatches: 29 output: {'backend_type': 'Metal', 'device': 'Apple M4', 'architecture': '', 'adapter_type': 'IntegratedGPU'}
@@ -11,4 +11,4 @@ I05 fn f(x:u32)->u32{return (1+x)*2} [[43, 10, 0, 1], [42, 20, 0, 2]] [8, 2] {'v
 I05 fn f(x:u32)->u32{return 1+x*2} [[43, 20, 0, 1], [42, 10, 0, 2]] [8, 2] {'vendor': '', 'architecture': '', 'device': 'Apple M4', 'description': '', 'stackgroup_min_size': 4, 'stackgroup_max_size': 128, 'vendor_id': 0, 'device_id': 0, 'adapter_type': 'IntegratedGPU', 'backend_type': 'Metal'} dispatches: 29 output: {'backend_type': 'Metal', 'device': 'Apple M4', 'architecture': '', 'adapter_type': 'IntegratedGPU'}
 I05 fn f(x:u32)->u32{return 1+x*2} [[43, 10, 0, 1], [42, 20, 0, 2]] [7, 1] {'vendor': '', 'architecture': '', 'device': 'Apple M4', 'description': '', 'stackgroup_min_size': 4, 'stackgroup_max_size': 128, 'vendor_id': 0, 'device_id': 0, 'adapter_type': 'IntegratedGPU', 'backend_type': 'Metal'} dispatches: 29 output: {'backend_type': 'Metal', 'device': 'Apple M4', 'architecture': '', 'adapter_type': 'IntegratedGPU'}
 
-hardware: PASS (exit 0, 2.592s)
+hardware: PASS (exit 0, 64.103s)
