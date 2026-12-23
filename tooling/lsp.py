@@ -21,7 +21,7 @@ import argparse
 import json
 import sys
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, BinaryIO, Dict, List, Mapping, Optional
 
 from frontend import analyze, format_source
@@ -59,7 +59,13 @@ class Document:
     uri: str
     version: Optional[int]
     text: str
-    analysis: Dict[str, Any] = field(default_factory=dict)
+    # ``text``/``version``/``analysis`` are the last successfully analysed
+    # snapshot and are only replaced together.  ``buffer``/``buffer_version``
+    # follow the client's current text, so range edits keep applying to the
+    # right text even while analysis of that text is failing.
+    buffer: str = ""
+    buffer_version: Optional[int] = None
+    analysis: Optional[Dict[str, Any]] = None
 
 
 def _index_to_utf8_byte(text: str, index: int) -> int:
@@ -82,12 +88,43 @@ class FoolLspServer:
         self.exit_code = 1
 
     # -- helpers -------------------------------------------------------
-    def _reanalyze(self, doc: Document) -> None:
-        doc.analysis = analyze(doc.text, self.rules)
+    @staticmethod
+    def _valid_version(value: Any) -> Optional[int]:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value
+        return None
+
+    @staticmethod
+    def _is_current(doc: Document) -> bool:
+        """True when the analysed snapshot describes the client's current text."""
+
+        return (
+            doc.analysis is not None
+            and doc.buffer == doc.text
+            and doc.buffer_version == doc.version
+        )
+
+    def _analyze(self, uri: str, text: str) -> Optional[Dict[str, Any]]:
+        try:
+            return analyze(text, self.rules)
+        except Exception:
+            # The failure is reported on stderr only.  Callers keep the old
+            # snapshot intact and never publish it as the result for new text.
+            print(f"fool-lsp: analysis failed for {uri}", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+            return None
+
+    @staticmethod
+    def _empty_publish(uri: str, version: Optional[int]) -> Dict[str, Any]:
+        params: Dict[str, Any] = {"uri": uri, "diagnostics": []}
+        if version is not None:
+            params["version"] = version
+        return {"jsonrpc": JSONRPC_VERSION, "method": "textDocument/publishDiagnostics", "params": params}
 
     def _publish(self, doc: Document) -> Dict[str, Any]:
         lsp_diagnostics = []
-        for diag in doc.analysis["diagnostics"]:
+        analysis = doc.analysis or {}
+        for diag in analysis.get("diagnostics", []):
             code = diag["code"]
             lsp_diagnostics.append(
                 {
@@ -195,9 +232,14 @@ class FoolLspServer:
         text = item.get("text", "")
         if not isinstance(uri, str) or not isinstance(text, str):
             return []
-        doc = Document(uri=uri, version=item.get("version"), text=text)
-        self._reanalyze(doc)
+        version = self._valid_version(item.get("version"))
+        doc = Document(
+            uri=uri, version=version, text=text, buffer=text, buffer_version=version
+        )
         self.documents[uri] = doc
+        doc.analysis = self._analyze(uri, text)
+        if doc.analysis is None:
+            return [self._empty_publish(uri, version)]
         return [self._publish(doc)]
 
     def _did_change(self, params: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -208,27 +250,40 @@ class FoolLspServer:
         doc = self.documents.get(uri)
         if doc is None:
             return []
-        new_version = item.get("version", params.get("version"))
-        # Never let an older document version overwrite a newer one.
-        if (
-            doc.version is not None
-            and isinstance(new_version, int)
-            and not isinstance(new_version, bool)
-            and new_version < doc.version
-        ):
+        new_version = self._valid_version(item.get("version"))
+        if new_version is None:
+            print(f"fool-lsp: didChange without an integer version for {uri}", file=sys.stderr)
+            return []
+        # Only a strictly newer version may change the document.  Older and
+        # duplicate versions are ignored without applying or publishing them.
+        latest_version = doc.buffer_version if doc.buffer_version is not None else doc.version
+        if latest_version is not None and new_version <= latest_version:
             return []
         changes = params.get("contentChanges")
         if not isinstance(changes, list):
             return []
         try:
-            new_text = apply_content_changes(doc.text, changes)
-        except (KeyError, TypeError, ValueError) as exc:
+            # Apply to the client-synchronised buffer, not to the last analysed
+            # snapshot: after a failed analysis the two intentionally differ.
+            new_text = apply_content_changes(doc.buffer, changes)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             print(f"fool-lsp: invalid contentChanges for {uri}: {exc}", file=sys.stderr)
             return []
+        # The edit itself is valid, so the client's text advances even if
+        # analysis fails below.  The published snapshot is not touched yet.
+        doc.buffer = new_text
+        doc.buffer_version = new_version
+        analysis = self._analyze(uri, new_text)
+        if analysis is None:
+            # Withdraw diagnostics of the previous version instead of showing
+            # them over the new text; hover and formatting also refuse to use
+            # the stale snapshot until a later edit analyses successfully.
+            return [self._empty_publish(uri, new_version)]
+        # Publish the new snapshot atomically: text, version and analysis
+        # describe the same document state before anything is emitted.
         doc.text = new_text
-        if isinstance(new_version, int) and not isinstance(new_version, bool):
-            doc.version = new_version
-        self._reanalyze(doc)
+        doc.version = new_version
+        doc.analysis = analysis
         return [self._publish(doc)]
 
     def _did_close(self, params: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -237,10 +292,10 @@ class FoolLspServer:
         if not isinstance(uri, str):
             return []
         doc = self.documents.pop(uri, None)
-        params_out: Dict[str, Any] = {"uri": uri, "diagnostics": []}
-        if doc is not None and doc.version is not None:
-            params_out["version"] = doc.version
-        return [{"jsonrpc": JSONRPC_VERSION, "method": "textDocument/publishDiagnostics", "params": params_out}]
+        version: Optional[int] = None
+        if doc is not None:
+            version = doc.buffer_version if doc.buffer_version is not None else doc.version
+        return [self._empty_publish(uri, version)]
 
     def _hover(self, params: Mapping[str, Any]) -> Any:
         item = params.get("textDocument") or {}
@@ -249,6 +304,8 @@ class FoolLspServer:
         if not isinstance(uri, str) or uri not in self.documents:
             return None
         doc = self.documents[uri]
+        if not self._is_current(doc):
+            return None
         try:
             line = int(position["line"])
             character = int(position["character"])
@@ -270,7 +327,15 @@ class FoolLspServer:
         if not isinstance(uri, str) or uri not in self.documents:
             return None
         doc = self.documents[uri]
-        formatted = format_source(doc.text, self.rules)
+        if not self._is_current(doc):
+            # Never format the stale snapshot over the client's newer text.
+            return []
+        try:
+            formatted = format_source(doc.text, self.rules)
+        except Exception:
+            print(f"fool-lsp: formatting failed for {uri}", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+            return []
         if formatted == doc.text:
             return []
         return [{"range": full_document_range(doc.text), "newText": formatted}]

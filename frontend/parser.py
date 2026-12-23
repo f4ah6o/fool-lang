@@ -25,6 +25,28 @@ from .lexer import (
 from .limits import MAX_EXPR_DEPTH
 from .rules import TYPE_BY_NAME, Rules
 
+# u32 values end at 2**32 - 1.  A literal above that range is represented by
+# this sentinel so the type checker can report E0004 for the whole token
+# without the parser ever constructing a larger integer.
+U32_MAX = 0xFFFFFFFF
+_OUT_OF_RANGE_LITERAL = U32_MAX + 1
+
+
+def _parse_int_literal(text: str) -> int:
+    """Convert a decimal literal with bounded work and no unbounded integer.
+
+    Leading zeros carry no value, so ``0...0`` is the literal 0 regardless of
+    its length.  The accumulator stops growing as soon as the value is known
+    to exceed u32, which keeps Python's int-string conversion limit out of
+    the frontend entirely.
+    """
+    value = 0
+    for ch in text:
+        value = value * 10 + (ord(ch) - ord("0"))
+        if value > U32_MAX:
+            return _OUT_OF_RANGE_LITERAL
+    return value
+
 
 def make_diag(code: str, severity: str, start: int, end: int, args: Optional[List[str]] = None) -> Dict[str, Any]:
     return {
@@ -455,7 +477,7 @@ class Parser:
                 start_tok=tok.index,
                 end_tok=tok.index,
                 literal_kind="int",
-                value=int(tok.text),
+                value=_parse_int_literal(tok.text),
                 token=tok.index,
             )
 

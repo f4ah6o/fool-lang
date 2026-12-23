@@ -583,6 +583,110 @@ class FormatterTests(unittest.TestCase):
                     )
 
 
+class LiteralLimitTests(unittest.TestCase):
+    def test_huge_literals_are_range_checked_not_conversion_crashes(self):
+        nine = "9" * 5000
+        result = analyze("fn f(x:u32)->u32{return " + nine + "}", FIXTURE_RULES)
+        self.assertEqual(
+            result["diagnostics"],
+            [{"code": "E0004", "severity": "error", "start": 24, "end": 5024, "args": []}],
+        )
+        self.assertEqual(result["ir"], [])
+
+        # All zeros are the value 0 regardless of length; leading zeros never
+        # count as magnitude.
+        zeros = "0" * 5000
+        result = analyze("fn f(x:u32)->u32{return " + zeros + "}", FIXTURE_RULES)
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(result["ir"], [{"name": "f", "param": "x", "body": ["lit", 1, 0]}])
+        result = analyze("fn f(x:u32)->u32{return " + "0" * 4999 + "1}", FIXTURE_RULES)
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(result["ir"], [{"name": "f", "param": "x", "body": ["lit", 1, 1]}])
+
+        # W0001 still sees the value 1 through 4,999 leading zeros.
+        result = analyze("fn f(x:u32)->u32{return x*" + "0" * 4999 + "1}", FIXTURE_RULES)
+        self.assertEqual(
+            result["diagnostics"],
+            [{"code": "W0001", "severity": "warning", "start": 24, "end": 5026, "args": []}],
+        )
+        self.assertEqual(result["ir"], [{"name": "f", "param": "x", "body": [2, 1, ["arg", 1, 0], ["lit", 1, 1]]}])
+
+    def test_u32_boundaries_survive_leading_zeros(self):
+        cases = {
+            "0": [],
+            "01": [],
+            "4294967295": [],
+            "0004294967295": [],
+            "0" * 4300 + "4294967295": [],
+            "4294967296": ["E0004"],
+            "0004294967296": ["E0004"],
+            "0" * 4300 + "4294967296": ["E0004"],
+            "9" * 4300: ["E0004"],
+            "9" * 4301: ["E0004"],
+        }
+        for literal, codes in cases.items():
+            with self.subTest(digits=len(literal), suffix=literal[-12:]):
+                result = analyze("fn f(x:u32)->u32{return " + literal + "}", FIXTURE_RULES)
+                self.assertEqual([d["code"] for d in result["diagnostics"]], codes)
+                if codes:
+                    self.assertEqual(result["ir"], [])
+                    self.assertEqual(result["diagnostics"][0]["start"], 24)
+                    self.assertEqual(result["diagnostics"][0]["end"], 24 + len(literal))
+                else:
+                    self.assertEqual(result["ir"][0]["body"], ["lit", 1, int(literal[-10:])])
+
+    def test_huge_literals_do_not_depend_on_python_conversion_limit(self):
+        import sys
+
+        if not hasattr(sys, "set_int_max_str_digits"):
+            self.skipTest("this Python has no int-string conversion limit")
+        previous = sys.get_int_max_str_digits()
+        try:
+            sys.set_int_max_str_digits(640)
+            # Confirm the process limit is really active for a one-shot int().
+            with self.assertRaises(ValueError):
+                int("9" * 641)
+            cases = [
+                ("9" * 5000, "E0004"),
+                ("0" * 5000, None),
+                ("9" * 641, "E0004"),
+                ("0" * 640 + "4294967295", None),
+                ("0" * 640 + "4294967296", "E0004"),
+            ]
+            for literal, expected in cases:
+                with self.subTest(digits=len(literal), suffix=literal[-10:]):
+                    result = analyze("fn f(x:u32)->u32{return " + literal + "}", FIXTURE_RULES)
+                    got = [d["code"] for d in result["diagnostics"]]
+                    self.assertEqual(got, [] if expected is None else [expected])
+                    if expected is None:
+                        self.assertEqual(result["ir"][0]["body"], ["lit", 1, int(literal[-10:])])
+                    else:
+                        self.assertEqual(result["ir"], [])
+        finally:
+            sys.set_int_max_str_digits(previous)
+
+    def test_huge_literals_format_without_dropping_digits(self):
+        nine = "9" * 5000
+        source = "fn f(x:u32)->u32{return " + nine + "}"
+        formatted = format_source(source, FIXTURE_RULES)
+        self.assertEqual(formatted, "fn f(x: u32) -> u32 {\n  return " + nine + "\n}\n")
+        self.assertEqual(format_source(formatted, FIXTURE_RULES), formatted)
+        result = analyze(formatted, FIXTURE_RULES)
+        self.assertEqual(
+            [(d["code"], d["start"], d["end"]) for d in result["diagnostics"]],
+            [("E0004", 31, 5031)],
+        )
+
+        zeros = "0" * 5000
+        source = "fn f(x:u32)->u32{return " + zeros + "}"
+        formatted = format_source(source, FIXTURE_RULES)
+        self.assertEqual(formatted, "fn f(x: u32) -> u32 {\n  return " + zeros + "\n}\n")
+        self.assertEqual(format_source(formatted, FIXTURE_RULES), formatted)
+        result = analyze(formatted, FIXTURE_RULES)
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual(result["ir"], [{"name": "f", "param": "x", "body": ["lit", 1, 0]}])
+
+
 class SeedIntegrationTests(unittest.TestCase):
     def test_real_seed_rules_match_fixture_and_analyze(self):
         try:
