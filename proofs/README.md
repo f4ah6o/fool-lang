@@ -1,4 +1,4 @@
-# proofs（担当 E: Lean 4 による検証）
+# proofs（Lean 4 による検証。§1–3 は Draft 08 まで、§4 `IrSemantics.lean` は Draft 09 担当 G）
 
 Lean 4.24.0（`.cache/lean/bin/lean`、arm64-apple-darwin）で検査した。
 Mathlib は使わず、Lean コアの `Init.Data.BitVec.Basic` と標準 Nat 補題だけを使う。
@@ -13,6 +13,11 @@ lean proofs/RedAt.lean              # 終了コード 0
 lean proofs/GeneratedExamples.lean  # 終了コード 0
 .venv/bin/python -m targets.test_targets   # 上記 3 ファイルもコンパイルして検査
 .venv/bin/python -m targets.gen_proofs     # GeneratedExamples.lean を再生成
+
+# IrSemantics.lean は GeneratedExamples.lean を import するため olean を作る
+mkdir -p /tmp/fool-lean-olean
+lean -o /tmp/fool-lean-olean/GeneratedExamples.olean proofs/GeneratedExamples.lean
+LEAN_PATH=/tmp/fool-lean-olean lean proofs/IrSemantics.lean   # 終了コード 0
 ```
 
 `GeneratedExamples.lean` は `targets.emit_lean` の出力（6 個の定義）と、
@@ -177,3 +182,143 @@ requires input.len == 4 * w * h
 `does not depend on any axioms`。これは生成定義の**具体例での**検査であり、
 Lean 定義と IR の表示的意味論の全入力一致を機械証明したものではない。
 `targets/test_targets.py` は別に乱数 24 式 × 6 入力 = 144 点を `#eval` で独立計算と照合する。
+
+## 4. `IrSemantics.lean` — 旧式木（契約 1.0 型付き IR）・生成 Lean 定義・Flat IR v2 の評価一致
+
+### 対象とモデル
+
+`targets/ir.py` の検証を通る u32 式の形だけを Lean の帰納型 `Expr` にした。
+
+```lean
+inductive Expr where
+  | lit (value : Nat)      -- ["lit", 1, value]（検証で 0 ≤ value < 2^32）
+  | arg                    -- ["arg", 1, 0]（契約 1.0 は一引数）
+  | add (left right : Expr) -- [1, 1, left, right]（Add）
+  | mul (left right : Expr) -- [2, 1, left, right]（Mul）
+```
+
+- `eval : Expr → BitVec 32 → BitVec 32` は `targets.ir.eval_ir` の参照意味論を
+  `BitVec 32` 上に写したもの。定数は `BitVec.ofNat 32 n`（値域内なので n のまま）、
+  引数は入力 `x`、加算・乗算は 32 ビットで折り返す `+`・`*`。
+- `Term` は `targets.lean._expr` が出力する項の文法
+  （`BitVec.ofNat 32 n`、束縛子 `x`、`(a + b)`、`(a * b)`）。
+  `denote : Term → BitVec 32 → BitVec 32` は生成定義の本体を Lean の評価どおりに
+  解釈したもの。`compile : Expr → Term` は `_expr` の写像、`render : Term → String` は
+  その出力文字列（両オペランドを括弧で包み演算子の前後に空白を置く）を再現する。
+- 共有 DAG は同じ部分木を複製した木として扱う。`eval` は純粋なので評価値は変わらない。
+  循環は `targets/ir.py` が拒否するため `Expr` に現れない。
+
+### 定理と依存公理
+
+`#print axioms` の出力（Lean 4.24.0、実際に実行して確認）:
+
+| 定理 | 内容 | 依存公理 |
+|---|---|---|
+| `eval_lit_toNat` | `(eval (.lit n) x).toNat = n % 2^32` | `[propext]` |
+| `eval_arg` | `eval .arg x = x` | なし（`rfl`） |
+| `eval_add_toNat` | 加算は `(a.toNat + b.toNat) % 2^32` | `[propext]` |
+| `eval_mul_toNat` | 乗算は `(a.toNat * b.toNat) % 2^32` | `[propext]` |
+| **`compile_correct`** | `∀ e x, denote (compile e) x = eval e x` | `[propext]` |
+| `compile_correct_ofNat` | 入力を `BitVec.ofNat 32 n` と書いた系 | `[propext]` |
+| `compile_toNat` | 両者の `toNat` が等しい系 | `[propext]` |
+| `fool_*_eq_denote`（6 件） | 実生成定義 = `denote (compile expr_*)`（`rfl`） | なし |
+| `fool_*_eq_eval`（6 件） | `∀ x, fool_* x = eval expr_* x` | `[propext]` |
+
+`compile_correct` は `e` と `x` に仮定を置かない全入力一致で、証明は `e` の帰納。
+`lit`・`arg` は定義等式、`add`・`mul` は帰納仮説を両オペランドに適用する。
+`sorry`・`admit`・独自公理・`native_decide` は使っていない。
+
+実生成定義との接続: `GeneratedExamples.lean` を import し、`targets.emit_lean` が
+出力した 6 定義 `fool_f`, `fool_g`, `fool_poly`, `fool_wrap`, `fool_deep_right`,
+`fool_deep_left` そのものについて `fool_* = denote (compile expr_*)` を `rfl` で示す。
+`expr_*` は `targets/examples.py` の `F`, `G`, `POLY`, `WRAP`, `DEEP_RIGHT`, `DEEP_LEFT`
+の写し。さらに `render (compile expr_*)` が生成テキストの本体行と一致することを
+`by decide` で 6 件検査する。したがって `fool_*_eq_eval` は「生成された Lean 定義そのもの」
+についての全入力一致である。
+
+### Flat IR v2（`targets/flat_ir.py`）との評価一致
+
+E が確定した Flat IR v2（`format = "fool-flat-ir"`, `version = 2`、左→右 DFS 後置順、
+安定 ID = ノード表の添字）のうち、値に影響する部分だけを Lean に写した。
+
+```lean
+inductive FlatNode where
+  | lit (value : Nat)                 -- kind="lit", sem=0, operands=(), value=v
+  | arg                               -- kind="arg", sem=0, operands=(), value=0
+  | add (left right : Nat)            -- kind="op", sem=ADD=1, operands=(l,r)
+  | mul (left right : Nat)            -- kind="op", sem=MUL=2, operands=(l,r)
+```
+
+- `scan x values k nodes` は `eval_flat` の前進スキャン。値表 `values : Nat → BitVec 32`
+  の添字は安定 ID、ノード `k` は先行オペランドの値を読み、自分の値を `k` に書く。
+  `evalFlat nodes root x := scan x (fun _ => 0) 0 nodes root` が返す `BitVec 32` の
+  `toNat` が Python の `eval_flat(flat, x)` の返す u32 整数に対応する。
+- `lowerFrom base e` は `targets.flat_ir._lower_typed` の木に対する規則
+  （左部分木、右部分木、演算子ノードの順。オペランド ID は表内の絶対添字、根は末尾）を
+  写したもの。`lower e := lowerFrom 0 e`。`renderFlat` は表を
+  `id:lit v` / `id:arg` / `id:add l r` / `id:mul l r` の `;` 区切りにした比較用文字列。
+- `nodeTree`/`buildTable` は `_build_typed` と同じく前進スキャンで各ノードの旧式木を作る。
+  `nodeWF k n` は「演算子の 2 オペランドがノード自身の添字より小さい」、
+  `WF k nodes` はその表全体への条件（`_check_structure` のオペランド規則）。
+
+`#print axioms` の出力（実際に実行して確認）:
+
+| 定理 | 内容 | 依存公理 |
+|---|---|---|
+| `lowerFrom_length_pos` | `∀ base, 0 < (lowerFrom base e).length` | `[propext, Quot.sound]` |
+| `scan_append` | `scan` は表の連結に準同型 | `[propext, Quot.sound]` |
+| `scan_preserves_below` | 添字 `k` からの走査は `k` 未満の値を変えない | `[propext, Quot.sound]` |
+| `scan_single` | 1 ノードの走査はその添字にノード値を書く | `[propext]` |
+| `scan_lowerFrom` | `lowerFrom base e` の根の添字の値は `eval e x`（任意の初期値表） | `[propext, Quot.sound]` |
+| **`evalFlat_lower`** | `∀ e x, evalFlat (lower e) ((lower e).length - 1) x = eval e x` | `[propext, Quot.sound]` |
+| `lower_length_pos` | `0 < (lower e).length` | `[propext, Quot.sound]` |
+| `scan_build` | 任意の `WF` な表で、各添字の走査値 = そこに構築される木の `eval` | `[propext, Quot.sound]` |
+| **`evalFlat_eq_eval_tree`** | `WF 0 nodes → root < nodes.length → evalFlat nodes root x = eval (buildTable … root) x` | `[propext, Quot.sound]` |
+
+- **旧式木 → Flat IR**: `evalFlat_lower` は `e` と `x` に仮定を置かない全入力一致。
+  証明は `e` の帰納で、`lowerFrom` の左・右部分木に帰納仮説を適用し、
+  `scan_append` で走査を連結し、`scan_preserves_below` で左部分木の値を保つ。
+- **Flat IR → 旧式木**: `evalFlat_eq_eval_tree` は共有ノード（同じオペランド ID を複数親が
+  参照）や正準形でないトポロジカル順も含め、オペランドが先行する任意の表で
+  `eval_flat` が再構成した木の `eval` と一致することを示す。正準性・到達可能性・
+  単一根は評価に不要なので仮定しない（`WF` と根が範囲内であることだけ）。
+- 固定 6 例（`exprF`, `exprG`, `exprPoly`, `exprWrap`, `exprDeepRight`, `exprDeepLeft`）に
+  ついて、`renderFlat (lower expr_*)` が `targets.flat_ir.lower_function` の出力
+  （`id:kind` 表記）と一致することを `by decide` で 6 件検査し、
+  `evalFlat (lower expr_*)` の具体値も `by decide` で検査する。
+- 実装との突き合わせ（コミットしない一時スクリプト、Lean 4.24.0 + 現在の
+  `targets/flat_ir.py`）: 乱数 seed 20261223 で深さ ≤5 の木を 30 個生成し、
+  Lean の `renderFlat (lower e)` と Python の `lower_function` 出力が 30/30 一致、
+  Lean の `evalFlat` と Python の `eval_flat` が 30 木 × 7 入力 = 210 点で全一致
+  （同じ 210 点で `eval_ir` とも一致）。`#print axioms` の検査は上記のとおり。
+
+### 範囲（証明していないこと）
+
+- `targets/flat_ir.py` の Python 実装そのもの（`lower_function`・`eval_flat`・
+  `_check_structure`・`raise_function` 等）の全入力正しさは機械証明していない。
+  Lean の `lowerFrom`/`evalFlat` はスキーマの写しであり、Python との一致は
+  固定 6 例の `decide` と上記 30 木の一時照合で確認している。
+- Flat IR の版・format 検査、`pos`（ソース位置）、`name`/`param`、モジュール境界の
+  検証、`raise_function`/`flat_from_dict` の往復・非正準順の拒否は証明対象外。
+  `evalFlat` は `start = 0` の関数区間を直接モデル化したもので、`start > 0` の
+  スライスは添字を `start` だけ下げれば同じ走査になる（`lowerFrom base` はその形で
+  定式化しているが、`start > 0` の `FlatFunction` からの変換は機械化していない）。
+- Flat IR から生成する Wasm/WGSL/GPU 命令バイト列の正しさは対象外。本ファイルが
+  保証するのは「旧式木の `eval`」「生成 Lean 定義の `denote`」「Flat IR の値表スキャン」
+  の三者が u32 定数・引数・加算・乗算について同じ値になることである。
+
+### 範囲（証明していないこと）
+
+- `targets/lean.py` の Python 実装（`_expr` の非再帰スタック）が任意の IR に対して
+  Lean の `compile`/`render` と同じ文字列を出すことは、6 固定例での一致と
+  `targets/test_targets.py` の `#eval` 乱数照合（24 式 × 6 入力）で確認しているだけで、
+  Python 実装の全入力正しさを機械証明したものではない。
+- `render` した文字列を Lean のパーサ・elaborator が `denote` に解釈することは
+  一般には証明していない。実生成定義 6 件は Lean が既に elaborate した項であり、
+  `rfl` により `denote (compile expr_*)` と定義的に等しいことを使う。
+- これは契約 1.0 の IR（u32 一引数、`Add`/`Mul` のみ）の意味論であり、
+  フロントエンドの解析・`mul32` のソース・Wasm/WGSL 生成・Seed の正しさは対象外。
+  `Mul32.lean`・`RedAt.lean`・`GeneratedExamples.lean` の範囲は上記のまま。
+- Lean が使った標準公理は `propext`・`Quot.sound`（および既存 Mul32 の
+  `Classical.choice`）だけで、`sorryAx`・`Lean.ofReduceBool`・結論を仮定する公理は
+  含まれない。`by decide` はカーネル検査で、追加公理に依存しない。
