@@ -1,0 +1,47 @@
+{
+  "schema": "fool-pages-manifest/1",
+  "built_at_utc": "2026-12-23T05:39:46Z",
+  "git_commit": "40febd50cabd",
+  "overall_status": "success",
+  "self_hosted": true,
+  "source": {
+    "description": "bootstrap.compiler_source(rules): rules + lexer.fool + parser.fool + wasm.fool + module.fool + driver.fool",
+    "bytes": 317158,
+    "lines": 6684,
+    "sha256": "a35bae58bab39a2598ac72c2947d36e24ea6c8e76f251722a53fbc45e16e8ea4"
+  },
+  "stages": {
+    "stage1": {
+      "status": "ok",
+      "formula": "C0(S)",
+      "bytes": 55677,
+      "sha256": "9205049211f4ed33e7c72090078f9434d143165d6aa31ea3cf60393f03db223c",
+      "wasm_validate": "ok"
+    },
+    "stage2": {
+      "status": "ok",
+      "formula": "Stage1(S)",
+      "bytes": 84109,
+      "sha256": "7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c",
+      "wasm_validate": "ok"
+    },
+    "stage3": {
+      "status": "ok",
+      "formula": "Stage2(S)",
+      "bytes": 84109,
+      "sha256": "7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c",
+      "wasm_validate": "ok"
+    }
+  },
+  "comparison": {
+    "status": "identical",
+    "bytes": 84109,
+    "sha256": "7ff07b7c8d39407f4183487ac0e5cb5a3f12e29788da9087b479262537ea210c"
+  },
+  "verdicts": {
+    "fixed_point": "ok",
+    "seed_free": "ok",
+    "semantic_host_free": "ok",
+    "stage_conformance": "ok"
+  }
+}
