@@ -15,17 +15,15 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
-  group: "pages"
+  group: "pages-deploy"
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build fool-lang Pages site
+  build-and-deploy:
+    name: Build fool-lang demo and publish to gh-pages
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -66,19 +64,15 @@ jobs:
           python web/build_site.py --out _site
           ls -lh _site _site/assets
 
-      - name: Upload GitHub Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Publish _site to gh-pages branch
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse --short=12 HEAD)"
+          REMOTE_URL="$(git remote get-url origin)"
+          cd _site
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Deploy fool-lang Pages demo from ${SOURCE_SHA}"
+          git push --force "${REMOTE_URL}" HEAD:gh-pages
