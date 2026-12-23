@@ -1,0 +1,372 @@
+{
+  "schema": "fool-p1-independent-expectations/1",
+  "provenance": "Independent P1 expectations for task-14. Values are handwritten closed forms or derived from CONTRACT.md rules (u32 arithmetic mod 2^32, E0004 numeric range, W0001 literal value including leading zeros, E0006 depth 1024, LSP UTF-16 positions and the agreed P1 didChange state machine). They were not generated from the implementation under test.",
+  "deep": {
+    "prefix": "fn f(x:u32)->u32{return ",
+    "suffix": "}",
+    "max_expr_depth": 1024,
+    "accepted": [
+      {
+        "id": "left_chain_999",
+        "shape": "left_chain",
+        "terms": 999,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 999, 2997, 2147483648, 4294966297]
+      },
+      {
+        "id": "left_chain_1000",
+        "shape": "left_chain",
+        "terms": 1000,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1000, 3000, 0, 4294966296]
+      },
+      {
+        "id": "left_chain_1001",
+        "shape": "left_chain",
+        "terms": 1001,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1001, 3003, 2147483648, 4294966295]
+      },
+      {
+        "id": "left_chain_1024",
+        "shape": "left_chain",
+        "terms": 1024,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1024, 3072, 0, 4294966272]
+      },
+      {
+        "id": "right_nested_512",
+        "shape": "right_nested_add",
+        "terms": 512,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 512, 1536, 0, 4294966784]
+      },
+      {
+        "id": "parens_1023",
+        "shape": "parens",
+        "pairs": 1023,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1, 3, 2147483648, 4294967295]
+      },
+      {
+        "id": "balanced_1024",
+        "shape": "balanced_add",
+        "leaves": 1024,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1024, 3072, 0, 4294966272]
+      },
+      {
+        "id": "balanced_1025",
+        "shape": "balanced_add",
+        "leaves": 1025,
+        "xs": [0, 1, 3, 2147483648, 4294967295],
+        "expected": [0, 1025, 3075, 2147483648, 4294966271]
+      }
+    ],
+    "rejected": [
+      {
+        "id": "left_chain_1025",
+        "shape": "left_chain",
+        "terms": 1025,
+        "source_bytes": 2074,
+        "diagnostics": [
+          {"code": "E0006", "severity": "error", "start": 24, "end": 2073, "args": ["1024"]}
+        ],
+        "ir": []
+      },
+      {
+        "id": "parens_1024",
+        "shape": "parens",
+        "pairs": 1024,
+        "source_bytes": 2074,
+        "diagnostics": [
+          {"code": "E0006", "severity": "error", "start": 24, "end": 2073, "args": ["1024"]}
+        ],
+        "ir": []
+      },
+      {
+        "id": "right_nested_513",
+        "shape": "right_nested_add",
+        "terms": 513,
+        "source_bytes": 2074,
+        "diagnostics": [
+          {"code": "E0006", "severity": "error", "start": 24, "end": 2073, "args": ["1024"]}
+        ],
+        "ir": []
+      }
+    ]
+  },
+  "literals": {
+    "prefix": "fn f(x:u32)->u32{return ",
+    "suffix": "}",
+    "cases": [
+      {
+        "id": "zeros_5000_bare",
+        "literal": {"repeat": "0", "count": 5000},
+        "position": "bare",
+        "diagnostics": [],
+        "ir_body": ["lit", 1, 0]
+      },
+      {
+        "id": "zeros_5000_mul_rhs",
+        "literal": {"repeat": "0", "count": 5000},
+        "position": "mul_rhs",
+        "diagnostics": [],
+        "ir_body": [2, 1, ["arg", 1, 0], ["lit", 1, 0]]
+      },
+      {
+        "id": "zeros_4999_one_mul_rhs",
+        "literal": {"repeat": "0", "count": 4999, "then": "1"},
+        "position": "mul_rhs",
+        "diagnostics": [
+          {"code": "W0001", "severity": "warning", "start": 24, "end": 5026, "args": []}
+        ],
+        "ir_body": [2, 1, ["arg", 1, 0], ["lit", 1, 1]]
+      },
+      {
+        "id": "nines_5000_bare",
+        "literal": {"repeat": "9", "count": 5000},
+        "position": "bare",
+        "diagnostics": [
+          {"code": "E0004", "severity": "error", "start": 24, "end": 5024, "args": []}
+        ],
+        "ir": []
+      },
+      {
+        "id": "nines_5000_mul_rhs",
+        "literal": {"repeat": "9", "count": 5000},
+        "position": "mul_rhs",
+        "diagnostics": [
+          {"code": "E0004", "severity": "error", "start": 26, "end": 5026, "args": []}
+        ],
+        "ir": []
+      },
+      {
+        "id": "zeros_4300_bare",
+        "literal": {"repeat": "0", "count": 4300},
+        "position": "bare",
+        "diagnostics": [],
+        "ir_body": ["lit", 1, 0]
+      },
+      {
+        "id": "zeros_4301_bare",
+        "literal": {"repeat": "0", "count": 4301},
+        "position": "bare",
+        "diagnostics": [],
+        "ir_body": ["lit", 1, 0]
+      },
+      {
+        "id": "nines_4300_bare",
+        "literal": {"repeat": "9", "count": 4300},
+        "position": "bare",
+        "diagnostics": [
+          {"code": "E0004", "severity": "error", "start": 24, "end": 4324, "args": []}
+        ],
+        "ir": []
+      },
+      {
+        "id": "nines_4301_bare",
+        "literal": {"repeat": "9", "count": 4301},
+        "position": "bare",
+        "diagnostics": [
+          {"code": "E0004", "severity": "error", "start": 24, "end": 4325, "args": []}
+        ],
+        "ir": []
+      },
+      {
+        "id": "leading_zeros_u32_max_bare",
+        "literal": {"repeat": "0", "count": 100, "then": "4294967295"},
+        "position": "bare",
+        "diagnostics": [],
+        "ir_body": ["lit", 1, 4294967295]
+      },
+      {
+        "id": "leading_zeros_u32_max_plus_one_bare",
+        "literal": {"repeat": "0", "count": 100, "then": "4294967296"},
+        "position": "bare",
+        "diagnostics": [
+          {"code": "E0004", "severity": "error", "start": 24, "end": 134, "args": []}
+        ],
+        "ir": []
+      }
+    ]
+  },
+  "lsp": {
+    "base": {
+      "uri": "file:///qa/fool-p1-base.fool",
+      "source": "fn f(x:u32)->u32{return x*true}",
+      "version": 1,
+      "diagnostics": [
+        {
+          "code": "E0002",
+          "severity": 1,
+          "range": {
+            "start": {"line": 0, "character": 26},
+            "end": {"line": 0, "character": 30}
+          }
+        }
+      ],
+      "hover_x_char24": {
+        "contents": {"kind": "markdown", "value": "u32"},
+        "range": {
+          "start": {"line": 0, "character": 24},
+          "end": {"line": 0, "character": 25}
+        }
+      },
+      "hover_star_char25": null,
+      "formatted": "fn f(x: u32) -> u32 {\n  return x * true\n}\n"
+    },
+    "clean": {
+      "uri": "file:///qa/fool-p1-base.fool",
+      "source": "fn f(x:u32)->u32{return 1+x*2}",
+      "version": 2,
+      "diagnostics": [],
+      "hover_star_char27": {
+        "contents": {"kind": "markdown", "value": "u32"},
+        "range": {
+          "start": {"line": 0, "character": 27},
+          "end": {"line": 0, "character": 28}
+        }
+      },
+      "formatted": "fn f(x: u32) -> u32 {\n  return 1 + x * 2\n}\n"
+    },
+    "version_ignores": [
+      {"id": "same_version", "version": 1},
+      {"id": "older_version", "version": 0},
+      {"id": "string_version", "version": "2"},
+      {"id": "bool_version", "version": true},
+      {"id": "float_version", "version": 2.0},
+      {"id": "missing_version", "omit_version": true}
+    ],
+    "invalid_edits": [
+      {"id": "content_changes_not_list", "contentChanges": {"text": "fn f(x:u32)->u32{return 1+x*2}"}},
+      {"id": "change_not_object", "contentChanges": [123]},
+      {"id": "text_not_string", "contentChanges": [{"text": 123}]},
+      {
+        "id": "missing_range_start",
+        "contentChanges": [{"range": {"end": {"line": 0, "character": 0}}, "text": "x"}]
+      },
+      {
+        "id": "missing_range_end",
+        "contentChanges": [{"range": {"start": {"line": 0, "character": 0}}, "text": "x"}]
+      },
+      {
+        "id": "line_wrong_type",
+        "contentChanges": [
+          {
+            "range": {
+              "start": {"line": "0", "character": 0},
+              "end": {"line": 0, "character": 1}
+            },
+            "text": "q"
+          }
+        ]
+      },
+      {"id": "content_changes_null", "contentChanges": null}
+    ],
+    "injection": {
+      "uri": "file:///qa/fool-p1-inject.fool",
+      "marker": "BOOM",
+      "failed_source": "fn f(x:u32)->u32{return x+BOOM}",
+      "failed_version": 2,
+      "invalid_edit_version": 3,
+      "invalid_contentChanges": [
+        {
+          "range": {
+            "start": {"line": "x", "character": 0},
+            "end": {"line": 0, "character": 1}
+          },
+          "text": "q"
+        }
+      ],
+      "recovery_version": 3,
+      "recovery_change": {
+        "range": {
+          "start": {"line": 0, "character": 26},
+          "end": {"line": 0, "character": 30}
+        },
+        "text": "x"
+      },
+      "recovered_source": "fn f(x:u32)->u32{return x+x}",
+      "recovered_formatted": "fn f(x: u32) -> u32 {\n  return x + x\n}\n",
+      "hover_x_char24": {
+        "contents": {"kind": "markdown", "value": "u32"},
+        "range": {
+          "start": {"line": 0, "character": 24},
+          "end": {"line": 0, "character": 25}
+        }
+      }
+    },
+    "crlf_emoji": {
+      "uri": "file:///qa/fool-p1-crlf.fool",
+      "source": "fn f(x:u32)->u32{return x*true}\r\nfn g(y:u32)->u32{return /*😀*/ y*true}\r\n",
+      "version": 1,
+      "diagnostics": [
+        {
+          "code": "E0002",
+          "severity": 1,
+          "range": {
+            "start": {"line": 0, "character": 26},
+            "end": {"line": 0, "character": 30}
+          }
+        },
+        {
+          "code": "E0002",
+          "severity": 1,
+          "range": {
+            "start": {"line": 1, "character": 33},
+            "end": {"line": 1, "character": 37}
+          }
+        }
+      ],
+      "edit_version": 2,
+      "changes": [
+        {
+          "range": {
+            "start": {"line": 1, "character": 33},
+            "end": {"line": 1, "character": 37}
+          },
+          "text": "y"
+        },
+        {
+          "range": {
+            "start": {"line": 0, "character": 26},
+            "end": {"line": 0, "character": 30}
+          },
+          "text": "x"
+        }
+      ],
+      "after_diagnostics": [],
+      "hover_star_line1_char32": {
+        "contents": {"kind": "markdown", "value": "u32"},
+        "range": {
+          "start": {"line": 1, "character": 32},
+          "end": {"line": 1, "character": 33}
+        }
+      },
+      "hover_star_line0_char25": {
+        "contents": {"kind": "markdown", "value": "u32"},
+        "range": {
+          "start": {"line": 0, "character": 25},
+          "end": {"line": 0, "character": 26}
+        }
+      }
+    },
+    "literal": {
+      "uri": "file:///qa/fool-p1-literal.fool",
+      "nines_version": 1,
+      "nines_diagnostics": [
+        {
+          "code": "E0004",
+          "severity": 1,
+          "range": {
+            "start": {"line": 0, "character": 24},
+            "end": {"line": 0, "character": 5024}
+          }
+        }
+      ],
+      "zeros_version": 2,
+      "zeros_diagnostics": []
+    }
+  }
+}
