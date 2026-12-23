@@ -112,3 +112,25 @@ S の 39 宣言のうち現在の次版が受理するのは `op_rows` と `type
 自己入力の残りは `if`、`for`、`let`、比較・bool、呼び出し、ビット演算、バッファ、
 複数関数のリンクなどの言語拡張を必要とする。これは M1 では実装せず、ランナーは
 未達の現状を正直に記録する。
+
+## Draft 09 C 統合: 複数宣言・呼び出し・単一モジュール
+
+A の制御フロー（`37eaff6`）の上に、複数宣言を1つの Wasm モジュールへ結合する経路を
+統合した。設計・export 一覧・統合内容・残る境界は
+[Draft09 C 設計メモ](../docs/DRAFT09-C-MULTI.md) を参照。
+
+- `bootstrap/module.fool` を S の末尾に追加（`rules + lexer + parser + wasm + module`）。
+  宣言表、関数名重複・予約名 `memory`・未定義呼び出し・引数個数不一致・
+  直接/相互/間接再帰（error 6）の検査、呼び出し式のレベル射影、`call` 命令、
+  type/function/memory/export/code の単一モジュール結合を提供する。
+- `bootstrap/parser.fool` の `check_expr` / `expr_end` は `callee(...)` を1つの葉として
+  括弧内を飛ばす（引数はホストが射影レベルとして検査する）。
+- `bootstrap/host.mjs` は A の単一関数経路（1宣言・呼び出し無し）をそのまま残し、
+  複数宣言または呼び出し構文がある場合だけ、宣言スライスごとに A の
+  flow/types/emitBlock を適用し、C の linker で全関数と `memory` を export する。
+- `python3 -m unittest bootstrap.tests.test_control bootstrap.tests.test_multi` で
+  A の制御フロー 27 件と C の複数宣言・呼び出し 25 件を検査する。
+- 現在の `python3 -m bootstrap.stage` は Stage2 が document / single_module とも
+  **byte 1117 の `for row in 0..op_rows()`** で停止する（byte 592 の宣言境界と
+  byte 632 の `if` は通過。document は `op_rows`・`op_at` を生成）。Stage2 成果物は
+  無く Stage3 は未実行。`test_stage.py` の旧ハッシュ・旧停止位置固定は F が更新する。
