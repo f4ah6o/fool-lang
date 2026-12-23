@@ -1,6 +1,6 @@
 {
   "counts": {
-    "PASS": 21,
+    "PASS": 23,
     "FAIL": 0,
     "UNAVAILABLE": 0
   },
@@ -11,91 +11,98 @@
       "command": "python -c 'from check import original; original()'",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.027
+      "seconds": 0.021
     },
     {
       "name": "moon",
       "command": "moon version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 1.092
+      "seconds": 0.026
     },
     {
       "name": "moonc",
       "command": "moonc -v",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.021
+      "seconds": 0.01
     },
     {
       "name": "wasm-validate",
       "command": "wasm-validate --version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.3
+      "seconds": 0.008
     },
     {
       "name": "node",
       "command": "node --version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.148
+      "seconds": 0.011
     },
     {
       "name": "lean",
       "command": "lean --version",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.972
+      "seconds": 0.02
     },
     {
       "name": "adapter",
       "command": "python -c 'import numpy,wgpu; print(numpy.__version__,wgpu.__version__); a=wgpu.gpu.request_adapter_sync(power_preference=\"high-performance\"); print(dict(a.info)); a.request_device_sync()'",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.769
+      "seconds": 0.338
     },
     {
       "name": "probe",
       "command": "python fool-probe.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 2.472
+      "seconds": 2.547
     },
     {
       "name": "seed",
       "command": "python seed/tests/test_seed.py",
       "status": "PASS",
       "exit": 0,
-      "seconds": 8.767
+      "seconds": 8.304
+    },
+    {
+      "name": "stage",
+      "command": "python bootstrap/tests/test_stage.py",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 0.548
     },
     {
       "name": "frontend",
       "command": "python -m unittest discover -v -s frontend/tests -t .",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.791
+      "seconds": 0.814
     },
     {
       "name": "tooling",
       "command": "python -m unittest discover -v -s tooling/tests -t .",
       "status": "PASS",
       "exit": 0,
-      "seconds": 6.417
+      "seconds": 7.304
     },
     {
       "name": "gpu.compiler",
       "command": "python -m unittest discover -v -s gpu/compiler/tests -t .",
       "status": "PASS",
       "exit": 0,
-      "seconds": 19.942
+      "seconds": 26.141
     },
     {
       "name": "targets",
       "command": "python -m targets.test_targets",
       "status": "PASS",
       "exit": 0,
-      "seconds": 4.895
+      "seconds": 9.824
     },
     {
       "name": "Mul32",
@@ -109,49 +116,56 @@
       "command": "lean proofs/RedAt.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.196
+      "seconds": 0.183
     },
     {
       "name": "GeneratedExamples",
       "command": "lean proofs/GeneratedExamples.lean",
       "status": "PASS",
       "exit": 0,
-      "seconds": 0.161
+      "seconds": 0.154
     },
     {
       "name": "integration",
       "command": "python -m unittest -v test_integration.Bootstrap test_integration.Editor",
       "status": "PASS",
       "exit": 0,
-      "seconds": 1.323
+      "seconds": 1.335
     },
     {
       "name": "hardware",
       "command": "python -m unittest -v test_integration.Hardware",
       "status": "PASS",
       "exit": 0,
-      "seconds": 2.515
+      "seconds": 2.513
     },
     {
       "name": "conformance",
       "command": "python qa/run_conformance.py --json logs/qa.json",
       "status": "PASS",
       "exit": 0,
-      "seconds": 8.382
+      "seconds": 8.471
+    },
+    {
+      "name": "p1",
+      "command": "python qa/check_p1.py",
+      "status": "PASS",
+      "exit": 0,
+      "seconds": 9.386
     },
     {
       "name": "e04",
       "command": "python -m unittest -v research.e04.tests.test_e04",
       "status": "PASS",
       "exit": 0,
-      "seconds": 24.885
+      "seconds": 24.931
     },
     {
       "name": "mutations",
       "command": "python qa/mutation_check.py --json logs/mutations.json",
       "status": "PASS",
       "exit": 0,
-      "seconds": 336.266
+      "seconds": 327.944
     }
   ]
 }

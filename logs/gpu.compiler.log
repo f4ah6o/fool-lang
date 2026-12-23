@@ -59,10 +59,26 @@ test_N05_invalid_character_is_E0001_whole (gpu.compiler.tests.test_robustness.Te
 test_D01_operator_removed_from_rules_is_not_an_operator (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D01_operator_removed_from_rules_is_not_an_operator) ... ok
 test_D02_all_rules_rows_are_used (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D02_all_rules_rows_are_used) ... ok
 test_D03_invalid_rules_rejected_on_host (gpu.compiler.tests.test_robustness.TestRulesDriven.test_D03_invalid_rules_rejected_on_host) ... ok
+test_W03_contract_and_mixed_expressions_match_reference (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W03_contract_and_mixed_expressions_match_reference) ... ok
+test_W04_rules_drive_semantic_to_opcode_lowering (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W04_rules_drive_semantic_to_opcode_lowering) ... ok
+test_W05_multi_function_offsets_restart_per_function (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W05_multi_function_offsets_restart_per_function) ... ok
+test_W06_reverse_invocation_mapping_is_order_independent (gpu.compiler.tests.test_wasm_plan.TestWasmExpressions.test_W06_reverse_invocation_mapping_is_order_independent) ... ok
+test_W07_workgroup_surplus_and_token_count_boundaries (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W07_workgroup_surplus_and_token_count_boundaries) ... ok
+test_W08_multifunction_token_count_exact_multiple_of_workgroup (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W08_multifunction_token_count_exact_multiple_of_workgroup) ... ok
+test_W09_whitespace_padding_does_not_change_plan (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W09_whitespace_padding_does_not_change_plan) ... ok
+test_W10_flat_16384_terms_matches_closed_form (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W10_flat_16384_terms_matches_closed_form) ... ok
+test_W11_balanced_16384_terms_matches_targets_wasm (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W11_balanced_16384_terms_matches_targets_wasm) ... ok
+test_W12_flat_257_terms_matches_targets_wasm (gpu.compiler.tests.test_wasm_plan.TestWasmLargeAndBoundaries.test_W12_flat_257_terms_matches_targets_wasm) ... ok
+test_W01_sleb_length_boundaries_against_targets_wasm (gpu.compiler.tests.test_wasm_plan.TestWasmLiteralLengths.test_W01_sleb_length_boundaries_against_targets_wasm) ... ok
+test_W02_parameter_reference_local_get_uleb (gpu.compiler.tests.test_wasm_plan.TestWasmLiteralLengths.test_W02_parameter_reference_local_get_uleb) ... ok
+test_W13_empty_documents (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W13_empty_documents) ... ok
+test_W14_error_documents_are_rejected_without_lowering (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W14_error_documents_are_rejected_without_lowering) ... ok
+test_W15_unsupported_semantic_is_reported_not_silently_lowered (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W15_unsupported_semantic_is_reported_not_silently_lowered) ... ok
+test_W16_analyze_detailed_opt_in_keeps_default_shape (gpu.compiler.tests.test_wasm_plan.TestWasmNonLowerableInputs.test_W16_analyze_detailed_opt_in_keeps_default_shape) ... ok
 
 ----------------------------------------------------------------------
-Ran 60 tests in 19.840s
+Ran 76 tests in 26.043s
 
 OK
 
-gpu.compiler: PASS (exit 0, 19.942s)
+gpu.compiler: PASS (exit 0, 26.141s)

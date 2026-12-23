@@ -194,6 +194,6 @@ $ python qa/run_conformance.py --json logs/qa.json
 [PASS] targets.lean.emit.maximum_u32_literal
 [PASS] targets.lean.emit.u32_max_plus_one_wraps_in_body
 [PASS] targets.lean.kernel_eval
-SUMMARY PASS=195 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=8.33s
+SUMMARY PASS=195 FAIL=0 UNAVAILABLE=0 exit=0 root=. elapsed=8.42s
 
-conformance: PASS (exit 0, 8.382s)
+conformance: PASS (exit 0, 8.471s)

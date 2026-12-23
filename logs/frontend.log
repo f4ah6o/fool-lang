@@ -35,6 +35,10 @@ test_non_ascii_outside_comment_is_invalid_spanning_utf8_bytes (frontend.tests.te
 test_token_kinds_and_half_open_byte_ranges (frontend.tests.test_frontend.LexerTests.test_token_kinds_and_half_open_byte_ranges) ... ok
 test_unterminated_block_comment_is_syntax_error_and_formatter_preserves (frontend.tests.test_frontend.LexerTests.test_unterminated_block_comment_is_syntax_error_and_formatter_preserves) ... ok
 test_utf8_byte_offsets_after_emoji (frontend.tests.test_frontend.LexerTests.test_utf8_byte_offsets_after_emoji) ... ok
+test_huge_literals_are_range_checked_not_conversion_crashes (frontend.tests.test_frontend.LiteralLimitTests.test_huge_literals_are_range_checked_not_conversion_crashes) ... ok
+test_huge_literals_do_not_depend_on_python_conversion_limit (frontend.tests.test_frontend.LiteralLimitTests.test_huge_literals_do_not_depend_on_python_conversion_limit) ... ok
+test_huge_literals_format_without_dropping_digits (frontend.tests.test_frontend.LiteralLimitTests.test_huge_literals_format_without_dropping_digits) ... ok
+test_u32_boundaries_survive_leading_zeros (frontend.tests.test_frontend.LiteralLimitTests.test_u32_boundaries_survive_leading_zeros) ... ok
 test_invalid_rules_are_rejected (frontend.tests.test_frontend.ParserAndRulesTests.test_invalid_rules_are_rejected) ... ok
 test_ir_ignores_parentheses_and_reparse_is_semantic (frontend.tests.test_frontend.ParserAndRulesTests.test_ir_ignores_parentheses_and_reparse_is_semantic) ... ok
 test_multiple_diagnostics_are_sorted (frontend.tests.test_frontend.ParserAndRulesTests.test_multiple_diagnostics_are_sorted) ... ok
@@ -50,8 +54,8 @@ test_undefined_name_and_number_range_ranges (frontend.tests.test_frontend.TypeAn
 test_w0001_only_for_confirmed_multiplication_by_literal_one (frontend.tests.test_frontend.TypeAndLintTests.test_w0001_only_for_confirmed_multiplication_by_literal_one) ... ok
 
 ----------------------------------------------------------------------
-Ran 49 tests in 0.736s
+Ran 53 tests in 0.763s
 
 OK
 
-frontend: PASS (exit 0, 0.791s)
+frontend: PASS (exit 0, 0.814s)

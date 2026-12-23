@@ -3,14 +3,25 @@ $ python -m targets.test_targets
   wasm: ~/.vite-plus/js_runtime/node/26.15.1/bin/node
   wgsl: wgpu Metal / Apple M4
   lean: ./.cache/lean/bin/lean
+PASS test_deep_flat_mul_mixed_right_assoc_and_shared_dag_generation_and_eval
+PASS test_deep_ir_1025_terms_and_1024_parens_rejected_e0006
+PASS test_deep_ir_chain_999_1000_1001_1024_generation_and_eval
+PASS test_deep_ir_cycle_and_deep_invalid_are_deterministic_ir_errors
+PASS test_deep_ir_deep_parentheses_and_balanced_tree
+PASS test_deep_ir_right_self_cycle_and_mutual_cycle_rejected
+PASS test_deep_wgsl_emission_switches_to_flat_temporaries
 PASS test_inputs_are_validated
 PASS test_ir_accepts_single_element_list_and_roundtrip
 PASS test_ir_type_ids_must_be_real_integers
 PASS test_ir_validation_rejects_bad_ir
+PASS test_deep_wasm_chain_parentheses_and_balanced_tree
+PASS test_deep_wasm_flat_mul_mixed_right_assoc_and_shared_dag
 PASS test_wasm_binary_validates_with_wabt
 PASS test_wasm_contract_example
 PASS test_wasm_fixed_examples
 PASS test_wasm_random_irs
+PASS test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu
+PASS test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu
 PASS test_wgsl_and_wasm_are_generated_not_embedded
     adapter: {'backend_type': 'Metal', 'device': 'Apple M4', 'architecture': '', 'adapter_type': 'IntegratedGPU'}
 PASS test_wgsl_contract_example
@@ -18,6 +29,8 @@ PASS test_wgsl_fixed_examples
 PASS test_wgsl_fixed_identifiers_and_reserved_ir_names
 PASS test_wgsl_random_irs
 PASS test_wgsl_workgroup_boundaries
+PASS test_deep_lean_chain_parentheses_and_balanced_tree_compile_and_eval
+PASS test_deep_lean_flat_mul_mixed_right_assoc_and_shared_dag_compile_and_eval
 PASS test_generated_lean_examples_are_up_to_date
 PASS test_lean_binder_is_always_x_for_every_parameter_name
 PASS test_lean_emit_shape
@@ -30,10 +43,10 @@ PASS test_lean_random_eval_matches
 PASS test_real_analyzer_ir_when_available
 
 == summary ==
-  ir: PASS 4 / FAIL 0 / SKIP 0
-  wasm: PASS 4 / FAIL 0 / SKIP 0
-  wgsl: PASS 6 / FAIL 0 / SKIP 0
-  lean: PASS 6 / FAIL 0 / SKIP 0
+  ir: PASS 11 / FAIL 0 / SKIP 0
+  wasm: PASS 6 / FAIL 0 / SKIP 0
+  wgsl: PASS 8 / FAIL 0 / SKIP 0
+  lean: PASS 8 / FAIL 0 / SKIP 0
   integration: PASS 1 / FAIL 0 / SKIP 0
 
-targets: PASS (exit 0, 4.895s)
+targets: PASS (exit 0, 9.824s)

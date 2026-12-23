@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T08:58:01+0900",
+  "generated_at": "2026-12-23T09:51:40+0900",
   "source_root": ".",
   "runner": "./qa/run_conformance.py",
   "summary": {
@@ -36,7 +36,7 @@
         "frontend.analyze.with_loaded_rules",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 9.08
+      "elapsed": 7.51
     },
     {
       "id": "M02",
@@ -73,7 +73,7 @@
         "lsp.diagnostics.linter_warning_x_times_1",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 39.07
+      "elapsed": 37.44
     },
     {
       "id": "M03",
@@ -97,7 +97,7 @@
       "matched_expected_prefixes": [
         "placement.layout.max_total."
       ],
-      "elapsed": 9.48
+      "elapsed": 9.38
     },
     {
       "id": "M04",
@@ -176,7 +176,7 @@
         "frontend.analyze.linter.x_times_2_no_warning",
         "lsp.diagnostics.linter_warning_x_times_1"
       ],
-      "elapsed": 130.72
+      "elapsed": 130.52
     },
     {
       "id": "M06",
@@ -201,7 +201,7 @@
       "matched_expected_prefixes": [
         "frontend.analyze.generalization.maximum_u32_literal"
       ],
-      "elapsed": 9.53
+      "elapsed": 9.34
     },
     {
       "id": "M07",
@@ -239,7 +239,7 @@
         "frontend.analyze.diagnostic.mul_type_mismatch_true",
         "lsp.diagnostics.type_mismatch_true_span"
       ],
-      "elapsed": 39.49
+      "elapsed": 39.28
     },
     {
       "id": "M08",
@@ -270,7 +270,7 @@
         "frontend.analyze.diagnostic.missing_rhs_of_plus",
         "lsp.diagnostics.missing_rhs_after_change"
       ],
-      "elapsed": 40.05
+      "elapsed": 39.39
     },
     {
       "id": "M09",
@@ -296,14 +296,14 @@
         "frontend.format.section11_base",
         "lsp.formatting.section11"
       ],
-      "elapsed": 9.6
+      "elapsed": 9.29
     },
     {
       "id": "M10",
       "title": "Wasm target: multiplication emitted as addition",
       "file": "targets/wasm.py",
-      "old": "    out.append(OP_ADD if e.sem == ADD else OP_MUL)\n",
-      "new": "    out.append(OP_ADD if e.sem == ADD else OP_ADD)\n",
+      "old": "        out.append(OP_ADD if node.sem == ADD else OP_MUL)\n",
+      "new": "        out.append(OP_ADD if node.sem == ADD else OP_ADD)\n",
       "status": "KILLED",
       "runner_exit_code": 1,
       "failed_count": 6,
@@ -322,14 +322,14 @@
       "matched_expected_prefixes": [
         "targets.wasm.section11_base"
       ],
-      "elapsed": 10.14
+      "elapsed": 9.26
     },
     {
       "id": "M11",
       "title": "WGSL target: swap + and * operators",
       "file": "targets/wgsl.py",
-      "old": "    op = \"+\" if e.sem == ADD else \"*\"\n",
-      "new": "    op = \"*\" if e.sem == ADD else \"+\"\n",
+      "old": "            op = \"+\" if item.sem == ADD else \"*\"\n",
+      "new": "            op = \"*\" if item.sem == ADD else \"+\"\n",
       "status": "KILLED",
       "runner_exit_code": 1,
       "failed_count": 8,
@@ -350,14 +350,14 @@
       "matched_expected_prefixes": [
         "targets.wgsl.section11_base"
       ],
-      "elapsed": 10.03
+      "elapsed": 9.32
     },
     {
       "id": "M12",
       "title": "Lean target: swap + and * operators",
       "file": "targets/lean.py",
-      "old": "    op = \"+\" if e.sem == ADD else \"*\"\n",
-      "new": "    op = \"*\" if e.sem == ADD else \"+\"\n",
+      "old": "            op = \"+\" if item.sem == ADD else \"*\"\n",
+      "new": "            op = \"*\" if item.sem == ADD else \"+\"\n",
       "status": "KILLED",
       "runner_exit_code": 1,
       "failed_count": 1,
@@ -371,7 +371,7 @@
       "matched_expected_prefixes": [
         "targets.lean.kernel_eval"
       ],
-      "elapsed": 9.26
+      "elapsed": 8.22
     },
     {
       "id": "M13",
@@ -397,7 +397,7 @@
       "matched_expected_prefixes": [
         "seed.evaluate.section11_base"
       ],
-      "elapsed": 10.31
+      "elapsed": 9.46
     }
   ]
 }
