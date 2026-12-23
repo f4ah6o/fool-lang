@@ -196,3 +196,97 @@ def fool_f (x : BitVec 32) : BitVec 32 :=
   右自己循環・相互循環、共有 DAG の 3 出力生成と実行を検証。`targets/tests/__init__.py` を追加。
 - 最終確認: `.venv/bin/python -m targets.test_targets` → exit 0、34 PASS / 0 FAIL / 0 SKIP
   （ir 11、wasm 6、wgsl 8、lean 8、integration 1）。所要約 10 秒。
+
+## Draft 09 追補（担当 E: Flat IR v2 と GPU 後置命令バイト・Wasm モジュール、2026-12-23）
+
+環境は上記と同じ（`.venv/bin/python`、Node.js v26.15.1、WABT 1.0.42、wgpu 0.33.0 /
+Metal / Apple M4 実 GPU）。以下の数値はこの追補時点の実測であり、過去の 34 件・21 件の
+記録とは分けて扱う。コミットは親（lead）が行う。
+
+### 実行コマンドと結果
+
+```sh
+.venv/bin/python -m targets.tests.test_flat_ir
+# exit 0: Flat IR v2 単体 11 件すべて PASS（GPU 不要）
+
+.venv/bin/python -m targets.test_targets
+# exit 0: 49 PASS / 0 FAIL / 0 SKIP
+#   ir 24, wasm 7, wgsl 8, lean 9, integration 1
+#   Flat IR 分は ir 10 + wasm 1。残りは既存・他担当分。
+
+.venv/bin/python -m targets.test_targets --cpu
+# exit 0: 41 collected（下限 41）、ir 24 / wasm 7 / wgsl 1 / lean 9 全 PASS
+#   wgsl: MISSING（アダプタを探索しない）。GPU 不要経路のみで緑。
+
+.venv/bin/python -m unittest discover -s gpu/compiler/tests -t . -v
+# exit 0: 86 tests OK（既存 60 + 更新 test_wasm_plan 16 + 新規 test_wasm_bytes 10）
+
+.venv/bin/python -m gpu.compiler.wasm_wgsl 'fn f(x:u32)->u32{return 1+x*2}' > /tmp/fool-cpu.wasm
+# exit 0: stderr "cpu-reference module: 55 bytes sha256=..."
+#   出力は targets.wasm.emit_wasm(契約 IR) とバイト一致（CPU 参照経路、GPU 不使用）
+```
+
+### Flat IR v2（`targets/flat_ir.py`、`targets/tests/test_flat_ir.py`）
+
+- 版: `format="fool-flat-ir"`、`version=2`。ノードは `FlatNode(id, kind, sem, type,
+  operands, value, pos)`、関数は `FlatFunction(name, param, nodes, root, start, end)`、
+  モジュールは `FlatModule(version, format, nodes, functions)`。
+- 順序は左→右 DFS 後置順（共有ノードは 1 回）。ID はモジュール `nodes` の添字で、
+  関数境界 `[start, end)` は連続。`lower_function` は決定的で、同じ入力から同じ ID 列を返す。
+- 非再帰往復: `lower_function` / `raise_function`（型付き木、共有保持）/ `raise_ir`（契約 dict）/
+  `lower_module` / `raise_module` / `raise_ir_module` / `flat_to_dict` / `flat_from_dict` /
+  `check_flat_*` / `eval_flat`。既定の再帰上限のまま、左結合 10,000 項（20,001 ノード）、
+  右結合 5,000 項、平衡木 2,048 葉、共有 DAG（13 ノードで 4096*x）を検証。
+- 評価一致: 固定シード乱数 40 式 × 8 入力で
+  `eval_flat(lower_function(ir), x) == eval_ir(ir, x) == 独立計算`。DAG は値表方式の
+  前進スキャンで 1 回だけ計算。加算・乗算は値が可換なので、オペランド順はノード表・
+  オペランド ID・後置順序で検査した。
+- 拒否: 版/形式違い、型・意味 ID 不正、リテラル範囲外、引数番号非 0、前方参照・自己参照、
+  孤児、ID 飛び、境界不整合、非正準のトポロジカル順、逆転位置など。
+- 旧互換経路: `raise_ir(lower_function(ir))` に対する `emit_wasm`・`emit_wgsl`・`emit_lean` が
+  元の `ir` とバイト一致（EXAMPLES + 乱数 40 式）。`targets.run_wasm` で Node 実行結果も一致。
+  共有 DAG の dict は手書き共有リストと同じ出力になる（`check_function` が共有を木へ展開）。
+
+### GPU 上の後置配置・命令バイト・モジュール枠（`gpu/compiler/`）
+
+詳細は `gpu/compiler/README.md`。要約:
+
+- 実 GPU（Metal / Apple M4）で `wasm_place`（前置 IR → 決定的な左→右後置、関数ごと 1 invocation）→
+  `wasm_lower`（後置スロットごとの opcode・即値・命令長）→ `scan_u32`（長さの包含スキャン）→
+  `wasm_offsets`（関数内排他オフセット）→ `wasm_totals`（body 長・グローバル byte base）→
+  `wasm_bytes`（opcode と SLEB/ULEB 継続バイトを実バイト列へ書出し）を実行。
+- CPU は WebGPU ホスト責務（確保・転送・dispatch・読み戻し）と **モジュール枠のみ**:
+  magic/version、type/function/memory/export/code の各セクションと ULEB 長、export 名の
+  ULEB、各関数の locals 宣言 `0x00` と `end` `0x0B` を `wasm_wgsl.assemble_module` が付ける。
+  この分担は `wasm_plan` の `gpu_computed` / `cpu_computed` に明記。
+- 検証（`test_wasm_plan` 16 件 + `test_wasm_bytes` 10 件、実 GPU）:
+  - SLEB の幅境界 19 値で、GPU の命令バイトが `opcode 0x41 + targets.wasm.sleb(...)` と一致。
+    モジュールは単一関数で `targets.wasm.emit_wasm` とバイト一致。
+  - ULEB: CPU 参照 `uleb32`/`sleb32` は u32 全域の境界で `targets.wasm.uleb`/`sleb` と一致。
+    GPU の `local.get` は契約 1.0 が一引数のため引数番号 0（`20 00`）のみ到達可能。
+    複数バイト ULEB の GPU 経路はソースから到達不能で、CPU 参照側で検証した（未到達を明記）。
+  - 順序: `4294967295+x` → `41 7f 20 00 6a`、`x+4294967295` → `20 00 41 7f 6a` のように
+    可換演算子でもオペランド配置でバイト列・モジュールが異なることを検査。`1+x*2` と
+    `(1+x)*2`、`x*2+1` と `1+2*x` も同様。値は等しいが命令列は異なることを明示。
+  - 乱数 18 式で GPU モジュール == `targets.wasm.emit_wasm` == テスト独立の複数関数
+    モジュールビルダ == `wasm_wgsl.reference_module_from_ir`。Node V8 で validate・実行し
+    CPU 独立計算と一致。
+  - 複数関数 6 件（`memory` という関数名を含む場合の `$memory` 回避を含む）で、GPU モジュールが
+    独立ビルダとバイト一致し、全 export を Node で実行して一致。65 関数（64 invocation
+    ワークグループを越える）でも一致し、逆順 invocation 監査で全カーネルの出力が正順と一致。
+  - GPU の後置ノード列は `targets.flat_ir.lower_function` のノード表と一致（決定的後置順の
+    突合）。同一入力の 2 回実行で計画・モジュールが同一。
+  - CPU 参照経路は wgpu/numpy を import できない環境でも動作（import ブロッカーで検証）。
+    `python -m gpu.compiler.wasm_wgsl` は SOURCE / stdin / `--out` でモジュールを再現し、
+    エラー入力では終了 1。
+
+### 未達・限界（成功と読み替えない）
+
+- モジュールのセクション枠・locals・`end`・export 名は GPU ではなく CPU が付ける。
+  完全な GPU モジュール生成（セクション ULEB 長まで GPU）は未実装。
+- ソフトウェア GPU アダプタ（Lavapipe 等）は環境に列挙されず未実行。実 GPU は Metal / Apple M4 のみ。
+  GPU 不在時の CPU 参照経路と再現ランナーは上記のとおり完成・検証済み。
+- 加算・乗算は値が可換なので、順序検査は構造・バイト列・モジュール差分で行った。
+  契約 1.0 に非可換演算子（減算など）は無いため、非可換演算子の値による順序検査は対象外。
+- GPU の ULEB 継続バイトは引数番号 0 のみ到達可能（複数バイトは CPU 参照で検証）。
+- `wasmtime` 等 Node 以外の実行、速度測定は未実施。

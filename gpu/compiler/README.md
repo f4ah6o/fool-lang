@@ -17,7 +17,9 @@ result = analyze(source, rules)   # {"tokens": ..., "ir": ..., "diagnostics": ..
 - `rules` は `seed.api.load_rules()` が返す `{"ops": [...], "types": [...]}` をそのまま渡す。エンジンは規則ごとにキャッシュされる。
 - `analyze` の戻り値は契約 1.0 の 3 キーだけ。`tokens` は `[種別,開始,終了]`（UTF-8 バイト半開区間）、`ir` は宣言順の関数配列、`diagnostics` は `{code,severity,start,end,args}` の整列済み配列。エラーがある文書は `ir: []`。
 - `analyze_detailed(source, rules, *, reverse_functions=False)` は同じ 3 キーに加え `details` としてトークンごとの括弧深さ、AST ノードの親リンク（ノード添字・親添字・演算子トークン位置）、関数ごとの領域と前置順 IR 列、dispatch 数、アダプタ情報を返す。試験・監査用。
-- `wasm_plan(source, rules, *, reverse_functions=False)` は GPU の正規化 IR から Wasm 命令の opcode・即値・命令長と、関数内の排他的開始オフセット・body 合計を GPU で求める実験 API。モジュールのバイト列はまだ出力しない（下記「GPU 上の Wasm 命令長・排他オフセット」）。
+- `wasm_plan(source, rules, *, reverse_functions=False)` は GPU の正規化 IR から決定的な後置順・命令長・排他オフセット・body 合計・**実際の命令バイト列**を GPU で求め、CPU がモジュール枠を付けた完全な Wasm 1.0 モジュールを返す（下記「GPU 上の Wasm 後置配置・命令バイト・モジュール枠」）。
+- `wasm_module(source, rules, *, reverse_functions=False)` は `wasm_plan` が `status="ok"` のときのモジュール `bytes` を返す。それ以外は `ValueError`。
+- CPU 参照経路（GPU 不要）: `gpu.compiler.wasm_wgsl.reference_module(source, rules=None)` が CPU フロントエンドと参照エンコーダでモジュールを生成する。再現ランナーは `python -m gpu.compiler.wasm_wgsl [--out FILE] [--rules FILE] [SOURCE]`（SOURCE 省略時は stdin）。`gpu.compiler` の import は wgpu/numpy が無くても成功し、GPU API 呼出し時だけ `GPUUnavailableError` になる。
 - `adapter_summary()` は規則表を持たずアダプタ情報だけを返す。
 - アダプタ／デバイスが得られない場合は `GPUUnavailableError`。
 
@@ -105,17 +107,19 @@ CPU は字句解析、優先順位判断、構文木構築、親探索、型判�
 基点はリポジトリ直下。
 
 ```bash
-.venv/bin/python -m unittest discover -s gpu/compiler/tests -t . -v    # 担当Cの試験
+.venv/bin/python -m unittest discover -s gpu/compiler/tests -t . -v    # GPU コンパイラ試験（実 GPU）
 .venv/bin/python qa/run_conformance.py --suite gpu                      # 独立QAのGPUスイート
 .venv/bin/python -m gpu.compiler.measure                                # 計測（full）
+.venv/bin/python -m gpu.compiler.wasm_wgsl 'fn f(x:u32)->u32{return 1+x*2}' > /tmp/f.wasm  # GPU 不要の CPU 参照ランナー
 ```
 
-- GPU コンパイラ試験: **76 tests OK**（既存 60 件に Wasm plan 16 件を追加。契約例 19、堅牢性・逆順など、独立 CPU オラクルとのランダム差分、CPU フロントエンド結合比較）。内訳ファイル:
+- GPU コンパイラ試験: **86 tests OK**（既存 60 件 + 更新 `test_wasm_plan` 16 件 + 新規 `test_wasm_bytes` 10 件。契約例 19、堅牢性・逆順など、独立 CPU オラクルとのランダム差分、CPU フロントエンド結合比較）。内訳ファイル:
   - `tests/test_contract.py`: 契約例のトークン・IR・診断、指定範囲、演算子表反転・右結合・意味 ID 入替え、u32 境界、親リンクと深さ。
   - `tests/test_robustness.py`: 空文書、長さ 31〜1025 の非 2 冪・ワークグループ境界、300 項左結合、16〜1024 重括弧、不正括弧、連続演算子、数値範囲、未定義名、重複名、規則表駆動、複数関数の宣言順配置・置換・逆順監査。
   - `tests/test_differential.py`: 独立オラクル（優先順位クライム法の Python 実装）と GPU（WGSL の shunting-yard）を、5 種類の規則表で 300 のランダム単一関数、60 のランダム複数関数、長大式で比較。トークン、IR、診断、深さ、親位置すべて一致。
   - `tests/test_frontend_compare.py`: 実 `frontend.analyze` との一致比較。frontend 未整備ならスキップ。
-  - `tests/test_wasm_plan.py`: GPU の Wasm 命令長・排他オフセット 16 件（SLEB/ULEB 境界、引数、加算・乗算、規則入替え、複数関数、reverse、ワークグループ境界、16,384 項、空・エラー・未対応）。
+  - `tests/test_wasm_plan.py`: GPU の後置配置・命令長・排他オフセット・命令バイト・モジュール 16 件（SLEB/ULEB 境界、引数、加算・乗算、規則入替え、複数関数、reverse、ワークグループ境界、16,384 項、空・エラー・未対応）。独立参照は `targets.wasm` の LEB エンコーダと CPU フロントエンド IR。
+  - `tests/test_wasm_bytes.py`: 命令バイト・モジュールの実 GPU 試験 10 件（SLEB 全幅境界のバイトと Node 実行、ULEB 参照境界と GPU index 0、非可換レイアウトの完全バイト列、規則入替え、乱数 18 式の CPU モジュール一致、複数関数・`memory` 名・65 関数のワークグループ越えと Node 実行、reverse、`targets.flat_ir` との後置順一致、CPU/GPU 分担の申告、CPU 参照ランナーと wgpu/numpy ブロック下での import）。
 - 独立 QA: `qa/run_conformance.py --suite gpu` → **PASS=16 FAIL=0 UNAVAILABLE=0 exit=0**（`gpu.analyze.matches_cpu` と `gpu.analyze.multi_function_reversed_order` を含む。最終実行時）。
 - 試験の期待値は実装から生成しない。契約例は手書き固定、ランダム有効文書は独立オラクル、CPU 比較は別実装 `frontend` をそのまま使う。
 
@@ -155,26 +159,67 @@ CPU は字句解析、優先順位判断、構文木構築、親探索、型判�
 
 - `__init__.py`: 公開 API。
 - `wgsl.py`: 全 WGSL 計算シェーダ（字句、スキャン、配置、深さ、parse、emit_ir、typecheck）と逆順変種の生成。
-- `wasm_wgsl.py`: Wasm lower・命令長・排他オフセット・body 合計を求める WGSL カーネルと LEB 長ヘルパ（逆順変種付き）。
+- `wasm_wgsl.py`: Wasm 後置配置・lower・命令長・排他オフセット・body 合計/byte base・命令バイト書出しの WGSL カーネルと LEB 長ヘルパ（逆順変種付き）、および GPU 不要の CPU 参照エンコーダ・モジュール枠・再現ランナー。
 - `engine.py`: wgpu デバイス／パイプライン、ホスト側バッファ管理・dispatch・読み戻し・IR 符号化・診断整列・詳細 API。
 - `measure.py`: 計測ランナー（`seed.api.load_rules()` 使用、逆順監査付き）。
 - `results/measurements.json`, `results/measurements.md`: 生データと集計。
 - `tests/`: 上記試験と独立オラクル `oracle.py`。
 
-## GPU 上の Wasm 命令長・排他オフセット
+## GPU 上の Wasm 後置配置・命令バイト・モジュール枠
 
-`wasm_plan` は既存の GPU phase2 が作った正規化 IR 配列（`ir_nodes`、`f_result`、`f_start`、`f_end`）を直接読み、CPU の入れ子 IR を入力にしない。追加カーネルは `wasm_lower`、`wasm_offsets`、`wasm_totals` の 3 本で、それぞれ逆順変種を持つ。
+`wasm_plan` は既存の GPU phase2 が作った正規化 IR 配列（`ir_nodes` は前置順、`f_result`、`f_start`）を直接読み、CPU の入れ子 IR を入力にしない。追加カーネルは次の 6 本で、すべて逆順 invocation 変種を持つ。1 つの compute pass に次の順で dispatch する（各段の間は WebGPU の dispatch 順序で同期）。
 
-- `wasm_lower`: IR ノードを `i32.const`（0x41 + u32 を i32 とみなした SLEB128）、`local.get`（0x20 + ULEB128 引数番号）、`i32.add`（0x6A）、`i32.mul`（0x6C）に lower し、命令長を計算する。`4294967295` は i32 の `-1` として 1 バイト `7f` になる。規則表の意味 ID は `OPCODE_TABLE` を参照し、未対応の意味 ID や型は `unsupported` として停止する。
-- `wasm_offsets`: 既存の GPU Hillis–Steele スキャンを再利用し、関数ごとの `body_size` と、前置順 IR 列に対する排他的開始オフセットを計算する。
-- `wasm_totals`: 関数ごとの body 合計を求め、全体の `total_bytes` はスキャン最終要素から読み戻す。
-- 戻り値は `{status, functions, total_bytes, unsupported, dispatches, adapter, lowering_order: "prefix-ir", bytes_emitted: false, module_framed: false, reverse_functions}`。`status` は `ok` / `empty` / `rejected` / `unsupported`。エラー文書ではカーネルを発行しない。
+| 順 | カーネル | invocation | 内容 |
+|---:|---|---|---|
+| 1 | `wasm_place` | 関数ごと 1 | 前置 IR から部分木サイズを右から左へ計算し、明示スタックで左→右の後置順に `post_nodes` を書く。`slot_rank`（前置→後置）と `post_slot`（後置→前置）も書く。最大スタックは 2n-1 でホストは 2T 確保。 |
+| 2 | `wasm_lower` | 後置スロットごと 1 | 後置ノードを `i32.const`（0x41 + u32 を i32 とみなした SLEB128）、`local.get`（0x20 + ULEB128 引数番号）、`i32.add`（0x6A）、`i32.mul`（0x6C）に lower し、opcode・即値・命令長を書く。意味 ID はホストが渡す `OPCODE_TABLE` を参照し、未対応は `state=2`。 |
+| 3 | `scan_u32_<off>` | T スロット | 既存の Hillis–Steele 包含スキャンで命令長の全体プレフィクス和を求める（`ceil(log2 T)` 段）。 |
+| 4 | `wasm_offsets` | T スロット | 後置スロットの関数内排他オフセット = `scan[i] - lengths[i] - (scan[base] - lengths[base])`。後置順なのでこれが最終 Wasm code body 内の命令開始位置になる。 |
+| 5 | `wasm_totals` | 関数ごと 1 | `totals[f]` = 関数の式バイト長、`bases[f]` = その関数の先頭命令のグローバル byte base（全スロットの排他プレフィクス和）。 |
+| 6 | `wasm_bytes` | T スロット | 各後置スロットの実命令バイトを `bytes` バッファのグローバル排他オフセットへ書く。`i32.const` は 0x41 + SLEB128 の継続バイト、`local.get` は 0x20 + ULEB128 の継続バイト、加算・乗算は 1 バイト。`bytes` は u32 配列で 1 要素 1 バイト（0..255）。 |
 
-**未実装（成功と読み替えない）**: 現在の GPU IR は根→左→右の前置順であり、Wasm のスタック機械が要求する左→右→opcode の後置順ではない。したがって `body_size` と `total_bytes` は参照の式バイト長と一致するが、オフセットは前置 IR 上の排他的開始位置であり、最終的な Wasm code body 内のバイト位置ではない。命令バイト出力、LEB 継続ビットのパック、`end`、locals 宣言、モジュール header と各セクション（type/func/memory/export/code）、セクション長・名前 ULEB は CPU 参照実装 `targets/wasm.py` のみが行う。GPU での後置配置・バイト出力・Node V8 実行一致は次の最小工程として未達である。
+戻り値の主なキー:
+
+- `status`: `ok` / `empty` / `rejected` / `unsupported`。`rejected` は診断ありでカーネルを発行しない。`unsupported` は意味 ID・型が契約部分集合外（`unsupported` に `{function, rank, prefix_slot, state}`）。
+- `lowering_order: "postorder"`、`order: "left-right-root"`。
+- `functions[f]`: `name`, `param`, `region`, `body_size`（式バイト長）, `byte_base`（グローバル開始バイト）, `postorder_slots`（後置順の前置スロット列）, `instructions`。各命令は `{opcode, imm, length, offset, state, prefix_slot, bytes}`（`offset` は関数内排他開始、`bytes` は GPU が書いた実バイト列）。
+- `total_bytes`（全関数の式バイト合計）、`unsupported`、`dispatches`、`adapter`。
+- `bytes_emitted: true` / `module_framed: true`（`status="ok"` のとき）、`module`（完全な Wasm 1.0 バイナリ `bytes`）、`module_size`、`module_sha256`。
+- `gpu_computed` / `cpu_computed`: 後置配置・lower・スキャン・オフセット・合計・命令バイトが GPU、バッファ確保/転送/dispatch/読み戻しとモジュール枠が CPU であることを明示。
+
+### CPU が付けるモジュール枠（`wasm_wgsl.assemble_module`）
+
+GPU が書いたのは**式の命令バイト列**だけである。次は CPU が読み戻し後に付ける。
+
+- magic `\0asm` と version `01 00 00 00`
+- type section（`(i32)->(i32)` を全関数で共有）、function section（全関数 type index 0）、memory section（1 ページ）
+- export section（宣言順の関数 export と `memory`。`memory` という名前の関数がある場合は `$memory`）、export 名の ULEB 長
+- code section の各関数 body 長 ULEB、locals 宣言 `0x00`、`end` opcode `0x0B`、セクション長 ULEB
+
+単一関数では `targets.wasm.emit_wasm` とバイト単位で一致する。複数関数はテスト側の独立ビルダ（`targets.wasm` の LEB エンコーダと自前のセクション枠）と一致を検査する。完全な GPU モジュール生成（セクション ULEB 長まで GPU）は未実装である。
+
+### CPU 参照経路と再現ランナー（GPU 不要）
+
+`gpu/compiler/wasm_wgsl.py` の後半は wgpu/numpy を import しない純 Python の参照実装である。
+
+- `uleb32` / `sleb32` / `encode_instruction`: `targets.wasm.uleb` / `sleb` と同じ LEB 規則。
+- `reference_instructions(body)` / `reference_expr_bytes(body)`: 契約 IR の式を反復的に左→右後置へ lower し、命令バイト列にする（共有は旧経路と同じく出現ごとに展開）。
+- `assemble_module(functions)`: 上記のモジュール枠を CPU で付ける。GPU 経路と共通の枠実装。
+- `reference_module_from_ir(functions)` / `reference_module(source, rules=None)`: 契約 IR／fool ソースから完全なモジュールバイト列を生成。ソース経路は CPU フロントエンド `frontend.analyze` を使い、エラー診断があれば `ValueError`。
+- `python -m gpu.compiler.wasm_wgsl SOURCE`（または stdin）はモジュールを stdout へ、`--out FILE` でファイルへ書く。要約は stderr。エラー入力は終了 1。`gpu/compiler/__init__.py` はエンジン import を try/except で包み、wgpu/numpy が無くても `gpu.compiler.wasm_wgsl` を import できる（GPU API は `GPUUnavailableError`）。
+
+### 検証（実 GPU、Metal / Apple M4）
+
+- `test_wasm_plan` 16 件: SLEB 19 境界値の命令長・オフセット・バイトと `targets.wasm` 一致、引数 `20 00`、式 10 種、規則入替え（`*`→semantic 1→0x6A）、複数関数のオフセット再開と byte base、reverse、T が 64 倍数付近の余剰 invocation、16,384 項の左結合（閉形式 3n-1 バイト）・平衡木（`targets.wasm` 一致）、空・診断あり・未対応。
+- `test_wasm_bytes` 10 件: GPU の実バイト列と Node/V8 実行、ULEB 参照境界、非可換レイアウトの完全バイト列（`4294967295+x` = `41 7f 20 00 6a` 対 `x+4294967295` = `20 00 41 7f 6a` 等）、乱数 18 式の CPU モジュール一致、複数関数 6 件と `memory` 名、65 関数（64 invocation 越え）のモジュール一致・Node 実行・reverse、`targets.flat_ir` の後置ノード表との一致、CPU/GPU 分担の申告、CPU 参照ランナーと wgpu/numpy ブロック下での import。
+- 期待値は GPU 実装から生成しない。LEB・単一関数モジュールは `targets.wasm`、複数関数はテスト独立ビルダ、IR は CPU フロントエンド、実行結果は CPU 独立計算。`test_wasm_bytes` の乱数・複数関数・65 関数はすべて Node の `WebAssembly.validate` と実行を通す。
 
 ## 未実行・残課題
 
-- ソフトウェアアダプタ実行は未実行（環境に列挙なし）。実 GPU 実行のみ確認。
+- Wasm モジュールのセクション枠・locals・`end`・export 名は CPU が付ける（`gpu_computed` / `cpu_computed` に明示）。完全な GPU モジュール生成は未実装。
+- 加算・乗算は値が可換なので、オペランド順は後置スロット列・完全バイト列・モジュール差分で検査した。契約 1.0 に非可換演算子が無いため、非可換演算子の値による順序検査は対象外。
+- GPU の ULEB 継続バイトは契約 1.0 が一引数のため引数番号 0（1 バイト）のみ到達可能。複数バイト ULEB は CPU 参照 `uleb32` / `encode_instruction` で `targets.wasm.uleb` と境界一致を検査。
+- GPU 不在時の CPU 参照経路と再現ランナーは完成・検証済み（wgpu/numpy ブロック下で import・実行を確認）。ソフトウェアアダプタ実行は未実行（環境に列挙なし）。実 GPU 実行のみ確認。
 - コメント保持・コメントスキップ、非 ASCII 識別子、bool 型演算子、可変長引数は GPU 経路の対象外。
 - 複数エラー回復（同一関数内の複数構文エラー、余剰 `}` の追加診断、欠損 `}` 後の次関数回復）は CPU と完全一致しない。単一エラーと合意済み連続演算子の列は一致。
 - GPU ハードウェアタイムスタンプによるカーネル別時間、ソフトウェアアダプタとの比較、CPU 実装との速度比較は未実施。速度向上は主張しない。

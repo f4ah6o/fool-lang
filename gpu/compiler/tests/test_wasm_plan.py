@@ -1,11 +1,16 @@
-"""Tests for the GPU Wasm instruction plan (minimal slice).
+"""Tests for the GPU Wasm plan: deterministic postorder, lengths, bytes, modules.
 
-The GPU computes opcode/imm/length per normalized prefix-IR node and the
-exclusive offsets / body totals.  Expected values come from an independent CPU
-reference built from ``targets.wasm`` (``uleb``, ``sleb``, ``emit_wasm``) and
-the CPU contract frontend's IR; no expected value is derived from the GPU
-implementation.  Large flat expressions are checked against closed-form
-lengths that follow from the reference LEB rules.
+The GPU computes the postorder placement, opcode/imm/length per postorder
+slot, the exclusive byte offsets, function body sizes / global byte bases and
+the actual instruction bytes (opcode + SLEB/ULEB continuation bytes).  The
+host only copies the GPU byte stream and frames the module (sections, export
+names, locals ``0x00``, ``end``).
+
+Expected values come from an independent CPU reference built from
+``targets.wasm`` (``uleb``, ``sleb``, ``emit_wasm``) and the CPU contract
+frontend's IR; no expected value is derived from the GPU implementation.
+Large flat expressions are checked against closed-form lengths and byte
+layouts that follow from the reference LEB rules.
 """
 
 import unittest
@@ -61,35 +66,49 @@ def _code_body(module: bytes) -> bytes:
 
 
 def _reference_plan_from_ir(fn_ir: dict):
-    """Independent prefix-order plan derived from targets.wasm LEB encoders.
+    """Independent postorder plan derived from targets.wasm LEB encoders.
 
-    The GPU IR is prefix order, so this walks the contract IR iteratively as
-    root, left subtree, right subtree.  Offsets are exclusive prefix sums of
-    the instruction lengths in that same order.
+    The GPU IR is prefix order (root, left, right).  The reference first
+    numbers the prefix slots, then emits a left-to-right postorder stream:
+    operands before their operator.  Each instruction also carries its
+    expected opcode byte + immediate bytes.  Sharing in the nested list is
+    expanded per occurrence, matching targets.wasm._emit_expr.
     """
-    out = []
-    offset = 0
+    prefix_index: dict[int, int] = {}
+    preorder = []
     stack = [fn_ir["body"]]
     while stack:
         e = stack.pop()
+        prefix_index[id(e)] = len(preorder)
+        preorder.append(e)
+        if not (isinstance(e, list) and e and isinstance(e[0], str)):
+            stack.append(e[3])
+            stack.append(e[2])
+    # Explicit postorder with an expanded marker: operands before operator.
+    out = []
+    offset = 0
+    stack = [(fn_ir["body"], False)]
+    while stack:
+        e, expanded = stack.pop()
         if isinstance(e, list) and e and isinstance(e[0], str):
             if e[0] == "lit":
                 value = e[2]
                 enc = sleb(value if value < 2 ** 31 else value - 2 ** 32)
-                opcode, imm, length = I32_CONST, value, 1 + len(enc)
-            elif e[0] == "arg":
+                opcode, imm, length, data = I32_CONST, value, 1 + len(enc), bytes([I32_CONST]) + enc
+            else:
                 index = e[2]
                 enc = uleb(index)
-                opcode, imm, length = LOCAL_GET, index, 1 + len(enc)
-            else:  # pragma: no cover - contract IR only has lit/arg/op
-                raise AssertionError(e)
+                opcode, imm, length, data = LOCAL_GET, index, 1 + len(enc), bytes([LOCAL_GET]) + enc
         else:
             sem = e[0]
             assert sem in (1, 2), sem
-            opcode, imm, length = (OP_ADD if sem == 1 else OP_MUL), 0, 1
-            # Prefix order visits the left subtree before the right one.
-            stack.append(e[3])
-            stack.append(e[2])
+            if not expanded:
+                stack.append((e, True))
+                stack.append((e[3], False))
+                stack.append((e[2], False))
+                continue
+            opcode = OP_ADD if sem == 1 else OP_MUL
+            imm, length, data = 0, 1, bytes([opcode])
         out.append(
             {
                 "opcode": opcode,
@@ -97,6 +116,8 @@ def _reference_plan_from_ir(fn_ir: dict):
                 "length": length,
                 "offset": offset,
                 "state": STATE_LOWERED,
+                "prefix_slot": prefix_index[id(e)],
+                "bytes": data,
             }
         )
         offset += length
@@ -112,52 +133,96 @@ class WasmPlanAssertions(unittest.TestCase):
         self.assertEqual(errors, [], src[:80])
         plan = wasm_plan(src, rules)
         self.assertEqual(plan["status"], "ok", src[:80])
-        self.assertIs(plan["bytes_emitted"], False)
-        self.assertIs(plan["module_framed"], False)
-        self.assertEqual(plan["lowering_order"], "prefix-ir")
+        self.assertIs(plan["bytes_emitted"], True)
+        self.assertIs(plan["module_framed"], True)
+        self.assertEqual(plan["lowering_order"], "postorder")
+        self.assertEqual(plan["order"], "left-right-root")
         self.assertEqual(len(plan["functions"]), len(cpu["ir"]), src[:80])
         total = 0
+        byte_base = 0
+        expr_bytes = bytearray()
         for got_fn, ref_fn in zip(plan["functions"], cpu["ir"]):
             self.assertEqual(got_fn["name"], ref_fn["name"])
             self.assertEqual(got_fn["param"], ref_fn["param"])
             expected, body_size = _reference_plan_from_ir(ref_fn)
             got = [
-                {k: ins[k] for k in ("opcode", "imm", "length", "offset", "state")}
+                {k: ins[k] for k in ("opcode", "imm", "length", "offset", "state", "prefix_slot", "bytes")}
                 for ins in got_fn["instructions"]
             ]
             self.assertEqual(got, expected, src[:80])
             self.assertEqual(got_fn["body_size"], body_size, src[:80])
-            # Independent check through the real CPU Wasm module emitter.
-            body = _code_body(emit_wasm(ref_fn))
-            self.assertEqual(body[0], 0)  # locals declaration uleb(0)
-            self.assertEqual(body[-1], OP_END)
-            self.assertEqual(len(body) - 2, body_size, src[:80])
+            self.assertEqual(got_fn["byte_base"], byte_base, src[:80])
+            self.assertEqual(got_fn["postorder_slots"], [ins["prefix_slot"] for ins in expected], src[:80])
+            # The per-instruction GPU bytes concatenate to the function's
+            # expression bytes, and offsets are contiguous in postorder.
+            running = 0
+            joined = bytearray()
+            for ins in got_fn["instructions"]:
+                self.assertEqual(ins["offset"], running)
+                self.assertEqual(len(ins["bytes"]), ins["length"])
+                joined += ins["bytes"]
+                running += ins["length"]
+            self.assertEqual(bytes(joined), b"".join(e["bytes"] for e in expected))
+            self.assertEqual(running, body_size)
+            expr_bytes += joined
+            byte_base += body_size
             total += body_size
         self.assertEqual(plan["total_bytes"], total, src[:80])
         self.assertEqual(plan["unsupported"], [])
+        self.assertEqual(len(plan["module"]), plan["module_size"])
+        self.assertIsInstance(plan["module"], bytes)
+        # Independent check through the real CPU Wasm module emitter for one
+        # function; multi-function module framing is checked in test_wasm_bytes.
+        if len(cpu["ir"]) == 1:
+            body = _code_body(emit_wasm(cpu["ir"][0]))
+            self.assertEqual(body[0], 0)  # locals declaration uleb(0)
+            self.assertEqual(body[-1], OP_END)
+            self.assertEqual(body[1:-1], bytes(expr_bytes), src[:80])
+            self.assertEqual(plan["module"], emit_wasm(cpu["ir"][0]), src[:80])
         return plan
 
     def assertFlatPlusPlan(self, plan, n: int):
-        ins = plan["functions"][0]["instructions"]
+        """Closed-form postorder bytes of the left-deep sum of n ones.
+
+        Postorder of ``((1+1)+1)+...``: literal 1, literal 1, add, then for
+        every further term a literal 1 followed by an add.  Each literal is
+        ``41 01`` (2 bytes), each add is ``6a`` (1 byte); total 3n - 1.
+        """
+        fn0 = plan["functions"][0]
+        ins = fn0["instructions"]
         self.assertEqual(len(ins), 2 * n - 1)
-        for i in range(n - 1):
-            self.assertEqual(
-                ins[i],
-                {"opcode": OP_ADD, "imm": 0, "length": 1, "offset": i, "state": STATE_LOWERED},
-            )
-        for j in range(n):
-            self.assertEqual(
-                ins[n - 1 + j],
-                {
-                    "opcode": I32_CONST,
-                    "imm": 1,
-                    "length": 2,
-                    "offset": (n - 1) + 2 * j,
-                    "state": STATE_LOWERED,
-                },
-            )
-        self.assertEqual(plan["functions"][0]["body_size"], 3 * n - 1)
+        expected = []
+
+        def add_lit(offset):
+            expected.append({"opcode": I32_CONST, "imm": 1, "length": 2, "offset": offset,
+                             "state": STATE_LOWERED, "bytes": b"\x41\x01"})
+
+        def add_op(offset):
+            expected.append({"opcode": OP_ADD, "imm": 0, "length": 1, "offset": offset,
+                             "state": STATE_LOWERED, "bytes": b"\x6a"})
+
+        if n == 1:
+            add_lit(0)
+        else:
+            add_lit(0)
+            add_lit(2)
+            add_op(4)
+            pos = 5
+            for _ in range(n - 2):
+                add_lit(pos)
+                pos += 2
+                add_op(pos)
+                pos += 1
+        got = [{k: i[k] for k in ("opcode", "imm", "length", "offset", "state", "bytes")} for i in ins]
+        self.assertEqual(got, expected)
+        self.assertEqual(fn0["body_size"], 3 * n - 1)
         self.assertEqual(plan["total_bytes"], 3 * n - 1)
+        self.assertEqual(plan["functions"][0]["byte_base"], 0)
+        self.assertEqual(fn0["postorder_slots"][-1], 0)  # root prefix slot is last
+        # The framed module ends with the GPU expression bytes + end opcode.
+        expr = b"".join(i["bytes"] for i in ins)
+        self.assertEqual(len(expr), 3 * n - 1)
+        self.assertTrue(plan["module"].endswith(b"\x00" + expr + b"\x0b"))
 
 
 class TestWasmLiteralLengths(WasmPlanAssertions):
@@ -186,6 +251,8 @@ class TestWasmLiteralLengths(WasmPlanAssertions):
                             "length": 1 + len(encoded),
                             "offset": 0,
                             "state": STATE_LOWERED,
+                            "prefix_slot": 0,
+                            "bytes": bytes([I32_CONST]) + encoded,
                         }
                     ],
                 )
@@ -195,6 +262,7 @@ class TestWasmLiteralLengths(WasmPlanAssertions):
                 ref = [{"name": "f", "param": "x", "body": lit(v)}]
                 body = _code_body(emit_wasm(ref[0]))
                 self.assertEqual(bytes(body[1:-1]), bytes([I32_CONST]) + encoded)
+                self.assertEqual(plan["module"], emit_wasm(ref[0]))
 
     def test_W02_parameter_reference_local_get_uleb(self):
         plan = wasm_plan(fn("x"), RULES)
@@ -208,6 +276,8 @@ class TestWasmLiteralLengths(WasmPlanAssertions):
                     "length": 1 + len(uleb(0)),
                     "offset": 0,
                     "state": STATE_LOWERED,
+                    "prefix_slot": 0,
+                    "bytes": bytes([LOCAL_GET]) + uleb(0),
                 }
             ],
         )
@@ -216,6 +286,7 @@ class TestWasmLiteralLengths(WasmPlanAssertions):
         # index reachable from source; targets.wasm agrees on its encoding.
         body = _code_body(emit_wasm({"name": "f", "param": "x", "body": arg(0)}))
         self.assertEqual(bytes(body[1:-1]), bytes([LOCAL_GET]) + uleb(0))
+        self.assertEqual(plan["module"], emit_wasm({"name": "f", "param": "x", "body": arg(0)}))
 
 
 class TestWasmExpressions(WasmPlanAssertions):
@@ -238,20 +309,24 @@ class TestWasmExpressions(WasmPlanAssertions):
     def test_W04_rules_drive_semantic_to_opcode_lowering(self):
         # RULES_SWAPPED assigns '*' -> semantic 1 (add) and '+' -> semantic 2
         # (mul).  The GPU must follow semantic IDs, not the source symbols.
+        # Instruction streams are in postorder: operands first, operator last.
         add_semantic = wasm_plan(fn("x*2"), RULES_SWAPPED)
         self.assertEqual(
             [i["opcode"] for i in add_semantic["functions"][0]["instructions"]],
-            [OP_ADD, LOCAL_GET, I32_CONST],
+            [LOCAL_GET, I32_CONST, OP_ADD],
         )
         mul_semantic = wasm_plan(fn("x+2"), RULES_SWAPPED)
         self.assertEqual(
             [i["opcode"] for i in mul_semantic["functions"][0]["instructions"]],
-            [OP_MUL, LOCAL_GET, I32_CONST],
+            [LOCAL_GET, I32_CONST, OP_MUL],
         )
         # Independent reference: hand-built contract IR with the same semantics.
         ref = {"name": "f", "param": "x", "body": [1, 1, arg(0), lit(2)]}
         self.assertEqual(_code_body(emit_wasm(ref))[1:-1], bytes([LOCAL_GET, 0, I32_CONST, 2, OP_ADD]))
         self.assertEqual(add_semantic["total_bytes"], 5)
+        self.assertEqual(add_semantic["module"], emit_wasm(ref))
+        ref_mul = {"name": "f", "param": "x", "body": [2, 1, arg(0), lit(2)]}
+        self.assertEqual(mul_semantic["module"], emit_wasm(ref_mul))
 
     def test_W05_multi_function_offsets_restart_per_function(self):
         src = " ".join(
@@ -274,6 +349,7 @@ class TestWasmExpressions(WasmPlanAssertions):
                 self.assertEqual(ins["offset"], running, f["name"])
                 running += ins["length"]
         self.assertEqual(plan["total_bytes"], sum(f["body_size"] for f in plan["functions"]))
+        self.assertEqual([f["byte_base"] for f in plan["functions"]], [0, 8, 10, 21, 23])
 
     def test_W06_reverse_invocation_mapping_is_order_independent(self):
         src = " ".join(
@@ -288,14 +364,18 @@ class TestWasmExpressions(WasmPlanAssertions):
         rev = wasm_plan(src, RULES, reverse_functions=True)
         self.assertEqual(fwd["status"], "ok")
         self.assertEqual(rev["status"], "ok")
-        for key in ("functions", "total_bytes", "unsupported", "lowering_order"):
+        for key in (
+            "functions", "total_bytes", "unsupported", "lowering_order", "order",
+            "bytes_emitted", "module_framed", "module", "module_size", "module_sha256",
+            "gpu_computed", "cpu_computed",
+        ):
             self.assertEqual(rev[key], fwd[key], key)
         self.assertIs(fwd["reverse_functions"], False)
         self.assertIs(rev["reverse_functions"], True)
         engine = get_engine(RULES)
         for key in (
-            "wasm_lower", "wasm_offsets", "wasm_totals",
-            "wasm_lower_rev", "wasm_offsets_rev", "wasm_totals_rev",
+            "wasm_place", "wasm_lower", "wasm_offsets", "wasm_totals", "wasm_bytes",
+            "wasm_place_rev", "wasm_lower_rev", "wasm_offsets_rev", "wasm_totals_rev", "wasm_bytes_rev",
         ):
             self.assertIn(key, engine._pipelines)
         self.assertPlanMatchesReference(src)
@@ -310,9 +390,11 @@ class TestWasmLargeAndBoundaries(WasmPlanAssertions):
                 self.assertEqual(plan["status"], "ok")
                 self.assertEqual(plan["functions"][0]["region"][1], 2 * n + 11)
                 self.assertFlatPlusPlan(plan, n)
-                # The stage dispatches lower + scan steps + offsets + totals.
+                # The stage dispatches place + lower + scan steps + offsets +
+                # totals + bytes.  Surplus invocations past T and F write
+                # nothing; the byte stream contains exactly total_bytes bytes.
                 steps = (n * 2 + 10).bit_length()  # ceil(log2(T)) for T>1
-                self.assertEqual(plan["dispatches"], 3 + steps)
+                self.assertEqual(plan["dispatches"], 5 + steps)
 
     def test_W08_multifunction_token_count_exact_multiple_of_workgroup(self):
         # 13 tokens + (12 + 39 expression tokens) = 64, then 13 + (12 + 103) = 128.
@@ -339,6 +421,7 @@ class TestWasmLargeAndBoundaries(WasmPlanAssertions):
                     got = wasm_plan(src, RULES)
                     self.assertEqual(got["functions"], expected["functions"])
                     self.assertEqual(got["total_bytes"], expected["total_bytes"])
+                    self.assertEqual(got["module"], expected["module"])
 
     def test_W10_flat_16384_terms_matches_closed_form(self):
         n = 16384
@@ -362,7 +445,7 @@ class TestWasmLargeAndBoundaries(WasmPlanAssertions):
 
     def test_W12_flat_257_terms_matches_targets_wasm(self):
         # Small enough for targets.wasm's recursive emitter; confirms the
-        # closed form used for the 16384-term flat case.
+        # closed form used by the 16384-term flat case.
         n = 257
         src = fn("+".join(["1"] * n))
         plan = self.assertPlanMatchesReference(src)
@@ -380,6 +463,9 @@ class TestWasmNonLowerableInputs(WasmPlanAssertions):
                 self.assertEqual(plan["dispatches"], 0)
                 self.assertIs(plan["bytes_emitted"], False)
                 self.assertIs(plan["module_framed"], False)
+                self.assertIsNone(plan["module"])
+                self.assertEqual(plan["module_size"], 0)
+                self.assertEqual(plan["lowering_order"], "postorder")
                 rev = wasm_plan(src, RULES, reverse_functions=True)
                 self.assertEqual(rev["status"], "empty")
                 self.assertEqual(rev["functions"], [])
@@ -403,6 +489,9 @@ class TestWasmNonLowerableInputs(WasmPlanAssertions):
                 self.assertEqual(plan["total_bytes"], 0)
                 self.assertEqual(plan["dispatches"], 0)
                 self.assertEqual(plan["diagnostics"], expected["diagnostics"])
+                self.assertIs(plan["bytes_emitted"], False)
+                self.assertIs(plan["module_framed"], False)
+                self.assertIsNone(plan["module"])
                 self.assertIn("reason", plan)
                 rev = wasm_plan(src, RULES, reverse_functions=True)
                 self.assertEqual(rev["status"], "rejected")
@@ -418,11 +507,18 @@ class TestWasmNonLowerableInputs(WasmPlanAssertions):
         plan = wasm_plan(src, rules_extra)
         self.assertEqual(plan["status"], "unsupported")
         self.assertEqual(plan["total_bytes"], 0)
+        self.assertIs(plan["bytes_emitted"], False)
+        self.assertIs(plan["module_framed"], False)
+        self.assertIsNone(plan["module"])
         self.assertEqual(len(plan["unsupported"]), 1)
         self.assertEqual(plan["unsupported"][0]["state"], 2)
+        # Prefix IR is root('-', slot 0), x (slot 1), 1 (slot 2); postorder is
+        # x, 1, '-' so the unsupported operator is the last instruction.
+        self.assertEqual(plan["unsupported"][0], {"function": 0, "rank": 2, "prefix_slot": 0, "state": 2})
         states = [i["state"] for i in plan["functions"][0]["instructions"]]
-        # Prefix IR starts at the '-' root (semantic 3), then its operands.
-        self.assertEqual(states, [2, 1, 1])
+        self.assertEqual(states, [1, 1, 2])
+        self.assertEqual(plan["functions"][0]["postorder_slots"], [1, 2, 0])
+        self.assertEqual(plan["functions"][0]["instructions"][-1]["bytes"], b"")
 
     def test_W16_analyze_detailed_opt_in_keeps_default_shape(self):
         src = fn("1+x*2")
@@ -431,6 +527,9 @@ class TestWasmNonLowerableInputs(WasmPlanAssertions):
         detailed = analyze_detailed(src, RULES, include_wasm_plan=True)
         self.assertIn("wasm_plan", detailed)
         self.assertEqual(detailed["wasm_plan"]["status"], "ok")
+        self.assertEqual(detailed["wasm_plan"]["module"], emit_wasm(
+            {"name": "f", "param": "x", "body": [1, 1, ["lit", 1, 1], [2, 1, ["arg", 1, 0], ["lit", 1, 2]]]}
+        ))
         self.assertEqual(detailed["ir"], default["ir"])
         self.assertEqual(detailed["tokens"], default["tokens"])
         self.assertEqual(detailed["diagnostics"], default["diagnostics"])

@@ -9,6 +9,7 @@ precedence, builds the AST or type checks on the CPU.
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import time
 from typing import Any, Iterable
@@ -338,9 +339,15 @@ class Engine:
                     "unsupported": [],
                     "dispatches": 0,
                     "adapter": self.adapter_info,
-                    "lowering_order": "prefix-ir",
+                    "lowering_order": "postorder",
+                    "order": "left-right-root",
                     "bytes_emitted": False,
                     "module_framed": False,
+                    "module": None,
+                    "module_size": 0,
+                    "module_sha256": None,
+                    "gpu_computed": [],
+                    "cpu_computed": [],
                     "reverse_functions": bool(reverse_functions),
                 }
             return result
@@ -505,9 +512,15 @@ class Engine:
                     "unsupported": [],
                     "dispatches": 0,
                     "adapter": self.adapter_info,
-                    "lowering_order": "prefix-ir",
+                    "lowering_order": "postorder",
+                    "order": "left-right-root",
                     "bytes_emitted": False,
                     "module_framed": False,
+                    "module": None,
+                    "module_size": 0,
+                    "module_sha256": None,
+                    "gpu_computed": [],
+                    "cpu_computed": [],
                     "reverse_functions": bool(reverse_functions),
                     "reason": "document has diagnostics; Wasm lowering requires diagnostic-free GPU IR",
                     "diagnostics": diagnostics,
@@ -564,38 +577,68 @@ class Engine:
         f_result: np.ndarray,
         reverse_functions: bool,
     ) -> dict:
-        """Lower the GPU prefix IR to Wasm instruction lengths and offsets.
+        """Lower the GPU prefix IR to postorder Wasm instruction bytes.
 
         Inputs are the phase-2 GPU storage buffers, not the CPU-decoded nested
-        IR.  See ``wasm_wgsl.py`` for what this minimal slice does and does not
-        implement (prefix-order offsets only; no bytes, no module framing).
+        IR.  Dispatch order inside one compute pass:
+
+        1. ``wasm_place``    prefix IR -> deterministic postorder node stream
+        2. ``wasm_lower``    per postorder slot: opcode, imm, instruction length
+        3. ``scan_u32_*``    inclusive Hillis-Steele prefix sum of lengths
+        4. ``wasm_offsets``  function-relative exclusive offsets (postorder)
+        5. ``wasm_totals``   per-function body sizes and global byte bases
+        6. ``wasm_bytes``    actual instruction bytes (opcode + SLEB/ULEB)
+
+        The host then copies the GPU byte stream and only frames the Wasm
+        module (sections, export names, locals ``0x00`` and ``end``); see
+        ``wasm_wgsl.assemble_module`` and the ``gpu_computed`` /
+        ``cpu_computed`` lists in the returned plan.
         """
         variant = "_rev" if reverse_functions else ""
+        # ---- GPU buffers ---------------------------------------------------
+        post_nodes_buf = self._storage(T * wgsl.IRNODE_SIZE, "wasm_post_nodes")
+        slot_rank_buf = self._storage(T * 4, "wasm_slot_rank")
+        post_slot_buf = self._storage(T * 4, "wasm_post_slot")
+        subtree_buf = self._storage(T * 4, "wasm_subtree")
+        place_stack_buf = self._storage(2 * T * 4, "wasm_place_stack")
         ops_buf = self._storage(T * wasm_wgsl.WASM_OP_SIZE, "wasm_ops")
         # len_src is written once by wasm_lower and never overwritten: the
         # scan ping-pongs between len_a/len_b, so the original per-node
-        # lengths must stay available to the offsets/totals kernels.
+        # lengths must stay available to the offsets/totals/bytes kernels.
         len_src = self._storage(T * 4, "wasm_lengths")
         len_a = self._storage(T * 4, "wasm_len_a")
         len_b = self._storage(T * 4, "wasm_len_b")
         offset_buf = self._storage(T * 4, "wasm_offsets")
         totals_buf = self._storage(F * 4, "wasm_totals")
+        bases_buf = self._storage(F * 4, "wasm_bases")
+        # Every IR node lowers to at most 6 bytes (i32.const + 5-byte SLEB),
+        # and there are at most T IR nodes, so 8*T byte slots is an upper bound.
+        byte_capacity = 8 * T
+        bytes_buf = self._storage(byte_capacity * 4, "wasm_bytes")
         table = [int(v) for pair in wasm_wgsl.OPCODE_TABLE for v in pair]
         table_buf = self._upload(np.asarray(table, dtype=U32).tobytes(), "wasm_opcode_table")
 
         enc = self.device.create_command_encoder(label="wasm_plan")
         cp = enc.begin_compute_pass(label="wasm_plan")
         stage_dispatches = 0
+        # 1. deterministic postorder placement (one invocation per function)
+        self._encode(
+            cp, "wasm_place" + variant, wasm_wgsl.place_shader(reverse_functions),
+            ["ro", "ro", "ro", "rw", "rw", "rw", "rw", "rw"],
+            [ir_nodes_buf, f_start_buf, f_result_buf, post_nodes_buf, slot_rank_buf,
+             post_slot_buf, subtree_buf, place_stack_buf], F,
+        )
+        stage_dispatches += 1
+        # 2. lower the postorder node stream
         self._encode(
             cp, "wasm_lower" + variant, wasm_wgsl.lower_shader(reverse_functions),
             ["ro", "ro", "ro", "ro", "rw", "rw", "rw"],
-            [ir_nodes_buf, f_start_buf, f_result_buf, table_buf, ops_buf, len_a, len_src], T,
+            [post_nodes_buf, f_start_buf, f_result_buf, table_buf, ops_buf, len_a, len_src], T,
         )
         stage_dispatches += 1
-        # Exclusive offsets are derived from the same inclusive u32 Hillis-
+        # 3. exclusive offsets are derived from the same inclusive u32 Hillis-
         # Steele scan that phase 1 uses for token owners.  Slots outside the
-        # IR prefixes hold length 0, so one whole-buffer scan is sufficient;
-        # the offsets kernel subtracts the exclusive prefix at the function base.
+        # IR prefixes hold length 0, so one whole-buffer scan is sufficient.
         steps = self._scan_steps(T)
         cur, other = len_a, len_b
         for off in steps:
@@ -605,28 +648,48 @@ class Engine:
         # A single slot needs no scan step: len_a already holds its length,
         # which is its own inclusive prefix.
         scan_final = cur
+        # 4. function-relative offsets in postorder (= final byte positions)
         self._encode(
             cp, "wasm_offsets" + variant, wasm_wgsl.offsets_shader(reverse_functions),
             ["ro", "ro", "ro", "ro", "rw"],
             [len_src, scan_final, f_start_buf, f_result_buf, offset_buf], T,
         )
         stage_dispatches += 1
+        # 5. per-function body sizes and global byte bases
         self._encode(
             cp, "wasm_totals" + variant, wasm_wgsl.totals_shader(reverse_functions),
-            ["ro", "ro", "ro", "ro", "rw"],
-            [len_src, scan_final, f_start_buf, f_result_buf, totals_buf], F,
+            ["ro", "ro", "ro", "ro", "rw", "rw"],
+            [len_src, scan_final, f_start_buf, f_result_buf, totals_buf, bases_buf], F,
+        )
+        stage_dispatches += 1
+        # 6. actual instruction bytes into the global postorder byte stream
+        self._encode(
+            cp, "wasm_bytes" + variant, wasm_wgsl.bytes_shader(reverse_functions),
+            ["ro", "ro", "ro", "ro", "ro", "rw"],
+            [ops_buf, len_src, scan_final, f_start_buf, f_result_buf, bytes_buf], T,
         )
         stage_dispatches += 1
         cp.end()
         self.device.queue.submit([enc.finish()])
 
+        # ---- readback (host copies GPU results; no re-encoding here) -------
         ops = np.frombuffer(self._read(ops_buf, 0, T * wasm_wgsl.WASM_OP_SIZE), dtype=U32).reshape(
             T, wasm_wgsl.WASM_OP_FIELDS
         )
         offsets = np.frombuffer(self._read(offset_buf, 0, T * 4), dtype=U32)
         totals = np.frombuffer(self._read(totals_buf, 0, F * 4), dtype=U32)
+        bases = np.frombuffer(self._read(bases_buf, 0, F * 4), dtype=U32)
+        post_slot = np.frombuffer(self._read(post_slot_buf, 0, T * 4), dtype=U32)
         # The inclusive scan over all slots ends with the sum of every length.
         total_bytes = int(np.frombuffer(self._read(scan_final, (T - 1) * 4, 4), dtype=U32)[0])
+        if total_bytes > byte_capacity:
+            raise RuntimeError(f"GPU byte stream of {total_bytes} bytes exceeds buffer capacity {byte_capacity}")
+        gpu_bytes = b""
+        if total_bytes > 0:
+            words = np.frombuffer(self._read(bytes_buf, 0, total_bytes * 4), dtype=U32)
+            if int(words.max()) > 255:
+                raise RuntimeError("GPU byte buffer contains a value larger than 255")
+            gpu_bytes = bytes(int(v) for v in words)
 
         functions: list[dict] = []
         unsupported: list[dict] = []
@@ -634,19 +697,24 @@ class Engine:
             base = regions[f][0]
             ok = int(f_result[f, 7]) == 1
             n = int(f_result[f, 5]) if ok else 0
+            gbase = int(bases[f])
             instructions: list[dict] = []
             for j in range(n):
                 i = base + j
                 opcode, imm, length, state = (int(v) for v in ops[i])
                 if state != wasm_wgsl.STATE_LOWERED:
-                    unsupported.append({"function": f, "slot": i, "state": state})
+                    unsupported.append({"function": f, "rank": j, "prefix_slot": int(post_slot[i]), "state": state})
+                off = int(offsets[i])
+                chunk = gpu_bytes[gbase + off:gbase + off + length] if (length > 0 and state == wasm_wgsl.STATE_LOWERED) else b""
                 instructions.append(
                     {
                         "opcode": opcode,
                         "imm": imm,
                         "length": length,
-                        "offset": int(offsets[i]),
+                        "offset": off,
                         "state": state,
+                        "prefix_slot": int(post_slot[i]),
+                        "bytes": chunk,
                     }
                 )
             name = raw[int(f_result[f, 0]):int(f_result[f, 1])].decode("utf-8")
@@ -657,12 +725,43 @@ class Engine:
                     "param": param,
                     "region": [base, regions[f][1]],
                     "body_size": int(totals[f]),
+                    "byte_base": gbase,
+                    "postorder_slots": [int(post_slot[base + j]) for j in range(n)],
                     "instructions": instructions,
                 }
             )
+
+        gpu_computed = [
+            "postorder placement (wasm_place)",
+            "opcode, raw immediate and instruction length (wasm_lower)",
+            "inclusive length prefix scan (scan_u32)",
+            "function-relative exclusive offsets in postorder (wasm_offsets)",
+            "function body sizes and global byte bases (wasm_totals)",
+            "instruction bytes incl. SLEB/ULEB continuation bytes (wasm_bytes)",
+        ]
+        cpu_computed = [
+            "WebGPU host duties only: buffer allocation/upload, dispatch encoding, readback",
+            "Wasm module framing from GPU readback: magic/version, type/function/memory/export/code section headers and their ULEB lengths, export-name ULEB prefixes, per-function locals 0x00 and end 0x0B (wasm_wgsl.assemble_module)",
+        ]
+
         status = "ok" if not unsupported else "unsupported"
+        module: bytes | None = None
         if unsupported:
             total_bytes = 0
+        else:
+            if sum(int(t) for t in totals) != total_bytes or len(gpu_bytes) != total_bytes:
+                raise RuntimeError(
+                    f"inconsistent GPU byte stream: scan total {total_bytes}, function totals {sum(int(t) for t in totals)}, readback {len(gpu_bytes)}"
+                )
+            parts: list[dict] = []
+            for f, fn in enumerate(functions):
+                gbase = int(bases[f])
+                size = int(totals[f])
+                if gbase + size > len(gpu_bytes):
+                    raise RuntimeError(f"function {f} byte slice [{gbase}, {gbase + size}) outside GPU stream of {len(gpu_bytes)} bytes")
+                parts.append({"name": fn["name"], "expr_bytes": gpu_bytes[gbase:gbase + size]})
+            module = wasm_wgsl.assemble_module(parts)
+
         return {
             "status": status,
             "functions": functions,
@@ -670,9 +769,15 @@ class Engine:
             "unsupported": unsupported,
             "dispatches": stage_dispatches,
             "adapter": self.adapter_info,
-            "lowering_order": "prefix-ir",
-            "bytes_emitted": False,
-            "module_framed": False,
+            "lowering_order": "postorder",
+            "order": "left-right-root",
+            "bytes_emitted": status == "ok",
+            "module_framed": status == "ok",
+            "module": module,
+            "module_size": len(module) if module is not None else 0,
+            "module_sha256": hashlib.sha256(module).hexdigest() if module is not None else None,
+            "gpu_computed": gpu_computed,
+            "cpu_computed": cpu_computed,
             "reverse_functions": bool(reverse_functions),
         }
 
@@ -757,12 +862,22 @@ def analyze(source: str, rules: dict) -> dict:
 
 
 def wasm_plan(source: str, rules: dict, *, reverse_functions: bool = False) -> dict:
-    """Return the GPU Wasm instruction plan for one fool source document.
+    """Return the GPU Wasm plan and module for one fool source document.
 
-    Minimal slice: per IR node ``{opcode, imm, length, offset, state}`` in the
-    GPU normalized **prefix** IR order, plus each function's ``body_size`` and
-    the overall ``total_bytes``.  No instruction bytes and no module/section
-    framing are produced yet (``bytes_emitted`` / ``module_framed`` are False).
+    The GPU places the prefix IR in deterministic left-to-right postorder,
+    lowers each postorder slot to ``{opcode, imm, length, offset, state,
+    prefix_slot, bytes}``, computes the exclusive byte offsets, per-function
+    ``body_size`` / ``byte_base`` and the actual instruction bytes (opcode,
+    SLEB/ULEB continuation bytes).  The host copies the GPU byte stream and
+    frames the Wasm module (sections, export names, locals ``0x00`` and
+    ``end``); ``gpu_computed`` / ``cpu_computed`` record the split.
+
+    Returned keys: ``status``, ``functions``, ``total_bytes``, ``unsupported``,
+    ``dispatches``, ``adapter``, ``lowering_order`` (``"postorder"``),
+    ``order`` (``"left-right-root"``), ``bytes_emitted``, ``module_framed``,
+    ``module`` (``bytes`` when status is ``"ok"``, else ``None``),
+    ``module_size``, ``module_sha256``, ``gpu_computed``, ``cpu_computed`` and
+    ``reverse_functions``.
 
     ``status`` is:
 
@@ -770,11 +885,13 @@ def wasm_plan(source: str, rules: dict, *, reverse_functions: bool = False) -> d
     * ``"empty"``       -- empty/whitespace-only document, no functions;
     * ``"rejected"``    -- the GPU reported diagnostics, so there is no IR;
     * ``"unsupported"`` -- an IR node's semantic ID/type is outside the Wasm
-                          contract subset; see ``unsupported``.
+                          contract subset; see ``unsupported``; no bytes and
+                          no module are claimed.
 
     ``reverse_functions=True`` additionally runs the upstream parse/emit_ir/
-    typecheck and the new lower/offset/totals kernels with reversed invocation
-    mapping for order-independence auditing; the returned values must be equal.
+    typecheck and the new place/lower/offset/totals/bytes kernels with
+    reversed invocation mapping for order-independence auditing; the returned
+    values must be equal.
     """
     detailed = get_engine(rules).analyze_detailed(
         source,
@@ -784,6 +901,18 @@ def wasm_plan(source: str, rules: dict, *, reverse_functions: bool = False) -> d
         include_wasm_plan=True,
     )
     return detailed["wasm_plan"]
+
+
+def wasm_module(source: str, rules: dict, *, reverse_functions: bool = False) -> bytes:
+    """Return the Wasm module bytes for a diagnostic-free fool document.
+
+    Raises ``ValueError`` when the plan status is not ``"ok"`` (empty,
+    rejected or unsupported input).
+    """
+    plan = wasm_plan(source, rules, reverse_functions=reverse_functions)
+    if plan["status"] != "ok" or plan["module"] is None:
+        raise ValueError(f"no Wasm module for status {plan['status']!r}")
+    return plan["module"]
 
 
 def adapter_summary() -> dict:
