@@ -1,0 +1,650 @@
+{
+  "schema": "fool-draft12-qa/1",
+  "generated_at": "2026-12-23T20:33:57+0900",
+  "environment": {
+    "python": "3.13.18",
+    "node": "/Users/fu2hito/.vite-plus/js_runtime/node/26.15.1/bin/node",
+    "wasm_validate": "/opt/homebrew/bin/wasm-validate",
+    "platform": "Darwin"
+  },
+  "checks": [
+    {
+      "group": "A",
+      "name": "A.counterexamples",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "cases": [
+          {
+            "label": "ce1_if_no_else",
+            "source": "fn f(x:u32)->u32 { if x == 1 { return 7 } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 42,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 42,
+                "end": 42,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 42,
+            "expected_end": null,
+            "module_raises": "ValueError: control frontend rejected the source: {'diagnostics': [{'code': 'E0006', 'severity': 'error', 'start': 42, 'end': 42, 'args': []}], 'functions': [],"
+          },
+          {
+            "label": "ce2_for_return",
+            "source": "fn f(x:u32)->u32 { for i in 0..x { return i } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 46,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 46,
+                "end": 46,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 46,
+            "expected_end": null,
+            "module_raises": "ValueError: control frontend rejected the source: {'diagnostics': [{'code': 'E0006', 'severity': 'error', 'start': 46, 'end': 46, 'args': []}], 'functions': [],"
+          },
+          {
+            "label": "ce3_unreachable_after_return",
+            "source": "fn f(x:u32)->u32 { return x return 1 }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 28,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 28,
+                "end": 28,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 28,
+            "expected_end": null,
+            "module_raises": "ValueError: control frontend rejected the source: {'diagnostics': [{'code': 'E0006', 'severity': 'error', 'start': 28, 'end': 28, 'args': []}], 'functions': [],"
+          },
+          {
+            "label": "ce4_if_else_both_return",
+            "source": "fn f(x:u32)->u32 { if x == 1 { return 7 } else { return 8 } }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "module_bytes": 63,
+            "module_sha256": "519e6ddaac554ed55493cfa36e16f3622f5ad813a74e21c1649dad977f7b9fca",
+            "values": {
+              "0": 8,
+              "1": 7
+            }
+          },
+          {
+            "label": "ce5_if_then_return_after",
+            "source": "fn f(x:u32)->u32 { if x == 1 { return 7 } return 8 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "module_bytes": 62,
+            "module_sha256": "f28964606899eb11a0212857f9dcf0fae1ec9c1fcec43ba32ea9869c30ec7c71",
+            "values": {
+              "0": 8,
+              "1": 7
+            }
+          }
+        ],
+        "checked": 5
+      },
+      "seconds": 27.678
+    },
+    {
+      "group": "A",
+      "name": "A.extra_all_paths",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "cases": [
+          {
+            "label": "nested_if_both_branches",
+            "source": "fn f(x:u32)->u32 { if x == 0 { if x == 1 { return 1 } else { return 2 } } else { return 3 } }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 2,
+              "1": 3,
+              "7": 3
+            },
+            "module_bytes": 75
+          },
+          {
+            "label": "else_if_chain_missing_final_else",
+            "source": "fn f(x:u32)->u32 { if x == 0 { return 10 } else if x == 1 { return 11 } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 72,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 72,
+                "end": 72,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 72,
+            "expected_end": null
+          },
+          {
+            "label": "if_both_return_then_trailing_stmt",
+            "source": "fn f(x:u32)->u32 { if x == 1 { return 7 } else { return 8 } return 9 }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 60,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 60,
+                "end": 60,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 60,
+            "expected_end": null
+          },
+          {
+            "label": "for_with_return_then_trailing_return",
+            "source": "fn f(x:u32)->u32 { for i in 0..x { return i } return 5 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 5,
+              "1": 0,
+              "4": 0
+            },
+            "module_bytes": 86
+          },
+          {
+            "label": "nested_for_zero_outer",
+            "source": "fn f(x:u32)->u32 { for i in 0..0 { return 3 } return 4 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 4,
+              "5": 4
+            },
+            "module_bytes": 86
+          },
+          {
+            "label": "return_inside_for_if",
+            "source": "fn f(x:u32)->u32 { for i in 0..x { if i == 2 { return 9 } } return 0 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 0,
+              "2": 0,
+              "3": 9,
+              "10": 9
+            },
+            "module_bytes": 94
+          },
+          {
+            "label": "unreachable_after_return_for_loop",
+            "source": "fn f(x:u32)->u32 { return 1 for i in 0..x { return i } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 28,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 28,
+                "end": 28,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 28,
+            "expected_end": null
+          },
+          {
+            "label": "body_is_only_for_if_return",
+            "source": "fn f(x:u32)->u32 { for i in 0..x { if x == 1 { return 7 } } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 60,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 60,
+                "end": 60,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 60,
+            "expected_end": null
+          },
+          {
+            "label": "single_return",
+            "source": "fn f(x:u32)->u32 { return x + 1 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 1,
+              "4294967295": 0
+            },
+            "module_bytes": 54
+          },
+          {
+            "label": "empty_if_body_then_return",
+            "source": "fn f(x:u32)->u32 { if x == 1 { } return 3 }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 3,
+              "1": 3
+            },
+            "module_bytes": 59
+          },
+          {
+            "label": "deep_nested_return_in_both_branches",
+            "source": "fn f(x:u32)->u32 { if x == 0 { if x == 1 { return 1 } else { if x == 2 { return 2 } else { return 3 } } } else { return 4 } }",
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0,
+            "gpu_status": "ok",
+            "accepted": true,
+            "values": {
+              "0": 3,
+              "1": 4
+            },
+            "module_bytes": 87
+          },
+          {
+            "label": "for_always_true_condition_still_not_definite",
+            "source": "fn f(x:u32)->u32 { for i in 0..1 { return i } }",
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 46,
+            "gpu_status": "rejected",
+            "accepted": false,
+            "gpu_diagnostics": [
+              {
+                "code": "E0006",
+                "start": 46,
+                "end": 46,
+                "severity": "error"
+              }
+            ],
+            "expected_start": 46,
+            "expected_end": null
+          }
+        ],
+        "checked": 12,
+        "known_gaps": [
+          {
+            "label": "else_if_chain_all_return",
+            "source": "fn f(x:u32)->u32 { if x == 0 { return 10 } else if x == 1 { return 11 } else { return 12 } }",
+            "gpu_control_ir_status": "ok",
+            "gpu_diagnostics": [],
+            "cpu_status": 0,
+            "known": "known_unsupported_else_if"
+          }
+        ]
+      },
+      "seconds": 22.435
+    },
+    {
+      "group": "A",
+      "name": "A.mutation_control_ir",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "mutants": [
+          {
+            "id": "ce1_if_no_else",
+            "mutant_failed_as_required": true
+          },
+          {
+            "id": "ce2_for_return",
+            "mutant_failed_as_required": true
+          },
+          {
+            "id": "ce3_unreachable_after_return",
+            "mutant_failed_as_required": true
+          },
+          {
+            "id": "ce4_if_else_both_return",
+            "mutant_failed_as_required": true
+          },
+          {
+            "id": "ce5_if_then_return_after",
+            "mutant_failed_as_required": true
+          }
+        ],
+        "killed": 5,
+        "total": 5
+      },
+      "seconds": 14.138
+    },
+    {
+      "group": "A2",
+      "name": "A2.cpu_baseline_matches_return_model",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "cases": [
+          {
+            "label": "ce1_if_no_else",
+            "model": {
+              "accept": false,
+              "position": 42
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 42
+          },
+          {
+            "label": "ce2_for_return",
+            "model": {
+              "accept": false,
+              "position": 46
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 46
+          },
+          {
+            "label": "ce3_unreachable_after_return",
+            "model": {
+              "accept": false,
+              "position": 28
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 28
+          },
+          {
+            "label": "ce4_if_else_both_return",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "ce5_if_then_return_after",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "nested_if_both_branches",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "if_both_return_then_trailing_stmt",
+            "model": {
+              "accept": false,
+              "position": 60
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 60
+          },
+          {
+            "label": "for_with_return_then_trailing_return",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "nested_for_zero_outer",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "return_inside_for_if",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "unreachable_after_return_for_loop",
+            "model": {
+              "accept": false,
+              "position": 28
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 28
+          },
+          {
+            "label": "body_is_only_for_if_return",
+            "model": {
+              "accept": false,
+              "position": 60
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 60
+          },
+          {
+            "label": "single_return",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "empty_if_body_then_return",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "deep_nested_return_in_both_branches",
+            "model": {
+              "accept": true,
+              "position": null
+            },
+            "cpu_status": 0,
+            "cpu_error": 0,
+            "cpu_position": 0
+          },
+          {
+            "label": "for_always_true_condition_still_not_definite",
+            "model": {
+              "accept": false,
+              "position": 46
+            },
+            "cpu_status": 2,
+            "cpu_error": 6,
+            "cpu_position": 46
+          }
+        ],
+        "checked": 16
+      },
+      "seconds": 0.143
+    },
+    {
+      "group": "A2",
+      "name": "A2.revert_rule_mutation_fails_checks",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "mutant_compile_seconds": 0.515,
+        "mutant_bytes": 56380,
+        "mutant_sha256": "b4100f85dfaee19f456147d7a0c24ade55b3193d57a76bd40d24b85553785ba7",
+        "negatives_accepted_by_mutant": 3,
+        "negatives": [
+          {
+            "id": "ce1_if_no_else",
+            "mutant_status": 0,
+            "mutant_accepted": true,
+            "expected_accept": false
+          },
+          {
+            "id": "ce2_for_return",
+            "mutant_status": 0,
+            "mutant_accepted": true,
+            "expected_accept": false
+          },
+          {
+            "id": "ce3_unreachable_after_return",
+            "mutant_status": 0,
+            "mutant_accepted": true,
+            "expected_accept": false
+          }
+        ]
+      },
+      "seconds": 0.652
+    },
+    {
+      "group": "D",
+      "name": "D.stage_fixed_point",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "overall_status": "success",
+        "elapsed_seconds": 12.404,
+        "stage1_bytes": 56423,
+        "stage2_bytes": 85233,
+        "stage3_bytes": 85233,
+        "stage2_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+        "stage3_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+        "stage2_equals_stage3_bytes": true,
+        "manifest": {
+          "stage2": {
+            "bytes": 85233,
+            "sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72"
+          },
+          "stage3": {
+            "bytes": 85233,
+            "sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72"
+          }
+        }
+      },
+      "seconds": 12.447
+    },
+    {
+      "group": "D",
+      "name": "D.node_only_distribution",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "artifact_names": [
+          "README.md",
+          "SHA256SUMS",
+          "compiler.fool",
+          "compiler.wasm",
+          "launcher.mjs",
+          "manifest.json"
+        ],
+        "compiler_bytes": 85233,
+        "compiler_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+        "source_sha256": "c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446",
+        "dist_build_seconds": 16.582,
+        "rebuild_seconds": 4.356,
+        "rebuilt_equals_shipped": true,
+        "unseen_bytes": 139,
+        "unseen_sha256": "5ccc0a5ba851a3b1fa562bf7d8d68663913abe908c334bd14b88dbe6e6bc14ba",
+        "unseen_values": [
+          11,
+          14,
+          32,
+          311,
+          2147483659,
+          8
+        ],
+        "negative_missing_artifact_exit": 2,
+        "negative_empty_path_exit": 0,
+        "manifest_stage2": {
+          "file": "compiler.wasm",
+          "bytes": 85233,
+          "sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+          "wasm_validate": "ok"
+        },
+        "manifest_stage3": {
+          "bytes": 85233,
+          "sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
+          "wasm_validate": "ok"
+        }
+      },
+      "seconds": 21.096
+    }
+  ],
+  "counts": {
+    "PASS": 7,
+    "FAIL": 0,
+    "UNAVAILABLE": 0
+  },
+  "per_check_timeout_seconds": 900.0
+}

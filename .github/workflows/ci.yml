@@ -140,13 +140,14 @@ jobs:
       - name: Tooling CLI and LSP tests
         run: python -m unittest discover -v -s tooling/tests -t .
 
-      - name: Lean proofs (Mul32, RedAt, GeneratedExamples, CapacityBounds)
+      - name: Lean proofs (Mul32, RedAt, GeneratedExamples, CapacityBounds, ReturnPaths)
         run: |
           set -euo pipefail
           lean proofs/Mul32.lean
           lean proofs/RedAt.lean
           lean proofs/GeneratedExamples.lean
           lean proofs/CapacityBounds.lean
+          lean proofs/ReturnPaths.lean
 
       - name: "Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)"
         run: |
@@ -177,6 +178,16 @@ jobs:
         # deep-cpu covers GPU-free deep expressions: frontend/IR, Wasm execution,
         # WGSL string generation and Lean #eval.  Real GPU dispatch is deep-gpu.
         run: python qa/check_p1.py --group deep-cpu --group literal --group lsp
+
+      - name: Draft 12 independent QA on CPU (Stage2/3 fixed point, Node-only distribution)
+        # Only the CPU groups of the Draft 12 harness: D runs
+        # `python -m bootstrap.stage --json` and `python -m bootstrap.dist`
+        # and executes the shipped compiler with Node only.  The GPU groups
+        # (A, M2, M3, R) import wgpu/numpy and run in gpu-optional only.
+        # Exit 77 (UNAVAILABLE) is a failure, never a pass.
+        run: |
+          set -euo pipefail
+          python qa/draft12_independent.py --group D --json "$RUNNER_TEMP/draft12-cpu.json"
 
   gpu-optional:
     name: Optional real GPU hardware
@@ -229,3 +240,16 @@ jobs:
       - name: GPU control-flow compiler tests (real GPU; Draft 11)
         shell: bash
         run: python -m unittest -v gpu.compiler.tests.test_control_wasm
+
+      - name: Draft 12 independent QA on real GPU (group A only; M2/M3/R pending)
+        # Group A (control-flow return analysis counterexamples) is green.
+        # Groups M2/M3/R depend on the Draft 12 GPU program frontend
+        # (gpu/compiler/program_ir.py), which is NOT passing yet (Metal shader
+        # miscompile; see docs/STATUS.md).  They are deliberately not run here
+        # so that a known-unmet check is never reported as a required pass.
+        # Resume command once fixed:
+        #   FOOL_D12_BASELINE="$RUNNER_TEMP/fool-d12-baseline" python qa/draft12_independent.py --group M2 --group M3 --group R
+        shell: bash
+        run: |
+          set -euo pipefail
+          python qa/draft12_independent.py --group A --json "$RUNNER_TEMP/draft12-gpu.json"

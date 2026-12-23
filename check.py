@@ -102,7 +102,7 @@ def main():
     for pkg, needs in [('frontend', base), ('tooling', base), ('gpu.compiler', (*base, 'adapter'))]:
         run(pkg, [PY, '-m', 'unittest', 'discover', '-v', '-s', pkg.replace('.', '/')+'/tests', '-t', '.'], needs)
     run('targets', [PY, '-m', 'targets.test_targets'], base)
-    for path in ('Mul32', 'RedAt', 'GeneratedExamples', 'CapacityBounds'):
+    for path in ('Mul32', 'RedAt', 'GeneratedExamples', 'CapacityBounds', 'ReturnPaths'):
         run(path, ['lean', 'proofs/'+path+'.lean'], ['lean'])
     run('FlatIRRoundTrip', ['bash', '-c', 'tmp=$(mktemp -d); trap \'rm -rf "$tmp"\' EXIT; lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean && LEAN_PATH="$tmp" lean -o "$tmp/IrSemantics.olean" proofs/IrSemantics.lean && LEAN_PATH="$tmp" lean proofs/FlatIRRoundTrip.lean'], ['lean'])
     run('integration', [*unit, 'test_integration.Bootstrap', 'test_integration.Editor'], base)
