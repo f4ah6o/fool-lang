@@ -96,6 +96,9 @@ jobs:
       - name: Seed C0 tests
         run: python seed/tests/test_seed.py
 
+      - name: Stage1/2/3 runner tests
+        run: python bootstrap/tests/test_stage.py
+
       - name: Frontend tests
         run: python -m unittest discover -v -s frontend/tests -t .
 
@@ -121,6 +124,9 @@ jobs:
 
       - name: E04 research tests
         run: python -m unittest -v research.e04.tests.test_e04
+
+      - name: Independent P1 checks that need no GPU
+        run: python qa/check_p1.py --group literal --group lsp
 
   gpu-optional:
     name: Optional real GPU hardware

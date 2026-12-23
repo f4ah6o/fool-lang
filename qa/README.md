@@ -67,6 +67,7 @@ Markdown 宛先の `#fragment` を GitHub 風の見出しスラッグ（重複�
 | `mutation_check.py` | 実装を一時ディレクトリへ複製し、13種の変異を1つずつ入れてランナーを実行。期待領域の試験が実際に FAIL するか確認 |
 | `wasm_probe.mjs` | Node の組込み `WebAssembly` だけで v0 Seed 生成 Wasm を実行する独立ドライバ |
 | `check_links.py` | 追跡 Markdown の相対リンク・見出しアンカー・HTML アンカーの検査（`logs/`・`original/` は既定で除外） |
+| `check_p1.py` | P1 の独立期待値 [p1_expected.json](../conformance/p1_expected.json) を照合する横断回帰（deep 35、literal 33、lsp 29。`--group` で選択可、依存欠落は 77、失敗は 1） |
 | `reports/conformance_report.json` | 最新の全適合試験結果（テストID・状態・詳細・集計） |
 | `reports/mutation_report.json` | 最新の変異試験結果（変異内容・終了コード・FAILしたテストID） |
 

@@ -2,7 +2,7 @@
 
 Public API::
 
-    from gpu.compiler import analyze, analyze_detailed
+    from gpu.compiler import analyze, analyze_detailed, wasm_plan
 
     analyze(source: str, rules: dict) -> {
         "tokens": [[kind, start, end], ...],
@@ -22,6 +22,7 @@ from .engine import (
     analyze,
     analyze_detailed,
     get_engine,
+    wasm_plan,
 )
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "analyze",
     "analyze_detailed",
     "get_engine",
+    "wasm_plan",
 ]

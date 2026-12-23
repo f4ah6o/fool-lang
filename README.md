@@ -1,8 +1,38 @@
-# fool 草案07
+# fool-lang ｜ 草案08 実装
 
-[言語仕様書](spec/fool-spec.md)の第11節にある u32 乗算を、前版の規則から次版の解析、実行、編集支援まで通すための試作である。
-最初に [試験と実装の対応表](spec/TRACE.md)、[設計判断](spec/ADR.md)、[共有契約](spec/CONTRACT.md)、[統合記録](docs/STATUS.md) を参照できる。
-原本は [original](original/) に保存した。
+前版の規則から次版の解析・実行・編集支援・GPU 解析・Lean 検証までを、u32 の加算と乗算を題材に縦断して確かめる言語処理系の試作である。
+現在の実装と照合した仕様は [spec/fool-spec.md](spec/fool-spec.md)、共有 API と診断は [spec/CONTRACT.md](spec/CONTRACT.md)、設計判断は [spec/ADR.md](spec/ADR.md)、試験と実装の対応は [spec/TRACE.md](spec/TRACE.md)、最新の実測と未達は [docs/STATUS.md](docs/STATUS.md) にある。
+草案06の原本と過去の実験記録は [original/](original/) と [logs/](logs/) に保持し、再実行で上書きしない。
+
+## 最短の実行例
+
+リポジトリのルートで、Python 仮想環境と必要なツールを用意して実行する。
+
+```sh
+python -m tooling.cli check <<'EOF'
+fn f(x:u32)->u32{return 1+x*2}
+EOF
+.venv/bin/python qa/run_conformance.py --freeze-check-only
+.venv/bin/python qa/check_links.py
+```
+
+全群の入口は `python check.py` である。終了値 0 は全群成功、1 は失敗、77 は失敗なしで未実行ありを表す。GPU 実機、Lean、MoonBit、Node、WABT が揃わない環境では該当群を未実行として扱い、成功に読み替えない。
+
+## 構成
+
+| パス | 役割 |
+|---|---|
+| `frontend/` | CPU の字句・構文・型解析、Formatter、Linter、深さ 1,024 の明示上限 |
+| `tooling/` | CLI と stdio LSP。`didChange` の原子的公開と UTF-16 位置変換を含む |
+| `targets/` | 契約 1.0 の IR を検証し、Wasm・WGSL・Lean の 3 出力と評価を行う |
+| `seed/`、`bootstrap/`、`language/` | MoonBit 製の最小 Seed C0、fool 製の次版コンパイラ、規則表、Stage1/2/3 再現ランナー |
+| `gpu/compiler/` | 生ソースを実 GPU の WGSL で解析する経路と、GPU 上の Wasm 命令長・オフセット計算 |
+| `conformance/`、`qa/` | 凍結した独立期待値、適合試験、変異試験、リンク検査、P1 独立回帰 |
+| `proofs/` | Lean 4 の既存証明。対象範囲と未証明範囲は [proofs/README.md](proofs/README.md) に明記 |
+| `spec/`、`docs/` | 仕様、共有契約、設計判断、対応表、現在の状態 |
+| `logs/`、`original/` | 過去の実測証跡と草案06の原本。追跡ファイルとして保持する |
+
+**実機と代替経路の区別**: WGSL の実行は wgpu が選ぶ実 GPU アダプタで行い、アダプタ種別を記録する。ソフトウェアアダプタや GPU なしは実機証跡として扱わない。Wasm は Node の V8 と WABT で独立に検証・実行する。Lean は実際のカーネルで検査する。GPU 上の Wasm 命令長計算はできても、Wasm モジュール全体の GPU 生成は未実装である。
 
 ## 最短の実行手順
 

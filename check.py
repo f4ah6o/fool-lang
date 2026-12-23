@@ -90,6 +90,7 @@ def main():
     unit = [PY, '-m', 'unittest', '-v']
     run('probe', [PY, 'fool-probe.py'])
     run('seed', [PY, 'seed/tests/test_seed.py'], base)
+    run('stage', [PY, 'bootstrap/tests/test_stage.py'], base)
     for pkg, needs in [('frontend', base), ('tooling', base), ('gpu.compiler', (*base, 'adapter'))]:
         run(pkg, [PY, '-m', 'unittest', 'discover', '-v', '-s', pkg.replace('.', '/')+'/tests', '-t', '.'], needs)
     run('targets', [PY, '-m', 'targets.test_targets'], base)
@@ -105,6 +106,7 @@ def main():
         run('conformance', [PY, 'qa/run_conformance.py'], full)
     else:
         run('conformance', qa, full, report='qa.json')
+    run('p1', [PY, 'qa/check_p1.py'])
     run('e04', [*unit, 'research.e04.tests.test_e04'])
     run('mutations', [PY, 'qa/mutation_check.py', '--json', 'logs/mutations.json'], (*full, 'conformance'), report='mutations.json')
     counts = {s: sum(t['status']==s for t in results) for s in ('PASS', 'FAIL', 'UNAVAILABLE')}

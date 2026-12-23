@@ -45,3 +45,17 @@ I01〜I10 は [実結合試験](../test_integration.py)、M01〜M13 は [隔離�
   両方とも拒否するが、回復後の診断列の一致は未達である。
 - [M01〜M13](../logs/mutations.log) は優先順位、意味 ID、配置、警告、整数上限、診断範囲、空白、各出力、シフトを変えた隔離コピーをすべて検出した。
   この結果は、列挙した13種類の誤りの検出能力を示す。
+
+## 草案08で追加した要求と試験
+
+第19節に対応する P1 回帰の入口は `qa/check_p1.py`、個別実装の入口は `python -m targets.test_targets`、frontend/tooling の unittest、`bootstrap/tests/test_stage.py` である。
+
+| 要求 | 実装 | 独立期待値・回帰試験 |
+|---|---|---|
+| 深い式を非再帰で 3 出力と評価まで通す | [IR](../targets/ir.py)、[Wasm](../targets/wasm.py)、[WGSL](../targets/wgsl.py)、[Lean](../targets/lean.py) | [P1 期待値](../conformance/p1_expected.json) の deep 35 件。左鎖 999/1000/1001/1024、右入れ子 512、括弧 1,023 対、平衡木 1,024/1,025 葉を受理し、閉形式 `(n*x) mod 2^32` と Wasm(V8)・WGSL(実 GPU)・Lean `#eval` で照合。1,025 項・括弧 1,024 対・右 513 項は `E0006`。 |
+| WGSL の一時変数形 | [WGSL](../targets/wgsl.py) | 高さ 192 以下は従来形、193 以上は `let tN`。`targets.test_targets` の wgsl 8 件で 193/194/259/999/1000/1001/1024 と乗算・混合・右結合・DAG を実 GPU 実行。 |
+| 巨大リテラル | [parser](../frontend/parser.py) | [P1 期待値](../conformance/p1_expected.json) の literal 33 件。5,000 桁 0 は値 0、5,000 桁 9 は `E0004`、先頭ゼロ、W0001、4,300/4,301 桁境界、CLI と LSP の一致。 |
+| LSP の原子的公開と復帰 | [LSP](../tooling/lsp.py) | [P1 期待値](../conformance/p1_expected.json) の lsp 29 件。同じ版・古い版・非整数版・無効編集・例外注入・CRLF/絵文字・編集中の欠損・次の正常編集での復帰を実 stdio で確認。 |
+| 移動と文書の整合 | [check_links](../qa/check_links.py)、[CI](../.github/workflows/ci.yml) | 追跡 Markdown の相対リンクとアンカー、CPU 必須群と GPU 任意群の分離。 |
+| 自己ホストの再現と証跡 | [Stage runner](../bootstrap/stage.py) | `bootstrap/tests/test_stage.py` 5 件。Stage1 成功、Stage2 は byte 632 の `if` で停止、Stage3 未実行を固定し、成功に読み替えない。 |
+| GPU 上の Wasm 命令長 | [wasm_wgsl](../gpu/compiler/wasm_wgsl.py)、[engine](../gpu/compiler/engine.py) | `gpu.compiler.tests.test_wasm_plan` 16 件。SLEB 境界、規則入替え、複数関数、reverse、16,384 項、空・エラー・未対応。バイト出力とモジュール枠は未実装。 |
