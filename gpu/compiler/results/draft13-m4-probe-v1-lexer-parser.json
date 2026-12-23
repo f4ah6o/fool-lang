@@ -1,0 +1,1032 @@
+{
+  "files": [
+    "language/v1.fool",
+    "bootstrap/lexer.fool",
+    "bootstrap/parser.fool"
+  ],
+  "bytes": 33422,
+  "seconds": 11.337,
+  "status": "ok",
+  "function_count": 67,
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "device": "Apple M4",
+    "description": "",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 0,
+    "device_id": 0,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Metal"
+  },
+  "dispatches": 719,
+  "diagnostics": [],
+  "functions": [
+    {
+      "name": "op_rows",
+      "param_count": 0,
+      "param_names": [],
+      "local_count": 0,
+      "instruction_count": 4,
+      "name_range": [
+        559,
+        566
+      ]
+    },
+    {
+      "name": "op_at",
+      "param_count": 2,
+      "param_names": [
+        "row",
+        "col"
+      ],
+      "local_count": 2,
+      "instruction_count": 80,
+      "name_range": [
+        595,
+        600
+      ]
+    },
+    {
+      "name": "meaning_of",
+      "param_count": 1,
+      "param_names": [
+        "symbol"
+      ],
+      "local_count": 3,
+      "instruction_count": 32,
+      "name_range": [
+        1082,
+        1092
+      ]
+    },
+    {
+      "name": "type_rows",
+      "param_count": 0,
+      "param_names": [],
+      "local_count": 0,
+      "instruction_count": 4,
+      "name_range": [
+        1230,
+        1239
+      ]
+    },
+    {
+      "name": "type_at",
+      "param_count": 2,
+      "param_names": [
+        "row",
+        "col"
+      ],
+      "local_count": 2,
+      "instruction_count": 80,
+      "name_range": [
+        1268,
+        1275
+      ]
+    },
+    {
+      "name": "type_of",
+      "param_count": 3,
+      "param_names": [
+        "meaning",
+        "left",
+        "right"
+      ],
+      "local_count": 5,
+      "instruction_count": 46,
+      "name_range": [
+        1762,
+        1769
+      ]
+    },
+    {
+      "name": "mul32",
+      "param_count": 2,
+      "param_names": [
+        "a",
+        "b"
+      ],
+      "local_count": 5,
+      "instruction_count": 38,
+      "name_range": [
+        2109,
+        2114
+      ]
+    },
+    {
+      "name": "eval_ref",
+      "param_count": 3,
+      "param_names": [
+        "meaning",
+        "a",
+        "b"
+      ],
+      "local_count": 3,
+      "instruction_count": 22,
+      "name_range": [
+        2319,
+        2327
+      ]
+    },
+    {
+      "name": "digit",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 13,
+      "name_range": [
+        2542,
+        2547
+      ]
+    },
+    {
+      "name": "letter",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 34,
+      "name_range": [
+        2618,
+        2624
+      ]
+    },
+    {
+      "name": "word",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 11,
+      "name_range": [
+        2783,
+        2787
+      ]
+    },
+    {
+      "name": "resume_at",
+      "param_count": 3,
+      "param_names": [
+        "s",
+        "i"
+      ],
+      "local_count": 9,
+      "instruction_count": 114,
+      "name_range": [
+        2930,
+        2939
+      ]
+    },
+    {
+      "name": "token_end",
+      "param_count": 3,
+      "param_names": [
+        "s",
+        "i"
+      ],
+      "local_count": 19,
+      "instruction_count": 454,
+      "name_range": [
+        3182,
+        3191
+      ]
+    },
+    {
+      "name": "op_index",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 3,
+      "instruction_count": 32,
+      "name_range": [
+        4549,
+        4557
+      ]
+    },
+    {
+      "name": "token_kind",
+      "param_count": 4,
+      "param_names": [
+        "s",
+        "i",
+        "end"
+      ],
+      "local_count": 9,
+      "instruction_count": 177,
+      "name_range": [
+        4669,
+        4679
+      ]
+    },
+    {
+      "name": "decimal",
+      "param_count": 5,
+      "param_names": [
+        "s",
+        "i",
+        "end",
+        "check"
+      ],
+      "local_count": 10,
+      "instruction_count": 74,
+      "name_range": [
+        5284,
+        5291
+      ]
+    },
+    {
+      "name": "symbol",
+      "param_count": 4,
+      "param_names": [
+        "s",
+        "a",
+        "b"
+      ],
+      "local_count": 20,
+      "instruction_count": 411,
+      "name_range": [
+        5849,
+        5855
+      ]
+    },
+    {
+      "name": "same_name",
+      "param_count": 6,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "c",
+        "d"
+      ],
+      "local_count": 11,
+      "instruction_count": 69,
+      "name_range": [
+        7129,
+        7138
+      ]
+    },
+    {
+      "name": "issue",
+      "param_count": 3,
+      "param_names": [
+        "field",
+        "code",
+        "index"
+      ],
+      "local_count": 3,
+      "instruction_count": 11,
+      "name_range": [
+        7334,
+        7339
+      ]
+    },
+    {
+      "name": "param_at",
+      "param_count": 1,
+      "param_names": [
+        "k"
+      ],
+      "local_count": 1,
+      "instruction_count": 8,
+      "name_range": [
+        7437,
+        7445
+      ]
+    },
+    {
+      "name": "declaration_end",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "start"
+      ],
+      "local_count": 6,
+      "instruction_count": 43,
+      "name_range": [
+        7560,
+        7575
+      ]
+    },
+    {
+      "name": "lookup",
+      "param_count": 8,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "i",
+        "count"
+      ],
+      "local_count": 15,
+      "instruction_count": 87,
+      "name_range": [
+        7696,
+        7702
+      ]
+    },
+    {
+      "name": "at",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "i"
+      ],
+      "local_count": 4,
+      "instruction_count": 24,
+      "name_range": [
+        7895,
+        7897
+      ]
+    },
+    {
+      "name": "cmp_meaning",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 46,
+      "name_range": [
+        8053,
+        8064
+      ]
+    },
+    {
+      "name": "bit_meaning",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 25,
+      "name_range": [
+        8333,
+        8344
+      ]
+    },
+    {
+      "name": "is_operator",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 23,
+      "name_range": [
+        8460,
+        8471
+      ]
+    },
+    {
+      "name": "is_leaf_sym",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 1,
+      "instruction_count": 27,
+      "name_range": [
+        8604,
+        8615
+      ]
+    },
+    {
+      "name": "prec_of",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 2,
+      "instruction_count": 41,
+      "name_range": [
+        8808,
+        8815
+      ]
+    },
+    {
+      "name": "dir_of",
+      "param_count": 1,
+      "param_names": [
+        "c"
+      ],
+      "local_count": 2,
+      "instruction_count": 34,
+      "name_range": [
+        9038,
+        9044
+      ]
+    },
+    {
+      "name": "op_side",
+      "param_count": 3,
+      "param_names": [
+        "m",
+        "left",
+        "right"
+      ],
+      "local_count": 3,
+      "instruction_count": 180,
+      "name_range": [
+        9388,
+        9395
+      ]
+    },
+    {
+      "name": "op_type",
+      "param_count": 3,
+      "param_names": [
+        "m",
+        "left",
+        "right"
+      ],
+      "local_count": 3,
+      "instruction_count": 31,
+      "name_range": [
+        10275,
+        10282
+      ]
+    },
+    {
+      "name": "call_span_end",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "limit"
+      ],
+      "local_count": 9,
+      "instruction_count": 80,
+      "name_range": [
+        10531,
+        10544
+      ]
+    },
+    {
+      "name": "check_expr",
+      "param_count": 12,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "lo",
+        "hi",
+        "count",
+        "field"
+      ],
+      "local_count": 23,
+      "instruction_count": 261,
+      "name_range": [
+        11080,
+        11090
+      ]
+    },
+    {
+      "name": "match_bracket",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "open",
+        "limit"
+      ],
+      "local_count": 9,
+      "instruction_count": 69,
+      "name_range": [
+        12559,
+        12572
+      ]
+    },
+    {
+      "name": "match_paren",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "open",
+        "limit"
+      ],
+      "local_count": 9,
+      "instruction_count": 69,
+      "name_range": [
+        12913,
+        12924
+      ]
+    },
+    {
+      "name": "expr_end",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "limit"
+      ],
+      "local_count": 13,
+      "instruction_count": 237,
+      "name_range": [
+        13339,
+        13347
+      ]
+    },
+    {
+      "name": "match_brace",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "open",
+        "limit"
+      ],
+      "local_count": 9,
+      "instruction_count": 69,
+      "name_range": [
+        15035,
+        15046
+      ]
+    },
+    {
+      "name": "open_of",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "floor"
+      ],
+      "local_count": 10,
+      "instruction_count": 69,
+      "name_range": [
+        15388,
+        15395
+      ]
+    },
+    {
+      "name": "stmt_kind",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "i"
+      ],
+      "local_count": 4,
+      "instruction_count": 23,
+      "name_range": [
+        15726,
+        15735
+      ]
+    },
+    {
+      "name": "stmt_end",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "limit"
+      ],
+      "local_count": 12,
+      "instruction_count": 112,
+      "name_range": [
+        15855,
+        15863
+      ]
+    },
+    {
+      "name": "else_start",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "limit"
+      ],
+      "local_count": 8,
+      "instruction_count": 67,
+      "name_range": [
+        16443,
+        16453
+      ]
+    },
+    {
+      "name": "else_end",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "i",
+        "limit"
+      ],
+      "local_count": 8,
+      "instruction_count": 75,
+      "name_range": [
+        16855,
+        16863
+      ]
+    },
+    {
+      "name": "stmt_returns",
+      "param_count": 6,
+      "param_names": [
+        "t",
+        "i",
+        "limit",
+        "then_ret",
+        "else_ret"
+      ],
+      "local_count": 7,
+      "instruction_count": 41,
+      "name_range": [
+        17376,
+        17388
+      ]
+    },
+    {
+      "name": "check_block",
+      "param_count": 12,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "start",
+        "end",
+        "count",
+        "field"
+      ],
+      "local_count": 26,
+      "instruction_count": 276,
+      "name_range": [
+        17862,
+        17873
+      ]
+    },
+    {
+      "name": "validate",
+      "param_count": 9,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "field"
+      ],
+      "local_count": 14,
+      "instruction_count": 224,
+      "name_range": [
+        19642,
+        19650
+      ]
+    },
+    {
+      "name": "validate_body",
+      "param_count": 11,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "field",
+        "count",
+        "p"
+      ],
+      "local_count": 14,
+      "instruction_count": 123,
+      "name_range": [
+        20598,
+        20611
+      ]
+    },
+    {
+      "name": "param_type",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "k"
+      ],
+      "local_count": 4,
+      "instruction_count": 19,
+      "name_range": [
+        21340,
+        21350
+      ]
+    },
+    {
+      "name": "depth_at_r",
+      "param_count": 5,
+      "param_names": [
+        "t",
+        "lo",
+        "hi",
+        "i"
+      ],
+      "local_count": 10,
+      "instruction_count": 67,
+      "name_range": [
+        21542,
+        21552
+      ]
+    },
+    {
+      "name": "before",
+      "param_count": 7,
+      "param_names": [
+        "t",
+        "d",
+        "lo",
+        "i",
+        "j"
+      ],
+      "local_count": 16,
+      "instruction_count": 161,
+      "name_range": [
+        21728,
+        21734
+      ]
+    },
+    {
+      "name": "left_candidate_r",
+      "param_count": 7,
+      "param_names": [
+        "t",
+        "d",
+        "lo",
+        "hi",
+        "i"
+      ],
+      "local_count": 10,
+      "instruction_count": 39,
+      "name_range": [
+        22138,
+        22154
+      ]
+    },
+    {
+      "name": "parent_at_r",
+      "param_count": 7,
+      "param_names": [
+        "t",
+        "d",
+        "lo",
+        "hi",
+        "i"
+      ],
+      "local_count": 10,
+      "instruction_count": 63,
+      "name_range": [
+        22347,
+        22358
+      ]
+    },
+    {
+      "name": "node_tag_r",
+      "param_count": 5,
+      "param_names": [
+        "t",
+        "lo",
+        "hi",
+        "i"
+      ],
+      "local_count": 9,
+      "instruction_count": 86,
+      "name_range": [
+        22793,
+        22803
+      ]
+    },
+    {
+      "name": "meaning",
+      "param_count": 1,
+      "param_names": [
+        "tag"
+      ],
+      "local_count": 1,
+      "instruction_count": 31,
+      "name_range": [
+        23171,
+        23178
+      ]
+    },
+    {
+      "name": "immediate",
+      "param_count": 10,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "i",
+        "count"
+      ],
+      "local_count": 16,
+      "instruction_count": 123,
+      "name_range": [
+        23345,
+        23354
+      ]
+    },
+    {
+      "name": "first_leaf_r",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "lo",
+        "hi"
+      ],
+      "local_count": 7,
+      "instruction_count": 40,
+      "name_range": [
+        23606,
+        23618
+      ]
+    },
+    {
+      "name": "next_post_r",
+      "param_count": 7,
+      "param_names": [
+        "t",
+        "parents",
+        "lo",
+        "hi",
+        "i"
+      ],
+      "local_count": 9,
+      "instruction_count": 43,
+      "name_range": [
+        23736,
+        23747
+      ]
+    },
+    {
+      "name": "depth_at",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "start",
+        "i"
+      ],
+      "local_count": 4,
+      "instruction_count": 9,
+      "name_range": [
+        24027,
+        24035
+      ]
+    },
+    {
+      "name": "parent_at",
+      "param_count": 6,
+      "param_names": [
+        "t",
+        "d",
+        "start",
+        "i"
+      ],
+      "local_count": 6,
+      "instruction_count": 11,
+      "name_range": [
+        24122,
+        24131
+      ]
+    },
+    {
+      "name": "node_tag",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "start",
+        "i"
+      ],
+      "local_count": 4,
+      "instruction_count": 9,
+      "name_range": [
+        24232,
+        24240
+      ]
+    },
+    {
+      "name": "first_leaf",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "start"
+      ],
+      "local_count": 3,
+      "instruction_count": 8,
+      "name_range": [
+        24327,
+        24337
+      ]
+    },
+    {
+      "name": "next_post",
+      "param_count": 5,
+      "param_names": [
+        "t",
+        "parents",
+        "i"
+      ],
+      "local_count": 5,
+      "instruction_count": 11,
+      "name_range": [
+        24415,
+        24424
+      ]
+    },
+    {
+      "name": "is_extended",
+      "param_count": 2,
+      "param_names": [
+        "t"
+      ],
+      "local_count": 6,
+      "instruction_count": 81,
+      "name_range": [
+        24750,
+        24761
+      ]
+    },
+    {
+      "name": "ext_param_pos",
+      "param_count": 3,
+      "param_names": [
+        "t",
+        "k"
+      ],
+      "local_count": 8,
+      "instruction_count": 54,
+      "name_range": [
+        25012,
+        25025
+      ]
+    },
+    {
+      "name": "ext_validate",
+      "param_count": 9,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "field"
+      ],
+      "local_count": 25,
+      "instruction_count": 438,
+      "name_range": [
+        25185,
+        25197
+      ]
+    },
+    {
+      "name": "block_kind",
+      "param_count": 4,
+      "param_names": [
+        "t",
+        "open",
+        "floor"
+      ],
+      "local_count": 9,
+      "instruction_count": 63,
+      "name_range": [
+        27052,
+        27062
+      ]
+    },
+    {
+      "name": "ext_check_expr",
+      "param_count": 11,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "lo",
+        "hi",
+        "field"
+      ],
+      "local_count": 22,
+      "instruction_count": 372,
+      "name_range": [
+        27303,
+        27317
+      ]
+    },
+    {
+      "name": "ext_check_block",
+      "param_count": 11,
+      "param_names": [
+        "s",
+        "a",
+        "b",
+        "t",
+        "start",
+        "end",
+        "field"
+      ],
+      "local_count": 36,
+      "instruction_count": 687,
+      "name_range": [
+        29587,
+        29602
+      ]
+    }
+  ]
+}

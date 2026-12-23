@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_control.py
 ...........................
 ----------------------------------------------------------------------
-Ran 27 tests in 6.365s
+Ran 27 tests in 2.991s
 
 OK
 
-bootstrap-control: PASS (exit 0, 6.402s)
+bootstrap-control: PASS (exit 0, 3.022s)

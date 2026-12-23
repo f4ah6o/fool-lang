@@ -1,0 +1,1137 @@
+{
+  "files": [
+    "language/v1.fool",
+    "bootstrap/lexer.fool",
+    "bootstrap/parser.fool"
+  ],
+  "bytes": 33422,
+  "seconds": 21.613,
+  "status": "rejected",
+  "function_count": 0,
+  "adapter": {
+    "vendor": "",
+    "architecture": "",
+    "device": "Apple M4",
+    "description": "",
+    "stackgroup_min_size": 4,
+    "stackgroup_max_size": 128,
+    "vendor_id": 0,
+    "device_id": 0,
+    "adapter_type": "IntegratedGPU",
+    "backend_type": "Metal"
+  },
+  "dispatches": 118,
+  "diagnostics": [
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 133,
+      "end": 133,
+      "args": [],
+      "line": 3,
+      "col": 67,
+      "context": " [ASCII byte, precedence, direction, meaning ID].\n// A larger preceden"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 297,
+      "end": 297,
+      "args": [],
+      "line": 6,
+      "col": 44,
+      "context": "Type table rows are [meaning ID, left type, right type, result type].\n"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 580,
+      "end": 586,
+      "args": [],
+      "line": 14,
+      "col": 3,
+      "context": "perator table.\n\nfn op_rows() -> u32 {\n  return 2\n}\n\nfn op_at(row: u32, col: "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 639,
+      "end": 641,
+      "args": [],
+      "line": 18,
+      "col": 10,
+      "context": "t(row: u32, col: u32) -> u32 {\n  if col == 0 {\n    if row == 0 { return "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 1095,
+      "end": 1095,
+      "args": [],
+      "line": 39,
+      "col": 17,
+      "context": " the\n// operator table.\nfn meaning_of(symbol: u32) -> u32 {\n  for row "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 1253,
+      "end": 1259,
+      "args": [],
+      "line": 49,
+      "col": 3,
+      "context": "  return 0\n}\n\nfn type_rows() -> u32 {\n  return 2\n}\n\nfn type_at(row: u32, col"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 1314,
+      "end": 1316,
+      "args": [],
+      "line": 53,
+      "col": 10,
+      "context": "t(row: u32, col: u32) -> u32 {\n  if col == 0 {\n    if row == 0 { return "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 2189,
+      "end": 2191,
+      "args": [],
+      "line": 91,
+      "col": 12,
+      "context": ": u32 = 0\n  for i in 0..32 {\n    if ((b >> i) & 1) == 1 {\n      acc = ac"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 2380,
+      "end": 2382,
+      "args": [],
+      "line": 100,
+      "col": 14,
+      "context": ", a: u32, b: u32) -> u32 {\n  if meaning == 1 {\n    return a + b\n  }\n  if"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 2573,
+      "end": 2574,
+      "args": [],
+      "line": 111,
+      "col": 8,
+      "context": "tput.\nfn digit(c: u32) -> bool {\n  if c < 48 { return false }\n  return "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 2650,
+      "end": 2652,
+      "args": [],
+      "line": 116,
+      "col": 8,
+      "context": "7\n}\n\nfn letter(c: u32) -> bool {\n  if c == 95 { return true }\n  if c < 6"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 2811,
+      "end": 2816,
+      "args": [],
+      "line": 124,
+      "col": 6,
+      "context": "= 122\n}\n\nfn word(c: u32) -> bool {\n  if digit(c) { return true }\n  return l"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 2943,
+      "end": 2943,
+      "args": [],
+      "line": 129,
+      "col": 17,
+      "context": "t contains an operator.\nfn resume_at(s: [u32], i: u32) -> u32 {\n  if s"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 2943,
+      "end": 2943,
+      "args": [],
+      "line": 129,
+      "col": 17,
+      "context": "t contains an operator.\nfn resume_at(s: [u32], i: u32) -> u32 {\n  if s"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 3195,
+      "end": 3195,
+      "args": [],
+      "line": 140,
+      "col": 17,
+      "context": "\n  }\n  return len(s)\n}\n\nfn token_end(s: [u32], i: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 3195,
+      "end": 3195,
+      "args": [],
+      "line": 140,
+      "col": 17,
+      "context": "\n  }\n  return len(s)\n}\n\nfn token_end(s: [u32], i: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 4683,
+      "end": 4683,
+      "args": [],
+      "line": 197,
+      "col": 18,
+      "context": " 3 }\n  }\n  return 0\n}\n\nfn token_kind(s: [u32], i: u32, end: u32) -> u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 4683,
+      "end": 4683,
+      "args": [],
+      "line": 197,
+      "col": 18,
+      "context": " 3 }\n  }\n  return 0\n}\n\nfn token_kind(s: [u32], i: u32, end: u32) -> u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 5295,
+      "end": 5295,
+      "args": [],
+      "line": 222,
+      "col": 15,
+      "context": " return 3 }\n  return 4\n}\n\nfn decimal(s: [u32], i: u32, end: u32, check"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 5295,
+      "end": 5295,
+      "args": [],
+      "line": 222,
+      "col": 15,
+      "context": " return 3 }\n  return 4\n}\n\nfn decimal(s: [u32], i: u32, end: u32, check"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 5859,
+      "end": 5859,
+      "args": [],
+      "line": 238,
+      "col": 14,
+      "context": "ols keep their ASCII byte.\nfn symbol(s: [u32], a: u32, b: u32) -> u32 "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 5859,
+      "end": 5859,
+      "args": [],
+      "line": 238,
+      "col": 14,
+      "context": "ols keep their ASCII byte.\nfn symbol(s: [u32], a: u32, b: u32) -> u32 "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7142,
+      "end": 7142,
+      "args": [],
+      "line": 283,
+      "col": 17,
+      "context": "rn 21 } }\n  return 2\n}\n\nfn same_name(s: [u32], a: u32, b: u32, c: u32,"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7142,
+      "end": 7142,
+      "args": [],
+      "line": 283,
+      "col": 17,
+      "context": "rn 21 } }\n  return 2\n}\n\nfn same_name(s: [u32], a: u32, b: u32, c: u32,"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 7395,
+      "end": 7397,
+      "args": [],
+      "line": 294,
+      "col": 12,
+      "context": "e: u32, index: u32) -> u32 {\n  if field == 0 { return code }\n  return in"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 7477,
+      "end": 7479,
+      "args": [],
+      "line": 298,
+      "col": 44,
+      "context": "param_at(k: u32) -> u32 { return 3 + (k << 2) }\n\n// The document driver "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7579,
+      "end": 7579,
+      "args": [],
+      "line": 301,
+      "col": 23,
+      "context": " separate module.\nfn declaration_end(t: [u32], start: u32) -> u32 {\n  "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7579,
+      "end": 7579,
+      "args": [],
+      "line": 301,
+      "col": 23,
+      "context": " separate module.\nfn declaration_end(t: [u32], start: u32) -> u32 {\n  "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7706,
+      "end": 7706,
+      "args": [],
+      "line": 308,
+      "col": 14,
+      "context": "i }\n  }\n  return len(t)\n}\n\nfn lookup(s: [u32], a: [u32], b: [u32], i: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7706,
+      "end": 7706,
+      "args": [],
+      "line": 308,
+      "col": 14,
+      "context": "i }\n  }\n  return len(t)\n}\n\nfn lookup(s: [u32], a: [u32], b: [u32], i: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7901,
+      "end": 7901,
+      "args": [],
+      "line": 316,
+      "col": 10,
+      "context": "turn k }\n  }\n  return count\n}\n\nfn at(t: [u32], i: u32) -> u32 {\n  if i"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 7901,
+      "end": 7901,
+      "args": [],
+      "line": 316,
+      "col": 10,
+      "context": "turn k }\n  }\n  return count\n}\n\nfn at(t: [u32], i: u32) -> u32 {\n  if i"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 8089,
+      "end": 8091,
+      "args": [],
+      "line": 323,
+      "col": 8,
+      "context": "\nfn cmp_meaning(c: u32) -> u32 {\n  if c == 9 { return 3 }\n  if c == 10 {"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 8369,
+      "end": 8371,
+      "args": [],
+      "line": 334,
+      "col": 8,
+      "context": "\nfn bit_meaning(c: u32) -> u32 {\n  if c == 19 { return 11 }\n  if c == 20"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 8495,
+      "end": 8506,
+      "args": [],
+      "line": 341,
+      "col": 6,
+      "context": "\n\nfn is_operator(c: u32) -> bool {\n  if cmp_meaning(c) != 0 { return true }\n  if "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 8641,
+      "end": 8643,
+      "args": [],
+      "line": 347,
+      "col": 8,
+      "context": "fn is_leaf_sym(c: u32) -> bool {\n  if c == 1 { return true }\n  if c == 2"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 8838,
+      "end": 8849,
+      "args": [],
+      "line": 355,
+      "col": 6,
+      "context": "table.\nfn prec_of(c: u32) -> u32 {\n  if cmp_meaning(c) != 0 { return 5 }\n  if bit"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 9067,
+      "end": 9078,
+      "args": [],
+      "line": 366,
+      "col": 6,
+      "context": ", 1)\n}\n\nfn dir_of(c: u32) -> u32 {\n  if cmp_meaning(c) != 0 { return 0 }\n  if bit"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 9443,
+      "end": 9445,
+      "args": [],
+      "line": 376,
+      "col": 8,
+      "context": " left: u32, right: u32) -> u32 {\n  if m == 3 {\n    if left == right {\n  "
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 10328,
+      "end": 10335,
+      "args": [],
+      "line": 423,
+      "col": 6,
+      "context": "2, left: u32, right: u32) -> u32 {\n  if op_side(m, left, right) != 0 { return"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 10548,
+      "end": 10548,
+      "args": [],
+      "line": 430,
+      "col": 21,
+      "context": "at i, or limit + 1.\nfn call_span_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 10548,
+      "end": 10548,
+      "args": [],
+      "line": 430,
+      "col": 21,
+      "context": "at i, or limit + 1.\nfn call_span_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 11094,
+      "end": 11094,
+      "args": [],
+      "line": 446,
+      "col": 18,
+      "context": "ate expression levels.\nfn check_expr(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 11094,
+      "end": 11094,
+      "args": [],
+      "line": 446,
+      "col": 18,
+      "context": "ate expression levels.\nfn check_expr(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 12576,
+      "end": 12576,
+      "args": [],
+      "line": 494,
+      "col": 21,
+      "context": "+ 1 when unmatched.\nfn match_bracket(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 12576,
+      "end": 12576,
+      "args": [],
+      "line": 494,
+      "col": 21,
+      "context": "+ 1 when unmatched.\nfn match_bracket(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 12928,
+      "end": 12928,
+      "args": [],
+      "line": 506,
+      "col": 19,
+      "context": "t + 1 when unmatched.\nfn match_paren(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 12928,
+      "end": 12928,
+      "args": [],
+      "line": 506,
+      "col": 19,
+      "context": "t + 1 when unmatched.\nfn match_paren(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 13351,
+      "end": 13351,
+      "args": [],
+      "line": 519,
+      "col": 16,
+      "context": " [ expr ]` (Draft 09 D).\nfn expr_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 13351,
+      "end": 13351,
+      "args": [],
+      "line": 519,
+      "col": 16,
+      "context": " [ expr ]` (Draft 09 D).\nfn expr_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15050,
+      "end": 15050,
+      "args": [],
+      "line": 584,
+      "col": 19,
+      "context": " the enclosing block.\nfn match_brace(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15050,
+      "end": 15050,
+      "args": [],
+      "line": 584,
+      "col": 19,
+      "context": " the enclosing block.\nfn match_brace(t: [u32], open: u32, limit: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15399,
+      "end": 15399,
+      "args": [],
+      "line": 596,
+      "col": 15,
+      "context": "hing no lower than floor.\nfn open_of(t: [u32], i: u32, floor: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15399,
+      "end": 15399,
+      "args": [],
+      "line": 596,
+      "col": 15,
+      "context": "hing no lower than floor.\nfn open_of(t: [u32], i: u32, floor: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15739,
+      "end": 15739,
+      "args": [],
+      "line": 610,
+      "col": 17,
+      "context": " 2 if, 0 anything else.\nfn stmt_kind(t: [u32], i: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15739,
+      "end": 15739,
+      "args": [],
+      "line": 610,
+      "col": 17,
+      "context": " 2 if, 0 anything else.\nfn stmt_kind(t: [u32], i: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15867,
+      "end": 15867,
+      "args": [],
+      "line": 617,
+      "col": 16,
+      "context": "return 2 }\n  return 0\n}\n\nfn stmt_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 15867,
+      "end": 15867,
+      "args": [],
+      "line": 617,
+      "col": 16,
+      "context": "return 2 }\n  return 0\n}\n\nfn stmt_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 16457,
+      "end": 16457,
+      "args": [],
+      "line": 636,
+      "col": 18,
+      "context": "when there is no else.\nfn else_start(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 16457,
+      "end": 16457,
+      "args": [],
+      "line": 636,
+      "col": 18,
+      "context": "when there is no else.\nfn else_start(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 16867,
+      "end": 16867,
+      "args": [],
+      "line": 649,
+      "col": 16,
+      "context": "0 when there is no else.\nfn else_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 16867,
+      "end": 16867,
+      "args": [],
+      "line": 649,
+      "col": 16,
+      "context": "0 when there is no else.\nfn else_end(t: [u32], i: u32, limit: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 17392,
+      "end": 17392,
+      "args": [],
+      "line": 663,
+      "col": 20,
+      "context": "s definitely return.\nfn stmt_returns(t: [u32], i: u32, limit: u32, the"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 17392,
+      "end": 17392,
+      "args": [],
+      "line": 663,
+      "col": 20,
+      "context": "s definitely return.\nfn stmt_returns(t: [u32], i: u32, limit: u32, the"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 17877,
+      "end": 17877,
+      "args": [],
+      "line": 675,
+      "col": 19,
+      "context": " be followed by else.\nfn check_block(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 17877,
+      "end": 17877,
+      "args": [],
+      "line": 675,
+      "col": 19,
+      "context": " be followed by else.\nfn check_block(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 19654,
+      "end": 19654,
+      "args": [],
+      "line": 727,
+      "col": 16,
+      "context": "type ID (1 u32, 2 bool).\nfn validate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 19654,
+      "end": 19654,
+      "args": [],
+      "line": 727,
+      "col": 16,
+      "context": "type ID (1 u32, 2 bool).\nfn validate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 20615,
+      "end": 20615,
+      "args": [],
+      "line": 754,
+      "col": 21,
+      "context": "field, count, p)\n}\n\nfn validate_body(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 20615,
+      "end": 20615,
+      "args": [],
+      "line": 754,
+      "col": 21,
+      "context": "field, count, p)\n}\n\nfn validate_body(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21354,
+      "end": 21354,
+      "args": [],
+      "line": 775,
+      "col": 18,
+      "context": "ter k (1 u32, 2 bool).\nfn param_type(t: [u32], k: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21354,
+      "end": 21354,
+      "args": [],
+      "line": 775,
+      "col": 18,
+      "context": "ter k (1 u32, 2 bool).\nfn param_type(t: [u32], k: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21556,
+      "end": 21556,
+      "args": [],
+      "line": 782,
+      "col": 18,
+      "context": "on or writes to input.\nfn depth_at_r(t: [u32], lo: u32, hi: u32, i: u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21556,
+      "end": 21556,
+      "args": [],
+      "line": 782,
+      "col": 18,
+      "context": "on or writes to input.\nfn depth_at_r(t: [u32], lo: u32, hi: u32, i: u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21738,
+      "end": 21738,
+      "args": [],
+      "line": 791,
+      "col": 14,
+      "context": "967295 }\n  }\n  return d\n}\n\nfn before(t: [u32], d: [u32], lo: u32, i: u"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 21738,
+      "end": 21738,
+      "args": [],
+      "line": 791,
+      "col": 14,
+      "context": "967295 }\n  }\n  return d\n}\n\nfn before(t: [u32], d: [u32], lo: u32, i: u"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22158,
+      "end": 22158,
+      "args": [],
+      "line": 804,
+      "col": 24,
+      "context": " return i < j\n}\n\nfn left_candidate_r(t: [u32], d: [u32], lo: u32, hi: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22158,
+      "end": 22158,
+      "args": [],
+      "line": 804,
+      "col": 24,
+      "context": " return i < j\n}\n\nfn left_candidate_r(t: [u32], d: [u32], lo: u32, hi: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22362,
+      "end": 22362,
+      "args": [],
+      "line": 813,
+      "col": 19,
+      "context": " }\n  }\n  return hi\n}\n\nfn parent_at_r(t: [u32], d: [u32], lo: u32, hi: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22362,
+      "end": 22362,
+      "args": [],
+      "line": 813,
+      "col": 19,
+      "context": " }\n  }\n  return hi\n}\n\nfn parent_at_r(t: [u32], d: [u32], lo: u32, hi: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22807,
+      "end": 22807,
+      "args": [],
+      "line": 827,
+      "col": 18,
+      "context": "+ 3). 0 is not a node.\nfn node_tag_r(t: [u32], lo: u32, hi: u32, i: u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 22807,
+      "end": 22807,
+      "args": [],
+      "line": 827,
+      "col": 18,
+      "context": "+ 3). 0 is not a node.\nfn node_tag_r(t: [u32], lo: u32, hi: u32, i: u3"
+    },
+    {
+      "code": "E0002",
+      "severity": "error",
+      "start": 23207,
+      "end": 23209,
+      "args": [],
+      "line": 843,
+      "col": 10,
+      "context": "\nfn meaning(tag: u32) -> u32 {\n  if tag == 1 { return 0 }\n  if tag == 2 "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23358,
+      "end": 23358,
+      "args": [],
+      "line": 849,
+      "col": 17,
+      "context": "tag + 4294967293, 3)\n}\n\nfn immediate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23358,
+      "end": 23358,
+      "args": [],
+      "line": 849,
+      "col": 17,
+      "context": "tag + 4294967293, 3)\n}\n\nfn immediate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23622,
+      "end": 23622,
+      "args": [],
+      "line": 857,
+      "col": 20,
+      "context": "rn 0 }\n  return 0\n}\n\nfn first_leaf_r(t: [u32], lo: u32, hi: u32) -> u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23622,
+      "end": 23622,
+      "args": [],
+      "line": 857,
+      "col": 20,
+      "context": "rn 0 }\n  return 0\n}\n\nfn first_leaf_r(t: [u32], lo: u32, hi: u32) -> u3"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23751,
+      "end": 23751,
+      "args": [],
+      "line": 864,
+      "col": 19,
+      "context": " }\n  }\n  return hi\n}\n\nfn next_post_r(t: [u32], parents: [u32], lo: u32"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 23751,
+      "end": 23751,
+      "args": [],
+      "line": 864,
+      "col": 19,
+      "context": " }\n  }\n  return hi\n}\n\nfn next_post_r(t: [u32], parents: [u32], lo: u32"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24039,
+      "end": 24039,
+      "args": [],
+      "line": 872,
+      "col": 16,
+      "context": "le-expression interface.\nfn depth_at(t: [u32], start: u32, i: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24039,
+      "end": 24039,
+      "args": [],
+      "line": 872,
+      "col": 16,
+      "context": "le-expression interface.\nfn depth_at(t: [u32], start: u32, i: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24135,
+      "end": 24135,
+      "args": [],
+      "line": 876,
+      "col": 17,
+      "context": "t, start, len(t), i)\n}\n\nfn parent_at(t: [u32], d: [u32], start: u32, i"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24135,
+      "end": 24135,
+      "args": [],
+      "line": 876,
+      "col": 17,
+      "context": "t, start, len(t), i)\n}\n\nfn parent_at(t: [u32], d: [u32], start: u32, i"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24244,
+      "end": 24244,
+      "args": [],
+      "line": 880,
+      "col": 16,
+      "context": " d, start, len(t), i)\n}\n\nfn node_tag(t: [u32], start: u32, i: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24244,
+      "end": 24244,
+      "args": [],
+      "line": 880,
+      "col": 16,
+      "context": " d, start, len(t), i)\n}\n\nfn node_tag(t: [u32], start: u32, i: u32) -> "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24341,
+      "end": 24341,
+      "args": [],
+      "line": 884,
+      "col": 18,
+      "context": ", start, len(t), i)\n}\n\nfn first_leaf(t: [u32], start: u32) -> u32 {\n  "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24341,
+      "end": 24341,
+      "args": [],
+      "line": 884,
+      "col": 18,
+      "context": ", start, len(t), i)\n}\n\nfn first_leaf(t: [u32], start: u32) -> u32 {\n  "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24428,
+      "end": 24428,
+      "args": [],
+      "line": 888,
+      "col": 17,
+      "context": "_r(t, start, len(t))\n}\n\nfn next_post(t: [u32], parents: [u32], i: u32)"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24428,
+      "end": 24428,
+      "args": [],
+      "line": 888,
+      "col": 17,
+      "context": "_r(t, start, len(t))\n}\n\nfn next_post(t: [u32], parents: [u32], i: u32)"
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24765,
+      "end": 24765,
+      "args": [],
+      "line": 897,
+      "col": 19,
+      "context": "above byte-for-byte.\n\nfn is_extended(t: [u32]) -> u32 {\n  for i in 0.."
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 24765,
+      "end": 24765,
+      "args": [],
+      "line": 897,
+      "col": 19,
+      "context": "above byte-for-byte.\n\nfn is_extended(t: [u32]) -> u32 {\n  for i in 0.."
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 25029,
+      "end": 25029,
+      "args": [],
+      "line": 909,
+      "col": 21,
+      "context": "}\n  }\n  return 0\n}\n\nfn ext_param_pos(t: [u32], k: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 25029,
+      "end": 25029,
+      "args": [],
+      "line": 909,
+      "col": 21,
+      "context": "}\n  }\n  return 0\n}\n\nfn ext_param_pos(t: [u32], k: u32) -> u32 {\n  let "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 25201,
+      "end": 25201,
+      "args": [],
+      "line": 918,
+      "col": 20,
+      "context": " }\n  }\n  return p\n}\n\nfn ext_validate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 25201,
+      "end": 25201,
+      "args": [],
+      "line": 918,
+      "col": 20,
+      "context": " }\n  }\n  return p\n}\n\nfn ext_validate(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 27066,
+      "end": 27066,
+      "args": [],
+      "line": 974,
+      "col": 18,
+      "context": "nested block keywords.\nfn block_kind(t: [u32], open: u32, floor: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 27066,
+      "end": 27066,
+      "args": [],
+      "line": 974,
+      "col": 18,
+      "context": "nested block keywords.\nfn block_kind(t: [u32], open: u32, floor: u32) "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 27321,
+      "end": 27321,
+      "args": [],
+      "line": 986,
+      "col": 22,
+      "context": "\n  }\n  return 2\n}\n\nfn ext_check_expr(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 27321,
+      "end": 27321,
+      "args": [],
+      "line": 986,
+      "col": 22,
+      "context": "\n  }\n  return 2\n}\n\nfn ext_check_expr(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 29606,
+      "end": 29606,
+      "args": [],
+      "line": 1063,
+      "col": 23,
+      "context": ") }\n  return 0\n}\n\nfn ext_check_block(s: [u32], a: [u32], b: [u32], t: "
+    },
+    {
+      "code": "E0001",
+      "severity": "error",
+      "start": 29606,
+      "end": 29606,
+      "args": [],
+      "line": 1063,
+      "col": 23,
+      "context": ") }\n  return 0\n}\n\nfn ext_check_block(s: [u32], a: [u32], b: [u32], t: "
+    }
+  ],
+  "functions": []
+}

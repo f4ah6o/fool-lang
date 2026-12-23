@@ -1,0 +1,42 @@
+{
+  "gpu_wasm": "/Users/fu2hito/src/fool-lang/gpu/compiler/results/draft13-m4-gpu-parser.wasm",
+  "gpu_bytes": 12660,
+  "cpu_stage2_bytes": 18765,
+  "cases": 969,
+  "traps": 0,
+  "mismatches": 0,
+  "mismatch_rows": [],
+  "exports_tested": {
+    "cmp_meaning": 13,
+    "bit_meaning": 13,
+    "op_rows": 1,
+    "op_at": 65,
+    "op_index": 13,
+    "is_operator": 13,
+    "is_leaf_sym": 13,
+    "prec_of": 13,
+    "dir_of": 13,
+    "type_rows": 1,
+    "type_at": 65,
+    "type_of": 240,
+    "op_side": 240,
+    "op_type": 240,
+    "param_at": 13,
+    "meaning": 13
+  },
+  "inputs": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    9,
+    10,
+    11,
+    12,
+    13,
+    38,
+    60
+  ]
+}

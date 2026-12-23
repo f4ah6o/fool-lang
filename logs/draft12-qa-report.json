@@ -1,6 +1,6 @@
 {
   "schema": "fool-draft12-qa/1",
-  "generated_at": "2026-12-23T23:31:56+0900",
+  "generated_at": "2026-12-24T01:11:17+0900",
   "environment": {
     "python": "3.13.18",
     "node": "/Users/fu2hito/.vite-plus/js_runtime/node/26.15.1/bin/node",
@@ -108,7 +108,7 @@
         ],
         "checked": 5
       },
-      "seconds": 10.7
+      "seconds": 10.601
     },
     {
       "group": "A",
@@ -327,7 +327,7 @@
           }
         ]
       },
-      "seconds": 10.948
+      "seconds": 11.424
     },
     {
       "group": "A",
@@ -360,7 +360,7 @@
         "killed": 5,
         "total": 5
       },
-      "seconds": 9.957
+      "seconds": 10.357
     },
     {
       "group": "A2",
@@ -532,7 +532,7 @@
         ],
         "checked": 16
       },
-      "seconds": 0.069
+      "seconds": 0.07
     },
     {
       "group": "A2",
@@ -540,7 +540,7 @@
       "needs_gpu": false,
       "status": "PASS",
       "data": {
-        "mutant_compile_seconds": 0.069,
+        "mutant_compile_seconds": 0.053,
         "mutant_bytes": 56380,
         "mutant_sha256": "b4100f85dfaee19f456147d7a0c24ade55b3193d57a76bd40d24b85553785ba7",
         "negatives_accepted_by_mutant": 3,
@@ -565,7 +565,7 @@
           }
         ]
       },
-      "seconds": 0.174
+      "seconds": 0.163
     },
     {
       "group": "M2",
@@ -655,14 +655,14 @@
             ]
           ]
         ],
-        "compile_seconds": 0.2527,
+        "compile_seconds": 0.2764,
         "byte_exact_with_hand_written_oracle": true,
         "oracle_bytes": 82,
         "oracle_sha256": "3cfb00979867bda1dbaf59daa3706eb6900efa3b8665bbc89d510e0640cb4146",
         "cpu_baseline_byte_exact": false,
         "cpu_baseline_bytes": 170
       },
-      "seconds": 8.102
+      "seconds": 8.57
     },
     {
       "group": "M2",
@@ -767,7 +767,7 @@
           }
         ]
       },
-      "seconds": 9.063
+      "seconds": 9.571
     },
     {
       "group": "M3",
@@ -833,7 +833,7 @@
             "index": 0
           }
         ],
-        "compile_seconds": 8.0888,
+        "compile_seconds": 8.4908,
         "plan_functions": [
           "op_rows",
           "op_at",
@@ -923,7 +923,7 @@
         "cpu_baseline_matches_gpu_bytes": false,
         "wasm_validate": "ok"
       },
-      "seconds": 9.659
+      "seconds": 10.181
     },
     {
       "group": "R",
@@ -980,7 +980,7 @@
           }
         ]
       },
-      "seconds": 8.28
+      "seconds": 8.921
     },
     {
       "group": "R",
@@ -1027,7 +1027,7 @@
           }
         ]
       },
-      "seconds": 8.472
+      "seconds": 8.877
     },
     {
       "group": "R",
@@ -1050,7 +1050,7 @@
           "evaluate_op"
         ]
       },
-      "seconds": 8.833
+      "seconds": 9.027
     },
     {
       "group": "R",
@@ -1062,7 +1062,7 @@
         "module_sha256": "d7526463232f1769594fe21df5fb5b5dc5bb1ef3df62f17763d1503c76075a6a",
         "deterministic": true
       },
-      "seconds": 9.178
+      "seconds": 9.685
     },
     {
       "group": "D",
@@ -1071,7 +1071,7 @@
       "status": "PASS",
       "data": {
         "overall_status": "success",
-        "elapsed_seconds": 11.04,
+        "elapsed_seconds": 11.599,
         "stage1_bytes": 56423,
         "stage2_bytes": 85233,
         "stage3_bytes": 85233,
@@ -1089,7 +1089,7 @@
           }
         }
       },
-      "seconds": 11.078
+      "seconds": 11.633
     },
     {
       "group": "D",
@@ -1108,8 +1108,8 @@
         "compiler_bytes": 85233,
         "compiler_sha256": "50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72",
         "source_sha256": "c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446",
-        "dist_build_seconds": 15.297,
-        "rebuild_seconds": 4.212,
+        "dist_build_seconds": 15.958,
+        "rebuild_seconds": 4.2,
         "rebuilt_equals_shipped": true,
         "unseen_bytes": 139,
         "unseen_sha256": "5ccc0a5ba851a3b1fa562bf7d8d68663913abe908c334bd14b88dbe6e6bc14ba",
@@ -1135,7 +1135,7 @@
           "wasm_validate": "ok"
         }
       },
-      "seconds": 19.643
+      "seconds": 20.304
     }
   ],
   "counts": {

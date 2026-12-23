@@ -1,14 +1,14 @@
 $ python bootstrap/tests/test_draft11_qa.py
 ...........
 ----------------------------------------------------------------------
-Ran 11 tests in 108.563s
+Ran 11 tests in 73.156s
 
 OK
-distribution written to /private/var/folders/lb/zfx9k8x5337c1kp4g_3bflx80000gn/T/fool-d11-dist-build-l46rsuj_
+distribution written to /private/var/folders/lb/zfx9k8x5337c1kp4g_3bflx80000gn/T/fool-d11-dist-build-k8lht5g1
   compiler.wasm  85233 bytes  sha256 50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72
   compiler.fool  324257 bytes  sha256 c7486bfebcebc5dc0991d5ee094f7df97250da728ee416e177997b6cf9dbe446
   launcher.mjs, README.md, manifest.json
   Stage2 == Stage3 raw bytes: True
   unseen probe: [7, 7, 25, 142]
 
-draft11-qa: PASS (exit 0, 108.659s)
+draft11-qa: PASS (exit 0, 73.209s)

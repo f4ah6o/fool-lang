@@ -41,4 +41,4 @@ $ bash -c 'tmp=$(mktemp -d); trap '"'"'rm -rf "$tmp"'"'"' EXIT; lean -o "$tmp/Ge
 'Fool.IrSemantics.evalFlat_lower_eq_eval_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Fool.IrSemantics.evalFlat_lower_via_tree' depends on axioms: [propext, Classical.choice, Quot.sound]
 
-FlatIRRoundTrip: PASS (exit 0, 1.232s)
+FlatIRRoundTrip: PASS (exit 0, 1.135s)

@@ -2,4 +2,4 @@ $ python -c 'import numpy,wgpu; print(numpy.__version__,wgpu.__version__); a=wgp
 2.5.5 0.33.0
 {'vendor': '', 'architecture': '', 'device': 'Apple M4', 'description': '', 'stackgroup_min_size': 4, 'stackgroup_max_size': 128, 'vendor_id': 0, 'device_id': 0, 'adapter_type': 'IntegratedGPU', 'backend_type': 'Metal'}
 
-adapter: PASS (exit 0, 0.474s)
+adapter: PASS (exit 0, 0.335s)

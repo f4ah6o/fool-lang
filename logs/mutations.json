@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-23T21:45:28+0900",
+  "generated_at": "2026-12-24T01:24:29+0900",
   "source_root": ".",
   "runner": "./qa/run_conformance.py",
   "summary": {
@@ -36,7 +36,7 @@
         "frontend.analyze.with_loaded_rules",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 208.03
+      "elapsed": 7.01
     },
     {
       "id": "M02",
@@ -73,7 +73,7 @@
         "lsp.diagnostics.linter_warning_x_times_1",
         "seed.load_rules.default_equals_contract"
       ],
-      "elapsed": 154.41
+      "elapsed": 36.91
     },
     {
       "id": "M03",
@@ -97,7 +97,7 @@
       "matched_expected_prefixes": [
         "placement.layout.max_total."
       ],
-      "elapsed": 144.72
+      "elapsed": 8.71
     },
     {
       "id": "M04",
@@ -124,7 +124,7 @@
       "matched_expected_prefixes": [
         "placement.owners.section13_mixed_lengths"
       ],
-      "elapsed": 105.94
+      "elapsed": 8.78
     },
     {
       "id": "M05",
@@ -176,7 +176,7 @@
         "frontend.analyze.linter.x_times_2_no_warning",
         "lsp.diagnostics.linter_warning_x_times_1"
       ],
-      "elapsed": 173.0
+      "elapsed": 128.65
     },
     {
       "id": "M06",
@@ -201,7 +201,7 @@
       "matched_expected_prefixes": [
         "frontend.analyze.generalization.maximum_u32_literal"
       ],
-      "elapsed": 51.92
+      "elapsed": 8.72
     },
     {
       "id": "M07",
@@ -239,7 +239,7 @@
         "frontend.analyze.diagnostic.mul_type_mismatch_true",
         "lsp.diagnostics.type_mismatch_true_span"
       ],
-      "elapsed": 119.92
+      "elapsed": 38.76
     },
     {
       "id": "M08",
@@ -270,7 +270,7 @@
         "frontend.analyze.diagnostic.missing_rhs_of_plus",
         "lsp.diagnostics.missing_rhs_after_change"
       ],
-      "elapsed": 109.14
+      "elapsed": 38.81
     },
     {
       "id": "M09",
@@ -296,7 +296,7 @@
         "frontend.format.section11_base",
         "lsp.formatting.section11"
       ],
-      "elapsed": 110.4
+      "elapsed": 9.15
     },
     {
       "id": "M10",
@@ -322,7 +322,7 @@
       "matched_expected_prefixes": [
         "targets.wasm.section11_base"
       ],
-      "elapsed": 93.42
+      "elapsed": 8.95
     },
     {
       "id": "M11",
@@ -350,7 +350,7 @@
       "matched_expected_prefixes": [
         "targets.wgsl.section11_base"
       ],
-      "elapsed": 98.83
+      "elapsed": 8.88
     },
     {
       "id": "M12",
@@ -371,7 +371,7 @@
       "matched_expected_prefixes": [
         "targets.lean.kernel_eval"
       ],
-      "elapsed": 39.94
+      "elapsed": 7.86
     },
     {
       "id": "M13",
@@ -397,7 +397,7 @@
       "matched_expected_prefixes": [
         "seed.evaluate.section11_base"
       ],
-      "elapsed": 92.18
+      "elapsed": 8.99
     }
   ]
 }

@@ -1,0 +1,745 @@
+{
+  "schema": "fool-draft13-qa/1",
+  "generated_at": "2026-12-24T01:09:56+0900",
+  "environment": {
+    "python": "3.13.18",
+    "node": "/Users/fu2hito/.vite-plus/js_runtime/node/26.15.1/bin/node",
+    "wasm_validate": "/opt/homebrew/bin/wasm-validate"
+  },
+  "checks": [
+    {
+      "group": "model",
+      "name": "model.independent_vectors",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "cases": {
+          "op_rows": 1,
+          "op_at": 35,
+          "meaning_of": 21,
+          "type_rows": 1,
+          "type_at": 35,
+          "type_of": 125,
+          "mul32": 1250,
+          "eval_ref": 405,
+          "digit": 134,
+          "letter": 134,
+          "word": 134,
+          "op_index": 134,
+          "decimal": 598,
+          "resume_at": 126,
+          "token_end": 467,
+          "token_kind": 2096
+        },
+        "total": 5696,
+        "functions": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "mul32",
+          "eval_ref",
+          "digit",
+          "letter",
+          "word",
+          "resume_at",
+          "token_end",
+          "op_index",
+          "token_kind",
+          "decimal"
+        ]
+      },
+      "seconds": 0.033
+    },
+    {
+      "group": "struct",
+      "name": "struct.cpu_baseline_exports",
+      "needs_gpu": false,
+      "status": "PASS",
+      "data": {
+        "source_bytes": 5571,
+        "source_sha256": "68ee30582109ad80487a60f69cac6b81757a6fc60163711d5b34b0a8a361ba32",
+        "stage2": {
+          "bytes": 3514,
+          "sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+          "summary": {
+            "op_rows": 1,
+            "op_at": 35,
+            "meaning_of": 21,
+            "type_rows": 1,
+            "type_at": 35,
+            "type_of": 125,
+            "mul32": 1250,
+            "eval_ref": 405,
+            "digit": 134,
+            "letter": 134,
+            "word": 134,
+            "op_index": 134,
+            "resume_at": 126,
+            "token_end": 467,
+            "token_kind": 2096,
+            "decimal": 598
+          }
+        },
+        "stage3": {
+          "bytes": 3514,
+          "sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+          "summary": {
+            "op_rows": 1,
+            "op_at": 35,
+            "meaning_of": 21,
+            "type_rows": 1,
+            "type_at": 35,
+            "type_of": 125,
+            "mul32": 1250,
+            "eval_ref": 405,
+            "digit": 134,
+            "letter": 134,
+            "word": 134,
+            "op_index": 134,
+            "resume_at": 126,
+            "token_end": 467,
+            "token_kind": 2096,
+            "decimal": 598
+          }
+        },
+        "functions": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "mul32",
+          "eval_ref",
+          "digit",
+          "letter",
+          "word",
+          "resume_at",
+          "token_end",
+          "op_index",
+          "token_kind",
+          "decimal"
+        ]
+      },
+      "seconds": 1.954
+    },
+    {
+      "group": "gpu",
+      "name": "gpu.all16_functions",
+      "needs_gpu": true,
+      "status": "PASS",
+      "data": {
+        "module_bytes": 2345,
+        "module_sha256": "bc28e6df0af049a24996b92d59d24bbdbbfa73c0e2f4a85c1f3e48f5afdffccb",
+        "sections": [
+          "type",
+          "function",
+          "memory",
+          "export",
+          "code"
+        ],
+        "exports": [
+          {
+            "name": "op_rows",
+            "kind": "func",
+            "index": 0
+          },
+          {
+            "name": "op_at",
+            "kind": "func",
+            "index": 1
+          },
+          {
+            "name": "meaning_of",
+            "kind": "func",
+            "index": 2
+          },
+          {
+            "name": "type_rows",
+            "kind": "func",
+            "index": 3
+          },
+          {
+            "name": "type_at",
+            "kind": "func",
+            "index": 4
+          },
+          {
+            "name": "type_of",
+            "kind": "func",
+            "index": 5
+          },
+          {
+            "name": "mul32",
+            "kind": "func",
+            "index": 6
+          },
+          {
+            "name": "eval_ref",
+            "kind": "func",
+            "index": 7
+          },
+          {
+            "name": "digit",
+            "kind": "func",
+            "index": 8
+          },
+          {
+            "name": "letter",
+            "kind": "func",
+            "index": 9
+          },
+          {
+            "name": "word",
+            "kind": "func",
+            "index": 10
+          },
+          {
+            "name": "resume_at",
+            "kind": "func",
+            "index": 11
+          },
+          {
+            "name": "token_end",
+            "kind": "func",
+            "index": 12
+          },
+          {
+            "name": "op_index",
+            "kind": "func",
+            "index": 13
+          },
+          {
+            "name": "token_kind",
+            "kind": "func",
+            "index": 14
+          },
+          {
+            "name": "decimal",
+            "kind": "func",
+            "index": 15
+          },
+          {
+            "name": "memory",
+            "kind": "memory",
+            "index": 0
+          }
+        ],
+        "compile_seconds": 9.761,
+        "timings_ms": {
+          "frontend": 9550.798875,
+          "encoder": 210.097916,
+          "total": 9760.896791
+        },
+        "summary": {
+          "op_rows": 1,
+          "op_at": 35,
+          "meaning_of": 21,
+          "type_rows": 1,
+          "type_at": 35,
+          "type_of": 125,
+          "mul32": 1250,
+          "eval_ref": 405,
+          "digit": 134,
+          "letter": 134,
+          "word": 134,
+          "op_index": 134,
+          "resume_at": 126,
+          "token_end": 467,
+          "token_kind": 2096,
+          "decimal": 598
+        },
+        "cases_compared": 5696,
+        "cpu_stage2_sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+        "cpu_stage3_sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+        "cpu_stage2_equals_stage3": true,
+        "wasm_validate": "ok",
+        "mul32_cases": 1250
+      },
+      "seconds": 13.077
+    },
+    {
+      "group": "gpu",
+      "name": "gpu.abi_memory_layout",
+      "needs_gpu": true,
+      "status": "PASS",
+      "data": {
+        "layout_rows": [
+          {
+            "base": 0,
+            "check": "zero_length_decimal",
+            "result": [
+              {
+                "ok": true,
+                "value": 0
+              },
+              {
+                "ok": true,
+                "value": 0
+              }
+            ]
+          },
+          {
+            "base": 0,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": false,
+            "ok": true
+          },
+          {
+            "base": 4,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 8,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 12,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 64,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 64,
+            "check": "shortened_length",
+            "calls": 3,
+            "ok": true
+          },
+          {
+            "base": 256,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 1024,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          },
+          {
+            "base": 4096,
+            "calls": 138,
+            "guard_after": true,
+            "guard_before": true,
+            "ok": true
+          }
+        ]
+      },
+      "seconds": 10.524
+    },
+    {
+      "group": "gpu",
+      "name": "gpu.token_stream",
+      "needs_gpu": true,
+      "status": "PASS",
+      "data": {
+        "sources": {
+          "language/v1.fool": {
+            "bytes": 2468,
+            "tokens": 1036,
+            "valid_tokens": 440,
+            "invalid_tokens": 596,
+            "streams_equal": true
+          },
+          "bootstrap/lexer.fool": {
+            "bytes": 3102,
+            "tokens": 2014,
+            "valid_tokens": 971,
+            "invalid_tokens": 1043,
+            "streams_equal": true
+          },
+          "v1+LF+lexer (raw concatenation)": {
+            "bytes": 5571,
+            "tokens": 3051,
+            "valid_tokens": 1411,
+            "invalid_tokens": 1640,
+            "streams_equal": true
+          },
+          "empty": {
+            "bytes": 0,
+            "tokens": 0,
+            "valid_tokens": 0,
+            "invalid_tokens": 0,
+            "streams_equal": true
+          },
+          "whitespace_only": {
+            "bytes": 8,
+            "tokens": 8,
+            "valid_tokens": 0,
+            "invalid_tokens": 8,
+            "streams_equal": true
+          },
+          "comment_only_no_newline": {
+            "bytes": 50,
+            "tokens": 0,
+            "valid_tokens": 0,
+            "invalid_tokens": 0,
+            "streams_equal": true
+          },
+          "comments_and_whitespace": {
+            "bytes": 56,
+            "tokens": 24,
+            "valid_tokens": 8,
+            "invalid_tokens": 16,
+            "streams_equal": true
+          },
+          "operators_all": {
+            "bytes": 78,
+            "tokens": 63,
+            "valid_tokens": 29,
+            "invalid_tokens": 34,
+            "streams_equal": true
+          },
+          "operator_overlaps": {
+            "bytes": 55,
+            "tokens": 41,
+            "valid_tokens": 26,
+            "invalid_tokens": 15,
+            "streams_equal": true
+          },
+          "invalid_chars": {
+            "bytes": 57,
+            "tokens": 57,
+            "valid_tokens": 16,
+            "invalid_tokens": 41,
+            "streams_equal": true
+          },
+          "numbers": {
+            "bytes": 114,
+            "tokens": 21,
+            "valid_tokens": 11,
+            "invalid_tokens": 10,
+            "streams_equal": true
+          },
+          "long_digit_run": {
+            "bytes": 300,
+            "tokens": 1,
+            "valid_tokens": 1,
+            "invalid_tokens": 0,
+            "streams_equal": true
+          },
+          "long_word": {
+            "bytes": 800,
+            "tokens": 1,
+            "valid_tokens": 1,
+            "invalid_tokens": 0,
+            "streams_equal": true
+          },
+          "comment_inside_expr": {
+            "bytes": 23,
+            "tokens": 12,
+            "valid_tokens": 5,
+            "invalid_tokens": 7,
+            "streams_equal": true
+          },
+          "trailing_comment_no_eol": {
+            "bytes": 26,
+            "tokens": 14,
+            "valid_tokens": 8,
+            "invalid_tokens": 6,
+            "streams_equal": true
+          },
+          "crlf_comments": {
+            "bytes": 17,
+            "tokens": 5,
+            "valid_tokens": 1,
+            "invalid_tokens": 4,
+            "streams_equal": true
+          }
+        },
+        "total_tokens_per_implementation": 6348,
+        "tokens_compared": 19044,
+        "driver": "qa/draft13_runner.mjs"
+      },
+      "seconds": 11.693
+    },
+    {
+      "group": "gpu",
+      "name": "gpu.lexer_focus",
+      "needs_gpu": true,
+      "status": "PASS",
+      "data": {
+        "resume_at": [
+          {
+            "text": "//",
+            "indices": 2,
+            "ok": true
+          },
+          {
+            "text": "//a",
+            "indices": 3,
+            "ok": true
+          },
+          {
+            "text": "//a\nb",
+            "indices": 5,
+            "ok": true
+          },
+          {
+            "text": "//a\rb",
+            "indices": 5,
+            "ok": true
+          },
+          {
+            "text": "//a\r\nb",
+            "indices": 6,
+            "ok": true
+          },
+          {
+            "text": "/",
+            "indices": 1,
+            "ok": true
+          },
+          {
+            "text": "/a",
+            "indices": 2,
+            "ok": true
+          },
+          {
+            "text": "a//b",
+            "indices": 4,
+            "ok": true
+          },
+          {
+            "text": "//a\n//b",
+            "indices": 7,
+            "ok": true
+          },
+          {
+            "text": "x\n// tail",
+            "indices": 9,
+            "ok": true
+          },
+          {
+            "text": "// tail without newline",
+            "indices": 23,
+            "ok": true
+          }
+        ],
+        "resume_at_index_len": {
+          "ok": false,
+          "value": null,
+          "error": "unreachable"
+        },
+        "token_end": {
+          "indices": 66,
+          "ok": true
+        },
+        "token_kind": {
+          "indices": 85,
+          "ok": true
+        },
+        "decimal": [
+          {
+            "text": "0",
+            "digits": 1,
+            "check": 0,
+            "value": 0
+          },
+          {
+            "text": "0",
+            "digits": 1,
+            "check": 1,
+            "value": 0
+          },
+          {
+            "text": "00",
+            "digits": 2,
+            "check": 0,
+            "value": 0
+          },
+          {
+            "text": "00",
+            "digits": 2,
+            "check": 1,
+            "value": 0
+          },
+          {
+            "text": "1",
+            "digits": 1,
+            "check": 0,
+            "value": 1
+          },
+          {
+            "text": "1",
+            "digits": 1,
+            "check": 1,
+            "value": 0
+          },
+          {
+            "text": "4294967295",
+            "digits": 10,
+            "check": 0,
+            "value": 4294967295
+          },
+          {
+            "text": "4294967295",
+            "digits": 10,
+            "check": 1,
+            "value": 0
+          },
+          {
+            "text": "4294967296",
+            "digits": 10,
+            "check": 0,
+            "value": 1
+          },
+          {
+            "text": "4294967296",
+            "digits": 10,
+            "check": 1,
+            "value": 1
+          },
+          {
+            "text": "42949672950",
+            "digits": 11,
+            "check": 0,
+            "value": 1
+          },
+          {
+            "text": "42949672950",
+            "digits": 11,
+            "check": 1,
+            "value": 1
+          },
+          {
+            "text": "999999999999",
+            "digits": 80,
+            "check": 0,
+            "value": 1
+          },
+          {
+            "text": "999999999999",
+            "digits": 80,
+            "check": 1,
+            "value": 1
+          },
+          {
+            "text": "000000000000",
+            "digits": 80,
+            "check": 0,
+            "value": 0
+          },
+          {
+            "text": "000000000000",
+            "digits": 80,
+            "check": 1,
+            "value": 0
+          }
+        ]
+      },
+      "seconds": 12.649
+    },
+    {
+      "group": "gpu",
+      "name": "gpu.mutations",
+      "needs_gpu": true,
+      "status": "PASS",
+      "data": {
+        "mutations": [
+          {
+            "mutation": "decimal_bound_gt_to_ge",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant decimal_bound_gt_to_ge decimal row 48: expected 4294967295, got 1",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "decimal_lt_to_le",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant decimal_lt_to_le decimal row 48: expected 4294967295, got 1",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "digit_le_to_lt",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant digit_le_to_lt digit row 57: expected 1, got 0",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "resume_ne_to_eq",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant resume_ne_to_eq resume_at row 1: expected 2, got 0",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "token_end_word_eq",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant token_end_word_eq token_end row 0: expected 2, got 1",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "op_map_swap",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant op_map_swap op_at row 8: expected 43, got 45",
+              "token_stream: stream mismatch"
+            ]
+          },
+          {
+            "mutation": "decimal_digit_offset",
+            "status": "detected",
+            "detected": true,
+            "detected_by": [
+              "functions: mutant decimal_digit_offset decimal row 0: expected 32, got 43",
+              "token_stream: stream mismatch"
+            ]
+          }
+        ],
+        "killed": 7,
+        "total": 7,
+        "missed": []
+      },
+      "seconds": 31.235
+    }
+  ],
+  "counts": {
+    "PASS": 7,
+    "FAIL": 0,
+    "UNAVAILABLE": 0,
+    "TIMEOUT": 0
+  },
+  "selected_groups": [
+    "model",
+    "struct",
+    "gpu"
+  ],
+  "per_check_timeout_seconds": 600.0,
+  "unexecuted": []
+}

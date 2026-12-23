@@ -1,0 +1,144 @@
+{
+  "schema": "fool-draft13-qa/1",
+  "source": "bootstrap/tests/test_draft13_qa.py",
+  "environment": {
+    "python": "3.13.18",
+    "node": "/Users/fu2hito/.vite-plus/js_runtime/node/26.15.1/bin/node",
+    "wasm_validate": "/opt/homebrew/bin/wasm-validate"
+  },
+  "selected_groups": [
+    "model",
+    "struct"
+  ],
+  "checks": [
+    {
+      "group": "model",
+      "name": "model.independent_vectors",
+      "needs_gpu": false,
+      "status": "PASS",
+      "timed_out": false,
+      "reason": null,
+      "data": {
+        "cases": {
+          "op_rows": 1,
+          "op_at": 35,
+          "meaning_of": 21,
+          "type_rows": 1,
+          "type_at": 35,
+          "type_of": 125,
+          "mul32": 1250,
+          "eval_ref": 405,
+          "digit": 134,
+          "letter": 134,
+          "word": 134,
+          "op_index": 134,
+          "decimal": 598,
+          "resume_at": 126,
+          "token_end": 467,
+          "token_kind": 2096
+        },
+        "total": 5696,
+        "functions": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "mul32",
+          "eval_ref",
+          "digit",
+          "letter",
+          "word",
+          "resume_at",
+          "token_end",
+          "op_index",
+          "token_kind",
+          "decimal"
+        ]
+      }
+    },
+    {
+      "group": "struct",
+      "name": "struct.cpu_baseline_exports",
+      "needs_gpu": false,
+      "status": "PASS",
+      "timed_out": false,
+      "reason": null,
+      "data": {
+        "source_bytes": 5571,
+        "source_sha256": "68ee30582109ad80487a60f69cac6b81757a6fc60163711d5b34b0a8a361ba32",
+        "stage2": {
+          "bytes": 3514,
+          "sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+          "summary": {
+            "op_rows": 1,
+            "op_at": 35,
+            "meaning_of": 21,
+            "type_rows": 1,
+            "type_at": 35,
+            "type_of": 125,
+            "mul32": 1250,
+            "eval_ref": 405,
+            "digit": 134,
+            "letter": 134,
+            "word": 134,
+            "op_index": 134,
+            "resume_at": 126,
+            "token_end": 467,
+            "token_kind": 2096,
+            "decimal": 598
+          }
+        },
+        "stage3": {
+          "bytes": 3514,
+          "sha256": "0a69b26f07efb555b4a2b49d4a3b597d3e5178c40d7425fb60f58ef6a590e5c2",
+          "summary": {
+            "op_rows": 1,
+            "op_at": 35,
+            "meaning_of": 21,
+            "type_rows": 1,
+            "type_at": 35,
+            "type_of": 125,
+            "mul32": 1250,
+            "eval_ref": 405,
+            "digit": 134,
+            "letter": 134,
+            "word": 134,
+            "op_index": 134,
+            "resume_at": 126,
+            "token_end": 467,
+            "token_kind": 2096,
+            "decimal": 598
+          }
+        },
+        "functions": [
+          "op_rows",
+          "op_at",
+          "meaning_of",
+          "type_rows",
+          "type_at",
+          "type_of",
+          "mul32",
+          "eval_ref",
+          "digit",
+          "letter",
+          "word",
+          "resume_at",
+          "token_end",
+          "op_index",
+          "token_kind",
+          "decimal"
+        ]
+      }
+    }
+  ],
+  "counts": {
+    "PASS": 2,
+    "FAIL": 0,
+    "UNAVAILABLE": 0,
+    "TIMEOUT": 0
+  },
+  "exit": 0,
+  "unexecuted": []
+}

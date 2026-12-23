@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_distribution.py
 ...........
 ----------------------------------------------------------------------
-Ran 11 tests in 28.644s
+Ran 11 tests in 26.289s
 
 OK
 
-distribution: PASS (exit 0, 28.686s)
+distribution: PASS (exit 0, 26.324s)

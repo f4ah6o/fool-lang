@@ -1,0 +1,1185 @@
+{
+  "files": [
+    "language/v1.fool",
+    "bootstrap/lexer.fool",
+    "bootstrap/parser.fool"
+  ],
+  "input_bytes": 33422,
+  "input_sha256": "9fd167291c2991e147ceaccfecb031a36a8fa2e0388b7c6f027244ef0c0d0faf",
+  "cpu_stage2": {
+    "status": 0,
+    "ok": true,
+    "error": 0,
+    "error_name": null,
+    "position": 0,
+    "bytes": 18765,
+    "sha256": "4d1bbab7daed74569c53e4ec4df295b43b32f4a8e2c790db356c7503effa4059",
+    "function_exports": 67,
+    "sections": [
+      {
+        "id": 1,
+        "size": 820
+      },
+      {
+        "id": 3,
+        "size": 340
+      },
+      {
+        "id": 5,
+        "size": 3
+      },
+      {
+        "id": 7,
+        "size": 1366
+      },
+      {
+        "id": 10,
+        "size": 16198
+      }
+    ]
+  },
+  "gpu": {
+    "status": "ok",
+    "seconds": 11.488,
+    "timings_ms": {
+      "frontend": 11274.851542,
+      "encoder": 213.058,
+      "total": 11487.909542
+    },
+    "module_bytes": 12660,
+    "module_sha256": "86f750295cdf620943b026debc0909102e694e200dbdb4e536270d9dd7f0a2a0",
+    "reported_module_sha256": "86f750295cdf620943b026debc0909102e694e200dbdb4e536270d9dd7f0a2a0",
+    "n_funcs": 67,
+    "n_instrs": 6485,
+    "dispatches": 38,
+    "adapter": {
+      "vendor": "",
+      "architecture": "",
+      "device": "Apple M4",
+      "description": "",
+      "stackgroup_min_size": 4,
+      "stackgroup_max_size": 128,
+      "vendor_id": 0,
+      "device_id": 0,
+      "adapter_type": "IntegratedGPU",
+      "backend_type": "Metal"
+    },
+    "validate": {
+      "tool": "wasm-validate",
+      "status": "ok",
+      "exit_code": 0,
+      "stderr": ""
+    },
+    "function_exports": [
+      {
+        "name": "op_rows",
+        "kind": "func",
+        "index": 0,
+        "signature": {
+          "params": [],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "op_at",
+        "kind": "func",
+        "index": 1,
+        "signature": {
+          "params": [
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "meaning_of",
+        "kind": "func",
+        "index": 2,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "type_rows",
+        "kind": "func",
+        "index": 3,
+        "signature": {
+          "params": [],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "type_at",
+        "kind": "func",
+        "index": 4,
+        "signature": {
+          "params": [
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "type_of",
+        "kind": "func",
+        "index": 5,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "mul32",
+        "kind": "func",
+        "index": 6,
+        "signature": {
+          "params": [
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "eval_ref",
+        "kind": "func",
+        "index": 7,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "digit",
+        "kind": "func",
+        "index": 8,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "letter",
+        "kind": "func",
+        "index": 9,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "word",
+        "kind": "func",
+        "index": 10,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "resume_at",
+        "kind": "func",
+        "index": 11,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "token_end",
+        "kind": "func",
+        "index": 12,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "op_index",
+        "kind": "func",
+        "index": 13,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "token_kind",
+        "kind": "func",
+        "index": 14,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "decimal",
+        "kind": "func",
+        "index": 15,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "symbol",
+        "kind": "func",
+        "index": 16,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "same_name",
+        "kind": "func",
+        "index": 17,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "issue",
+        "kind": "func",
+        "index": 18,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "param_at",
+        "kind": "func",
+        "index": 19,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "declaration_end",
+        "kind": "func",
+        "index": 20,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "lookup",
+        "kind": "func",
+        "index": 21,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "at",
+        "kind": "func",
+        "index": 22,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "cmp_meaning",
+        "kind": "func",
+        "index": 23,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "bit_meaning",
+        "kind": "func",
+        "index": 24,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "is_operator",
+        "kind": "func",
+        "index": 25,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "is_leaf_sym",
+        "kind": "func",
+        "index": 26,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "prec_of",
+        "kind": "func",
+        "index": 27,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "dir_of",
+        "kind": "func",
+        "index": 28,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "op_side",
+        "kind": "func",
+        "index": 29,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "op_type",
+        "kind": "func",
+        "index": 30,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "call_span_end",
+        "kind": "func",
+        "index": 31,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "check_expr",
+        "kind": "func",
+        "index": 32,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "match_bracket",
+        "kind": "func",
+        "index": 33,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "match_paren",
+        "kind": "func",
+        "index": 34,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "expr_end",
+        "kind": "func",
+        "index": 35,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "match_brace",
+        "kind": "func",
+        "index": 36,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "open_of",
+        "kind": "func",
+        "index": 37,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "stmt_kind",
+        "kind": "func",
+        "index": 38,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "stmt_end",
+        "kind": "func",
+        "index": 39,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "else_start",
+        "kind": "func",
+        "index": 40,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "else_end",
+        "kind": "func",
+        "index": 41,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "stmt_returns",
+        "kind": "func",
+        "index": 42,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "check_block",
+        "kind": "func",
+        "index": 43,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "validate",
+        "kind": "func",
+        "index": 44,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "validate_body",
+        "kind": "func",
+        "index": 45,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "param_type",
+        "kind": "func",
+        "index": 46,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "depth_at_r",
+        "kind": "func",
+        "index": 47,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "before",
+        "kind": "func",
+        "index": 48,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "left_candidate_r",
+        "kind": "func",
+        "index": 49,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "parent_at_r",
+        "kind": "func",
+        "index": 50,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "node_tag_r",
+        "kind": "func",
+        "index": 51,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "meaning",
+        "kind": "func",
+        "index": 52,
+        "signature": {
+          "params": [
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "immediate",
+        "kind": "func",
+        "index": 53,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "first_leaf_r",
+        "kind": "func",
+        "index": 54,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "next_post_r",
+        "kind": "func",
+        "index": 55,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "depth_at",
+        "kind": "func",
+        "index": 56,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "parent_at",
+        "kind": "func",
+        "index": 57,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "node_tag",
+        "kind": "func",
+        "index": 58,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "first_leaf",
+        "kind": "func",
+        "index": 59,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "next_post",
+        "kind": "func",
+        "index": 60,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "is_extended",
+        "kind": "func",
+        "index": 61,
+        "signature": {
+          "params": [
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "ext_param_pos",
+        "kind": "func",
+        "index": 62,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "ext_validate",
+        "kind": "func",
+        "index": 63,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "block_kind",
+        "kind": "func",
+        "index": 64,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "ext_check_expr",
+        "kind": "func",
+        "index": 65,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      },
+      {
+        "name": "ext_check_block",
+        "kind": "func",
+        "index": 66,
+        "signature": {
+          "params": [
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32",
+            "i32"
+          ],
+          "results": [
+            "i32"
+          ]
+        }
+      }
+    ],
+    "memory_exports": [
+      "memory"
+    ],
+    "sections": [
+      {
+        "id": 1,
+        "size": 548
+      },
+      {
+        "id": 3,
+        "size": 68
+      },
+      {
+        "id": 5,
+        "size": 3
+      },
+      {
+        "id": 7,
+        "size": 822
+      },
+      {
+        "id": 10,
+        "size": 11198
+      }
+    ],
+    "wasm_saved_to": "gpu/compiler/results/draft13-m4-gpu-parser.wasm"
+  },
+  "export_order_equal": true,
+  "signature_mismatches": []
+}

@@ -1,8 +1,8 @@
 $ python bootstrap/tests/test_ops.py
 ..............................
 ----------------------------------------------------------------------
-Ran 30 tests in 4.258s
+Ran 30 tests in 3.269s
 
 OK
 
-bootstrap-ops: PASS (exit 0, 4.298s)
+bootstrap-ops: PASS (exit 0, 3.301s)

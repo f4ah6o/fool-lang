@@ -189,6 +189,19 @@ jobs:
           set -euo pipefail
           python qa/draft12_independent.py --group D --json "$RUNNER_TEMP/draft12-cpu.json"
 
+      - name: Draft 13 independent QA on CPU (independent model, fresh Stage2/3 16-function ABI check)
+        # No GPU, no wgpu/numpy: builds a fresh Stage baseline in a temp
+        # directory and checks the independent model self-tests and the CPU
+        # Stage2/3 export/signature/case contract for v1.fool+LF+lexer.fool.
+        # The real-GPU groups (all16, memory layout, token streams, mutations)
+        # run only in gpu-optional.  Exit 77/124 is a failure, never a pass.
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d13-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft13-stage.json"
+          FOOL_D13_BASELINE="$baseline" python qa/draft13_independent.py --group model --group struct --json "$RUNNER_TEMP/draft13-cpu.json"
+
   gpu-optional:
     name: Optional real GPU hardware
     if: >-
@@ -251,3 +264,15 @@ jobs:
           rm -rf "$baseline"
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft12-stage.json"
           FOOL_D12_BASELINE="$baseline" python qa/draft12_independent.py --group A --group M2 --group M3 --group R --json "$RUNNER_TEMP/draft12-gpu.json"
+
+      - name: Draft 13 independent QA on real GPU (16 exports, ABI layout, token streams, mutations)
+        # Fresh CPU Stage2/Stage3 baseline is generated in this job; the GPU
+        # compiler generates the Wasm from the raw v1.fool + LF + lexer.fool
+        # bytes and Node executes it.  Exit 77 or a timeout is a failure.
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d13-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft13-stage.json"
+          FOOL_D13_BASELINE="$baseline" python qa/draft13_independent.py --group gpu --json "$RUNNER_TEMP/draft13-gpu.json"
