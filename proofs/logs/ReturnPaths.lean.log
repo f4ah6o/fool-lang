@@ -1,0 +1,2 @@
+$ lean proofs/ReturnPaths.lean
+exit=0

@@ -435,3 +435,15 @@ LEAN_PATH=/tmp/fool-lean-olean lean proofs/FlatIRRoundTrip.lean   # 終了値 0
 export PATH="$PWD/.cache/lean/bin:$PATH"
 lean proofs/CapacityBounds.lean     # 終了値 0
 ```
+
+## 7. `ReturnPaths.lean` — 全経路 return 判定の健全性（Draft 12）
+
+`proofs/ReturnPaths.lean` は、CPU ドライバ `d_compile_body` と GPU 制御フロントが使う「すべての経路が return するか」の判定を小さな文言語のモデルに写し、その健全性を Lean 4.24.0 の実カーネルで証明する。`lean proofs/ReturnPaths.lean` は終了値 0、`sorry`・`admit`・独自公理なし。`#print axioms Fool.ReturnPaths.alwaysReturns_sound` は `[propext]` のみを報告する（ログは [proofs/logs/ReturnPaths.lean.log](logs/ReturnPaths.lean.log)）。
+
+- `Stmt` は `ret`・`assign`・`seq`・`ite cond then (some|none)`・`forLoop body`。
+- `alwaysReturns` は `ret=true`、`assign=false`、`seq a b = alwaysReturns a || (!alwaysReturns a && alwaysReturns b)`、`else` のない `if=false`、`if/else` は両枝の AND、`for=false`。
+- `WF` は「確実に return する文の後に文が続かない」ことを表す。`seq a b` は `WF a ∧ WF b ∧ alwaysReturns a = false`。
+- `Run next s c r` は大きなステップの関係で、`r=true` は return、`r=false` は通常終了（fall-through）。ループは 0 回終了・本体が return・本体が fall-through して継続の 3 通り。
+- 主定理 `alwaysReturns_sound` は、`WF s` と `alwaysReturns s = true` から `¬ Run next s c false` を導く。
+
+**範囲**: これは手書きのモデルについての証明であり、実際の Wasm ドライバや WGSL シェーダとの対応、式の評価、診断コードや位置、完全性（`alwaysReturns=false` なら fall-through 実行が存在する）は証明していない。実装との対応は [gpu/compiler/tests/test_control_flow_d12.py](../gpu/compiler/tests/test_control_flow_d12.py) と独立 QA の反例・正例試験で検査する。
