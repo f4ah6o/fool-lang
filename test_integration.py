@@ -114,10 +114,13 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(dup['error'], 5)
         for binary in [*multi['modules'].values(), *result['modules'].values()]:
             validate(binary)
-        self.assertEqual(list(result['modules']), ['op_rows'])
+        # Draft 09: op_rows and op_at are compiled; the next gap is the first
+        # `for` loop.  Keep the reached minimum explicit so a regression fails.
+        self.assertEqual(list(result['modules']), ['op_rows', 'op_at'])
         self.assertEqual(result['error'], 1)
-        self.assertEqual(result['position'], s.index('if col == 0'))
-        print('I04 NOT SELF-HOSTED: op_rows compiled; first failure byte', result['position'],
+        self.assertGreater(result['position'], s.index('if col == 0'))
+        self.assertEqual(result['position'], s.index('for row in 0..op_rows()'))
+        print('I04 NOT SELF-HOSTED: op_rows and op_at compiled; first failure byte', result['position'],
               repr(s[result['position']:].splitlines()[0]), 'Stage 2/3 NOT RUN')
 
     def test_I08_memory_export(self):

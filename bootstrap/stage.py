@@ -53,6 +53,7 @@ ERROR_NAMES = {
     3: "name_resolution",
     4: "integer_range",
     5: "duplicate",
+    6: "recursion",
 }
 SMOKE_SOURCE = "fn f(x: u32) -> u32 { return x + 1 }"
 SMOKE_XS = [3]
@@ -134,6 +135,10 @@ def run_host(wasm: bytes, cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
             continue
         if "error" in result:
+            continue
+        if "functions" in result:
+            # Multi-declaration modules report per-function postfix `post`.
+            result["binary"] = base64.b64decode(result["binary"])
             continue
         stack: list[Any] = []
         for op, value in result.pop("post"):
@@ -428,7 +433,7 @@ def _source_metadata(rules: Any, source: str) -> dict[str, Any]:
     rules_bytes = rules_text.encode("utf-8")
     here = Path(bootstrap.__file__).resolve().parent
     components = {
-        f"{name}.fool": _file_info(here / f"{name}.fool") for name in ("lexer", "parser", "wasm")
+        f"{name}.fool": _file_info(here / f"{name}.fool") for name in ("lexer", "parser", "wasm", "module")
     }
     data = source.encode("utf-8")
     return {

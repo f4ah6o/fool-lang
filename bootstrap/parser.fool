@@ -163,34 +163,62 @@ fn op_type(m: u32, left: u32, right: u32) -> u32 {
   return type_of(m, left, right)
 }
 
+// Index just after the ')' matching the call opened at i, or limit + 1.
+fn call_span_end(t: [u32], i: u32, limit: u32) -> u32 {
+  let depth: u32 = 0
+  for j in (i + 1)..limit {
+    if t[j] == 40 { depth = depth + 1 }
+    if t[j] == 41 {
+      depth = depth + 4294967295
+      if depth == 0 { return j + 1 }
+    }
+  }
+  return limit + 1
+}
+
 // Syntax of one expression in the token range [lo, hi). 0 means valid;
 // otherwise the returned value encodes the first failing token index.
+// A call `name ( args )` is one leaf at this level; its arguments are
+// validated recursively by the host as separate expression levels.
 fn check_expr(s: [u32], a: [u32], b: [u32], t: [u32], lo: u32, hi: u32, count: u32, field: u32) -> u32 {
   let depth: u32 = 0
   let need: bool = true
+  let skip: u32 = 0
   for j in lo..hi {
-    let c: u32 = t[j]
-    if need {
-      if c == 40 { depth = depth + 1 }
-      else {
-        if c == 1 {
-          if decimal(s, a[j], b[j], true) != 0 { return issue(field, 4, j) }
-        } else {
+    if j >= skip {
+      let c: u32 = t[j]
+      if need {
+        if c == 40 { depth = depth + 1 }
+        else {
           if c == 2 {
-            if lookup(s, a, b, j, count) == count { return issue(field, 3, j) }
+            if (j + 1) < hi {
+              if t[j + 1] == 40 {
+                let e: u32 = call_span_end(t, j, hi)
+                if e > hi { return issue(field, 1, hi) }
+                skip = e
+              } else {
+                if lookup(s, a, b, j, count) == count { return issue(field, 3, j) }
+              }
+            } else {
+              if lookup(s, a, b, j, count) == count { return issue(field, 3, j) }
+            }
           } else {
-            if is_leaf_sym(c) == false { return issue(field, 1, j) }
+            if c == 1 {
+              if decimal(s, a[j], b[j], true) != 0 { return issue(field, 4, j) }
+            } else {
+              if is_leaf_sym(c) == false { return issue(field, 1, j) }
+            }
           }
+          need = false
         }
-        need = false
-      }
-    } else {
-      if c == 41 {
-        if depth == 0 { return issue(field, 1, j) }
-        depth = depth + 4294967295
       } else {
-        if is_operator(c) == false { return issue(field, 1, j) }
-        need = true
+        if c == 41 {
+          if depth == 0 { return issue(field, 1, j) }
+          depth = depth + 4294967295
+        } else {
+          if is_operator(c) == false { return issue(field, 1, j) }
+          need = true
+        }
       }
     }
   }
@@ -203,21 +231,33 @@ fn check_expr(s: [u32], a: [u32], b: [u32], t: [u32], lo: u32, hi: u32, count: u
 fn expr_end(t: [u32], i: u32, limit: u32) -> u32 {
   let depth: u32 = 0
   let need: bool = true
+  let skip: u32 = 0
   for j in i..limit {
-    let c: u32 = t[j]
-    if need {
-      if c == 40 { depth = depth + 1 }
-      else {
-        if is_leaf_sym(c) { need = false }
-        else { return j }
-      }
-    } else {
-      if c == 41 {
-        if depth == 0 { return j }
-        depth = depth + 4294967295
+    if j >= skip {
+      let c: u32 = t[j]
+      if need {
+        if c == 40 { depth = depth + 1 }
+        else {
+          if c == 2 {
+            if (j + 1) < limit {
+              if t[j + 1] == 40 {
+                let e: u32 = call_span_end(t, j, limit)
+                if e > limit { return limit }
+                skip = e
+              }
+            }
+            need = false
+          } else {
+            if is_leaf_sym(c) { need = false } else { return j }
+          }
+        }
       } else {
-        if is_operator(c) { need = true }
-        else { return j }
+        if c == 41 {
+          if depth == 0 { return j }
+          depth = depth + 4294967295
+        } else {
+          if is_operator(c) { need = true } else { return j }
+        }
       }
     }
   }

@@ -11,7 +11,7 @@ HERE = Path(__file__).resolve().parent
 
 def compiler_source(rules=None):
     parts = [rules_source(rules)]
-    for name in ('lexer', 'parser', 'wasm'):
+    for name in ('lexer', 'parser', 'wasm', 'module'):
         parts.append((HERE / f'{name}.fool').read_text(encoding='utf-8'))
     return '\n'.join(parts)
 
@@ -31,6 +31,11 @@ def run(cases, rules=None):
             result['modules'] = {k: base64.b64decode(v) for k, v in result['modules'].items()}
             continue
         if 'error' in result:
+            continue
+        if 'functions' in result:
+            # Multi-declaration single-module result: per-function `post` is
+            # kept under `functions`; the legacy `ir` shape is single-function.
+            result['binary'] = base64.b64decode(result['binary'])
             continue
         # `post` is present only for a body that is a single return expression.
         # Control-flow bodies have no expression tree; callers check `values`.
