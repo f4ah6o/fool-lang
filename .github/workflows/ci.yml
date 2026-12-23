@@ -99,6 +99,14 @@ jobs:
       - name: Stage1/2/3 runner tests
         run: python bootstrap/tests/test_stage.py
 
+      - name: Bootstrap compiler regression suites
+        run: |
+          set -euo pipefail
+          python bootstrap/tests/test_control.py
+          python bootstrap/tests/test_multi.py
+          python bootstrap/tests/test_ops.py
+          python bootstrap/tests/test_locals.py
+
       - name: Frontend tests
         run: python -m unittest discover -v -s frontend/tests -t .
 

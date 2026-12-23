@@ -90,6 +90,8 @@ def main():
     unit = [PY, '-m', 'unittest', '-v']
     run('probe', [PY, 'fool-probe.py'])
     run('seed', [PY, 'seed/tests/test_seed.py'], base)
+    for name in ('control', 'multi', 'ops', 'locals'):
+        run('bootstrap-'+name, [PY, 'bootstrap/tests/test_'+name+'.py'], base)
     run('stage', [PY, 'bootstrap/tests/test_stage.py'], base)
     for pkg, needs in [('frontend', base), ('tooling', base), ('gpu.compiler', (*base, 'adapter'))]:
         run(pkg, [PY, '-m', 'unittest', 'discover', '-v', '-s', pkg.replace('.', '/')+'/tests', '-t', '.'], needs)
