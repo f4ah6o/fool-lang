@@ -39,14 +39,19 @@ from targets.examples import CHECKS, EXAMPLES, F, G  # noqa: E402
 from targets.gen_proofs import TARGET as GENERATED_LEAN, render  # noqa: E402
 from targets.ir import ADD, MUL, U32  # noqa: E402
 from targets.tests.test_deep_expr import (  # noqa: E402
+    test_deep_flat_mul_mixed_right_assoc_and_shared_dag_generation_and_eval,
     test_deep_ir_1025_terms_and_1024_parens_rejected_e0006,
     test_deep_ir_chain_999_1000_1001_1024_generation_and_eval,
     test_deep_ir_cycle_and_deep_invalid_are_deterministic_ir_errors,
     test_deep_ir_deep_parentheses_and_balanced_tree,
+    test_deep_ir_right_self_cycle_and_mutual_cycle_rejected,
     test_deep_lean_chain_parentheses_and_balanced_tree_compile_and_eval,
+    test_deep_lean_flat_mul_mixed_right_assoc_and_shared_dag_compile_and_eval,
     test_deep_wasm_chain_parentheses_and_balanced_tree,
+    test_deep_wasm_flat_mul_mixed_right_assoc_and_shared_dag,
     test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu,
     test_deep_wgsl_emission_switches_to_flat_temporaries,
+    test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu,
 )
 
 MASK = 2**32 - 1

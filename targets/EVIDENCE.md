@@ -15,7 +15,7 @@
 
 ```sh
 .venv/bin/python -m targets.test_targets
-# exit 0: ir 4/4, wasm 4/4, wgsl 6/6, lean 6/6, integration 1/1 PASS（SKIP 0）
+# exit 0: ir 11/11, wasm 6/6, wgsl 8/8, lean 8/8, integration 1/1 PASS（SKIP 0、計34件）
 
 PATH=$PWD/.cache/lean/bin:$PATH lean proofs/Mul32.lean
 # exit 0: run_invariant, mul32_eq_mul とも axioms [propext, Classical.choice, Quot.sound]
@@ -30,13 +30,14 @@ PATH=$PWD/.cache/lean/bin:$PATH lean proofs/GeneratedExamples.lean
 .venv/bin/python -m targets.gen_proofs   # proofs/GeneratedExamples.lean を再生成
 ```
 
-`targets/logs/test_targets.log` の要約:
+`python -m targets.test_targets` の要約（2026-12-23 の深い式追補を含む最終実行。
+`targets/logs/test_targets.log` の生ログは旧 21 件時点のままで、本追補の書込み範囲外）:
 
 ```text
-  ir: PASS 4 / FAIL 0 / SKIP 0
-  wasm: PASS 4 / FAIL 0 / SKIP 0
-  wgsl: PASS 6 / FAIL 0 / SKIP 0
-  lean: PASS 6 / FAIL 0 / SKIP 0
+  ir: PASS 11 / FAIL 0 / SKIP 0
+  wasm: PASS 6 / FAIL 0 / SKIP 0
+  wgsl: PASS 8 / FAIL 0 / SKIP 0
+  lean: PASS 8 / FAIL 0 / SKIP 0
   integration: PASS 1 / FAIL 0 / SKIP 0
 ```
 
@@ -104,6 +105,49 @@ def fool_f (x : BitVec 32) : BitVec 32 :=
   同じく Wasm/WGSL の結果が期待値に一致。
 - 結合試験は D/C が無い環境では未実行と表示し、E の必須判定から外れる。
 
+## 深い式の実測（M1 deep-expr / G レビュー追補）
+
+実装は `b05dca6`。`targets/ir.py` の `_expr`・`eval_ir`、`targets/wasm.py` の
+`_emit_expr`・`fn_to_dict`、`targets/wgsl.py` の `_expr`・`_enc`、`targets/lean.py` の
+`_expr` を明示スタックの反復処理にした。`sys.setrecursionlimit` は変更せず、frontend の
+`MAX_EXPR_DEPTH=1024` と E0006（`args: ["1024"]`、`ir: []`）の契約も不変。
+
+### 修正前（4735bab の targets、Python 3.15.2・既定 limit=1000）
+
+- 左結合加算 n 項: n≤992 は全 API 成功。n=993 は `run_wasm` が `ir._expr` で
+  RecursionError、n=994 は 3 emit が `check_function._expr` で失敗、n=995 以上は
+  `check_function` 自体が失敗。999/1000/1001/1024 はすべて失敗（境界は呼出し元の
+  スタック深さに依存）。
+- WGSL は生成に成功しても実 GPU で失敗した: n=258 は成功、n=259 で Metal
+  `bracket nesting level exceeded maximum of 256`。n=990 も同じエラー。
+- Lean は n=990 の生成定義が `lean` rc=0 でコンパイルできた。
+
+### 修正後（2026-12-23 実行、Python 3.13.18 `.venv`）
+
+- `.venv/bin/python -m targets.test_targets` → exit 0、34 PASS / 0 FAIL / 0 SKIP
+  （ir 11、wasm 6、wgsl 8、lean 8、integration 1）。深い式の回帰は
+  `targets/tests/test_deep_expr.py` の 13 件（ir 7、wasm 2、wgsl 2、lean 2）。
+- 左結合加算 1/999/1000/1001/1024 項、右結合加算・乗算 513 項、乗算鎖 194/1024 項、
+  Add/Mul 混合 300 積: `eval_ir`、Wasm（WABT `wasm-validate` + Node V8 `run_wasm`）、
+  WGSL（wgpu Metal / Apple M4 の `run_wgsl`）が期待値（n*x、x^n、300*x*x）に一致。
+  Lean は生成定義を 1 ファイルでコンパイル（rc=0）し、x=3 と x=2^32-1 の `#eval` が一致。
+- 括弧 1023 対は受理（IR は葉 1 個）・1024 対は E0006。平衡木 1024/1025 葉は受理され
+  3 出力とも実行一致。左結合加算 1025 項と右結合加算 514 項も E0006
+  （`args: ["1024"]`、`ir: []`）。
+- 共有 DAG（同じ `x*x` ノードを 300 回共有する手書き IR、高さ 300）は
+  `check_function`・`eval_ir`・3 生成・Wasm/WGSL 実行・Lean コンパイル/評価がすべて一致。
+  右自己循環（`body.right`）と相互循環（`body.right.right`）は全 API で決定的な
+  `IrError: ... cyclic IR node`（RecursionError なし）。左自己循環と深さ 3000 の
+  不正葉も `IrError`。
+- WGSL の高さ境界: 高さ ≤192 は従来の括弧形とバイト単位で同一。高さ >192 は
+  二項演算ごとの `let tN: u32 = ...;` 一時変数にする（例: 194 項鎖は `t0`〜`t192`）。
+  193 項鎖（高さ 192）は入れ子形のまま実 GPU で成功、194 項鎖（高さ 193）は
+  一時変数形で成功。259/999/1000/1001/1024 項鎖も一時変数形で実 GPU 成功。
+- 旧新差分（76 ラベル: 固定 6 例、乱数 60 式、chain≤990、不正 IR 32 件×5 API）:
+  Wasm バイト・Lean 文字列・`fn_to_dict`・`wgsl._enc`・評価値・`IrError` メッセージは
+  すべて一致。差異は高さ >192 の WGSL 文字列のみ（意図した一時変数化で、GPU 実行の
+  意味は一致）。
+
 ## 検証できた範囲 / 限界
 
 | 対象 | 状態 |
@@ -115,6 +159,10 @@ def fool_f (x : BitVec 32) : BitVec 32 :=
 | `red_at` 数式不等式・各中間値の非折り返し・BitVec 添字の `toNat` 一致・`load8_u` が Bounds でないこと（`RedAt.lean`） | PASS（axioms: propext, Quot.sound） |
 | `mul32` / `red_at` のソースを E の生成器で Wasm/WGSL にした実行 | 未実施（契約 IR の範囲外。証明はモデル上） |
 | 生成コードと Lean モデルの全般的な精緻化証明 | 未実施（範囲を README に明示） |
+| 深い式（左結合加算 1024 項、右結合加算/乗算 513 項、括弧 1023 対、平衡木 1025 葉、乗算鎖・Add/Mul 混合・共有 DAG 300 項）→ 検証・評価・3 生成・Wasm/WGSL 実行 | PASS（上記の受理範囲） |
+| 同 IR → Lean 生成定義のコンパイルと `#eval`（x=3, 2^32-1） | PASS（全入力に対する証明は対象外） |
+| 左/右自己循環・相互循環・深さ 3000 の不正 IR → 決定的 `IrError` | PASS（RecursionError なし） |
+| 任意の巨大 IR、他 GPU ドライバ・ソフトウェア GPU アダプタ、Lean 全入力証明 | 未実施 / 対象外 |
 | `wasmtime` 等 Node 以外の Wasm 実行、ソフトウェア GPU アダプタ | 未実施（環境に無い） |
 | 速度・時間・メモリの測定 | 未実施（E の課題外） |
 
@@ -134,4 +182,17 @@ def fool_f (x : BitVec 32) : BitVec 32 :=
   ヘッダコメントのみ。`loop`/`override`/`struct`/`var` 等を関数名・引数名に持つ IR と
   改行を含む関数名で実 GPU 実行 PASS。
 - `proofs/GeneratedExamples.lean` を再生成（`poly` の束縛子が `y` から `x` に変化）。
-- `.venv/bin/python -m targets.test_targets`: 21 件すべて PASS（ir 4, wasm 4, wgsl 6, lean 6, integration 1）。
+- `.venv/bin/python -m targets.test_targets`: 当時 21 件すべて PASS（ir 4, wasm 4, wgsl 6, lean 6, integration 1）。
+
+## G レビュー追補（2026-12-23、task-15）
+
+- Medium: `targets/README.md` と `targets/EVIDENCE.md` を同期。WGSL は高さ 192 超で
+  `let tN: u32 = ...;` 一時変数へ切り替わること（高さ ≤192 は従来と同一、`tN` は固定 5
+  識別子に追加される生成識別子）、最新 34 件の内訳、深い式の受理範囲（1024 項・括弧
+  1023・平衡木 1025 葉・右結合 513 項）と未実施範囲を明記した。
+- Low: `targets/tests/test_deep_expr.py` に回帰を追加（ir 2、wasm 1、wgsl 1、lean 1 の
+  計 5 件、総計 34 件）。flat 経路の乗算（194/1024 項）・Add/Mul 混合（300 積）・
+  右結合加算/乗算（513 項）、入れ子上限 chain_193 の実 GPU 実行（既存 GPU 試験へ追加）、
+  右自己循環・相互循環、共有 DAG の 3 出力生成と実行を検証。`targets/tests/__init__.py` を追加。
+- 最終確認: `.venv/bin/python -m targets.test_targets` → exit 0、34 PASS / 0 FAIL / 0 SKIP
+  （ir 11、wasm 6、wgsl 8、lean 8、integration 1）。所要約 10 秒。

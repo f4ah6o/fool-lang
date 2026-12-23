@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +41,7 @@ from targets import (  # noqa: E402
     run_wasm,
     run_wgsl,
 )
-from targets.ir import ADD, U32  # noqa: E402
+from targets.ir import ADD, MUL, U32  # noqa: E402
 from targets.wasm import fn_to_dict  # noqa: E402
 
 MASK = 2**32 - 1
@@ -84,6 +85,58 @@ def balanced_expression(leaves: int) -> str:
 
 def balanced_source(leaves: int) -> str:
     return PREFIX + balanced_expression(leaves) + SUFFIX
+
+
+def mul_chain_source(terms: int) -> str:
+    """``x*x*...*x`` with ``terms`` operands: a left-deep multiplication."""
+    return PREFIX + "*".join(["x"] * terms) + SUFFIX
+
+
+def mixed_source(pairs: int) -> str:
+    """``x*x+x*x+...`` with ``pairs`` products: a deep Add spine over Mul."""
+    return PREFIX + "+".join(["x*x"] * pairs) + SUFFIX
+
+
+def right_assoc_source(terms: int, op: str = "+") -> str:
+    """``x+(x+(...))`` with ``terms`` operands; binary depth is ``terms - 1``.
+
+    Only the right operand of each binary node is parenthesised, so a
+    513-term chain is exactly 1024 path nodes in the frontend (accepted) and
+    a 514-term chain is deeper (E0006).  The IR is right-deep, unlike the
+    left-deep chains produced by ``chain_source``.
+    """
+    assert terms >= 2
+    expr = "x" + op + "x"
+    for _ in range(3, terms + 1):
+        expr = "x" + op + "(" + expr + ")"
+    return PREFIX + expr + SUFFIX
+
+
+def shared_dag_ir(terms: int = 300) -> dict:
+    """A hand-written IR DAG: one shared ``x*x`` node used ``terms`` times.
+
+    The same list object is the right operand of every Add and the leftmost
+    subtree.  It is a DAG (no cycle), so validation must accept it while
+    re-expanding it into a tree; the value is ``terms * x * x``.
+    """
+    leaf = ["arg", U32, 0]
+    term = [MUL, U32, leaf, leaf]
+    body = term
+    for _ in range(terms - 1):
+        body = [ADD, U32, body, term]
+    return {"name": "dag_shared", "param": "x", "body": body}
+
+
+def flat_cases() -> list[tuple[str, dict, Callable[[int], int]]]:
+    """Deep shapes whose IR height exceeds 192 and so take the WGSL flat path."""
+    return [
+        ("mul_194", analyze_ok(mul_chain_source(194)), lambda x: pow(x, 194, 1 << 32)),
+        ("mul_1024", analyze_ok(mul_chain_source(1024)), lambda x: pow(x, 1024, 1 << 32)),
+        ("mixed_300", analyze_ok(mixed_source(300)), lambda x: (300 * x * x) & MASK),
+        ("right_assoc_add_513", analyze_ok(right_assoc_source(513, "+")), lambda x: (513 * x) & MASK),
+        ("right_assoc_mul_513", analyze_ok(right_assoc_source(513, "*")), lambda x: pow(x, 513, 1 << 32)),
+        ("dag_shared_300", shared_dag_ir(300), lambda x: (300 * x * x) & MASK),
+    ]
 
 
 def analyze_ok(source: str) -> dict:
@@ -223,6 +276,73 @@ def test_deep_wgsl_emission_switches_to_flat_temporaries():
     assert "outputs[gid.x] = (" not in deep
 
 
+@deep_test("ir")
+def test_deep_ir_right_self_cycle_and_mutual_cycle_rejected():
+    # A node that is its own right operand must be rejected as a cycle.
+    right_self = [ADD, U32, ["arg", U32, 0], ["arg", U32, 0]]
+    right_self[3] = right_self
+    # Two nodes pointing at each other through their right operands.
+    a = [ADD, U32, ["arg", U32, 0], ["arg", U32, 0]]
+    b = [ADD, U32, ["arg", U32, 0], ["arg", U32, 0]]
+    a[3] = b
+    b[3] = a
+    cases = [
+        ("right self-cycle", {"name": "f", "param": "x", "body": right_self}, "body.right"),
+        ("mutual cycle", {"name": "f", "param": "x", "body": a}, "body.right.right"),
+    ]
+    for label, bad, path in cases:
+        for fn in (check_function, emit_wasm, emit_wgsl, emit_lean, lambda v: eval_ir(v, 1)):
+            for _ in range(2):  # deterministic: same rejection every time
+                try:
+                    fn(bad)
+                except RecursionError:
+                    raise AssertionError(f"{label}: RecursionError instead of IrError")
+                except IrError as exc:
+                    text = str(exc)
+                    assert "cyclic IR node" in text and text.startswith(path + ":"), (label, text)
+                else:
+                    raise AssertionError(f"{label}: cyclic IR was accepted")
+
+
+@deep_test("ir")
+def test_deep_flat_mul_mixed_right_assoc_and_shared_dag_generation_and_eval():
+    # The right-associative addition boundary: 513 terms is depth 1024 and is
+    # accepted; 514 terms is deeper and keeps the E0006 contract.
+    analyze_ok(right_assoc_source(513, "+"))
+    analyze_e0006(right_assoc_source(514, "+"))
+    emitted: dict[str, str] = {}
+    for label, ir, expected in flat_cases():
+        fn = check_function(ir)
+        for x in EDGE_XS:
+            assert eval_ir(ir, x) == expected(x), (label, x)
+        wasm = emit_wasm(ir)
+        assert wasm[:8] == b"\x00asm\x01\x00\x00\x00", label
+        assert emit_wasm(fn_to_dict(fn)) == wasm, label
+        wgsl = emit_wgsl(ir)
+        emitted[label] = wgsl
+        # Every flat case has binary height > 192: temporaries, no nested
+        # parenthesised assignment.  Shallow nested shape is covered above.
+        assert "let t0: u32 =" in wgsl, label
+        assert "outputs[gid.x] = (" not in wgsl, label
+        lean = emit_lean(ir)
+        assert "def fool_" in lean and "BitVec 32 :=" in lean, label
+    # Multiplication and addition both survive in the flat temporary stream.
+    assert "let t0: u32 = x * x;" in emitted["mul_194"]
+    assert "let t1: u32 = t0 * x;" in emitted["mul_194"]
+    assert "let t0: u32 = x * x;" in emitted["mixed_300"]
+    assert "let t1: u32 = x * x;" in emitted["mixed_300"]
+    assert "let t2: u32 = t0 + t1;" in emitted["mixed_300"]
+    # Right-deep source keeps the right operand as the previously built temp.
+    assert "let t0: u32 = x + x;" in emitted["right_assoc_add_513"]
+    assert "let t1: u32 = x + t0;" in emitted["right_assoc_add_513"]
+    assert "let t0: u32 = x * x;" in emitted["right_assoc_mul_513"]
+    assert "let t1: u32 = x * t0;" in emitted["right_assoc_mul_513"]
+    # The shared DAG is expanded into fresh temporaries at every use.
+    assert "let t0: u32 = x * x;" in emitted["dag_shared_300"]
+    assert "let t1: u32 = x * x;" in emitted["dag_shared_300"]
+    assert "let t2: u32 = t0 + t1;" in emitted["dag_shared_300"]
+
+
 # ---------------------------------------------------------------------------
 # Wasm: WABT validation and Node (V8) execution
 # ---------------------------------------------------------------------------
@@ -254,6 +374,25 @@ def test_deep_wasm_chain_parentheses_and_balanced_tree():
             assert got == want, (label, got, want)
 
 
+@deep_test("wasm")
+def test_deep_wasm_flat_mul_mixed_right_assoc_and_shared_dag():
+    validator = shutil.which("wasm-validate")
+    if validator is None:
+        print("    (wasm-validate not found; Node WebAssembly.validate still runs)")
+    with tempfile.TemporaryDirectory(prefix="fool-deep-flat-wabt-") as tmp:
+        for label, ir, expected in flat_cases():
+            wasm = emit_wasm(ir)
+            assert wasm[:8] == b"\x00asm\x01\x00\x00\x00", label
+            if validator is not None:
+                path = Path(tmp) / f"{label}.wasm"
+                path.write_bytes(wasm)
+                proc = subprocess.run([validator, str(path)], capture_output=True, text=True)
+                assert proc.returncode == 0, (label, proc.stderr)
+            want = [expected(x) for x in EDGE_XS]
+            got = run_wasm(ir, EDGE_XS)
+            assert got == want, (label, got, want)
+
+
 # ---------------------------------------------------------------------------
 # WGSL: real GPU compilation, dispatch and readback (wgpu)
 # ---------------------------------------------------------------------------
@@ -261,11 +400,13 @@ def test_deep_wasm_chain_parentheses_and_balanced_tree():
 
 @deep_test("wgsl")
 def test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu():
-    # 1 uses the nested shape; 194 is the first flat-temporary chain; 259 is
-    # the smallest chain that failed Metal's bracket limit before the flat
-    # emission; 999/1000/1001/1024 cover the M1 depth boundary.
+    # 1 uses the nested shape; 193 is the largest nested chain (binary height
+    # 192, the WGSL_NESTED_LIMIT boundary) and must compile on the real GPU;
+    # 194 is the first flat-temporary chain; 259 is the smallest chain that
+    # failed Metal's bracket limit before the flat emission; 999/1000/1001/1024
+    # cover the M1 depth boundary.
     cases: list[tuple[str, int, str]] = [
-        (f"chain_{n}", n, chain_source(n)) for n in (1, 194, 259, 999, 1000, 1001, 1024)
+        (f"chain_{n}", n, chain_source(n)) for n in (1, 193, 194, 259, 999, 1000, 1001, 1024)
     ]
     cases.append(("parens_1023", 1, parens_source(MAX_EXPR_DEPTH - 1)))
     cases.append(("balanced_1024", 1024, balanced_source(1024)))
@@ -273,6 +414,14 @@ def test_deep_wgsl_chain_parentheses_and_balanced_tree_on_gpu():
     for label, multiplier, source in cases:
         ir = analyze_ok(source)
         want = [(multiplier * x) & MASK for x in EDGE_XS]
+        got = run_wgsl(ir, EDGE_XS)
+        assert got == want, (label, got, want)
+
+
+@deep_test("wgsl")
+def test_deep_wgsl_flat_mul_mixed_right_assoc_and_shared_dag_on_gpu():
+    for label, ir, expected in flat_cases():
+        want = [expected(x) for x in EDGE_XS]
         got = run_wgsl(ir, EDGE_XS)
         assert got == want, (label, got, want)
 
@@ -308,6 +457,39 @@ def test_deep_lean_chain_parentheses_and_balanced_tree_compile_and_eval():
     assert lean is not None, "Lean binary not found"
     with tempfile.TemporaryDirectory(prefix="fool-deep-lean-") as tmp:
         path = Path(tmp) / "Deep.lean"
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        env = dict(os.environ)
+        env["PATH"] = str(Path(lean).parent) + os.pathsep + env.get("PATH", "")
+        proc = subprocess.run([lean, str(path)], capture_output=True, text=True, timeout=300, env=env)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "error" not in proc.stderr.lower(), proc.stderr
+    got = [int(m.group(1), 16) for m in re.finditer(r"^0x([0-9a-fA-F]+)#32$", proc.stdout, re.M)]
+    assert len(got) == len(queries), (len(got), len(queries), out[-500:])
+    for value, (label, x, want) in zip(got, queries):
+        assert value == want, (label, x, value, want)
+
+
+@deep_test("lean")
+def test_deep_lean_flat_mul_mixed_right_assoc_and_shared_dag_compile_and_eval():
+    lines = ["import Init.Data.BitVec.Basic", "set_option linter.unusedVariables false", ""]
+    queries: list[tuple[str, int, int]] = []
+    for label, ir, expected in flat_cases():
+        named = dict(ir)
+        named["name"] = label
+        emitted = emit_lean(named)
+        for line in emitted.splitlines():
+            if line.startswith("import ") or line.startswith("--"):
+                continue
+            lines.append(line)
+        lines.append("")
+        for x in (3, MASK):
+            queries.append((label, x, expected(x)))
+            lines.append(f"#eval fool_{label} {x}#32")
+    lean = lean_binary()
+    assert lean is not None, "Lean binary not found"
+    with tempfile.TemporaryDirectory(prefix="fool-deep-flat-lean-") as tmp:
+        path = Path(tmp) / "Flat.lean"
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         env = dict(os.environ)
         env["PATH"] = str(Path(lean).parent) + os.pathsep + env.get("PATH", "")
