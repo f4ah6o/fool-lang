@@ -79,18 +79,13 @@ theorem prefixBase_mono (cap : Nat → Nat) (i j : Nat) (h : i ≤ j) :
     prefixBase cap i ≤ prefixBase cap j := by
   induction h with
   | refl => exact Nat.le_refl _
-  | step _ ih =>
-    unfold prefixBase
-    omega
+  | step _ ih => exact Nat.le_trans ih (Nat.le_add_right _ _)
 
 /-- Distinct functions `i < j` occupy strictly non-overlapping slices
 `[prefixBase cap i, prefixBase cap i + cap i)` and `[prefixBase cap j, ...)`. -/
 theorem prefix_region_disjoint (cap : Nat → Nat) (i j : Nat) (h : i < j) :
-    prefixBase cap i + cap i ≤ prefixBase cap j := by
-  have h1 : i + 1 ≤ j := h
-  have h2 := prefixBase_mono cap (i + 1) j h1
-  unfold prefixBase at h2
-  exact h2
+    prefixBase cap i + cap i ≤ prefixBase cap j :=
+  prefixBase_mono cap (i + 1) j h
 
 /-- Every function `i < n` fits inside the total allocated buffer `prefixBase cap n`. -/
 theorem prefix_region_in_bounds (cap : Nat → Nat) (i n : Nat) (h : i < n) :
