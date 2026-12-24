@@ -7,6 +7,12 @@ on:
       - "index.html"
       - "web/**"
       - ".github/workflows/pages.yml"
+  pull_request:
+    branches: ["gh-pages"]
+    paths:
+      - "index.html"
+      - "web/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -25,10 +31,9 @@ jobs:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - name: Check out gh-pages branch
+      - name: Check out site branch
         uses: actions/checkout@v4
         with:
-          ref: gh-pages
           fetch-depth: 1
 
       - name: Check out main branch into _main_src
@@ -72,7 +77,13 @@ jobs:
           rm -rf _main_src
           ls -lh assets
 
+      - name: Run pre-deploy Pages smoke test (web/test_pages.mjs)
+        run: |
+          set -euo pipefail
+          node web/test_pages.mjs
+
       - name: Commit updated assets/ to gh-pages
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
