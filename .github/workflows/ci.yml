@@ -140,7 +140,7 @@ jobs:
       - name: Tooling CLI and LSP tests
         run: python -m unittest discover -v -s tooling/tests -t .
 
-      - name: Lean proofs (Mul32, RedAt, GeneratedExamples, CapacityBounds, ReturnPaths)
+      - name: Lean proofs (Mul32, RedAt, GeneratedExamples, CapacityBounds, ReturnPaths, LocalRenaming)
         run: |
           set -euo pipefail
           lean proofs/Mul32.lean
@@ -148,6 +148,7 @@ jobs:
           lean proofs/GeneratedExamples.lean
           lean proofs/CapacityBounds.lean
           lean proofs/ReturnPaths.lean
+          lean proofs/LocalRenaming.lean
 
       - name: "Lean IrSemantics proof (two-step: GeneratedExamples.olean, then LEAN_PATH)"
         run: |
@@ -226,6 +227,15 @@ jobs:
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft15-stage.json"
           FOOL_D15_BASELINE="$baseline" python qa/draft15_independent.py --group model --group struct --group replay --group mutation --json "$RUNNER_TEMP/draft15-cpu-replay.json"
           FOOL_D15_BASELINE="$baseline" python bootstrap/tests/test_draft15_qa.py --group model --group struct --group replay --group mutation -v
+
+      - name: Draft 16 independent QA on CPU + saved replay (mutations, equivalence, differential, browser)
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d16-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft16-stage.json"
+          FOOL_D16_BASELINE="$baseline" python qa/draft16_independent.py --group model --group qa-negative --group mutation --group struct --group replay --group equivalence --group differential --group browser --group lean --json "$RUNNER_TEMP/draft16-cpu-replay.json"
+          FOOL_D16_BASELINE="$baseline" python bootstrap/tests/test_draft16_qa.py -v
 
   gpu-optional:
     name: Optional real GPU hardware
@@ -319,3 +329,13 @@ jobs:
           rm -rf "$baseline"
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft15-stage.json"
           FOOL_D15_BASELINE="$baseline" python qa/draft15_independent.py --group capacity --group memory --group gpu --group bootstrap --group fixedpoint --json "$RUNNER_TEMP/draft15-gpu.json"
+
+      - name: Draft 16 independent QA on real GPU (hardware required, evidence, bootstrap, fixedpoint, benchmark)
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d16-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft16-stage.json"
+          FOOL_D16_BASELINE="$baseline" python qa/draft16_independent.py --require-hardware --group capacity --group memory --group gpu --group bootstrap --group fixedpoint --group benchmark --json "$RUNNER_TEMP/draft16-gpu.json"
+          python -m unittest -v gpu.compiler.tests.test_gpu_context
