@@ -116,16 +116,14 @@ theorem evalInstr_preserved (r : Nat → Nat) (hinj : Injective r)
   | localSet i =>
     cases stack with
     | nil =>
-      dsimp [renameInstr, evalInstr]
-      trivial
+      simp [renameInstr, evalInstr]
     | cons v rest =>
       dsimp [renameInstr, evalInstr]
       exact ⟨rfl, updateEnv_preserves_rel r hinj env env' hrel i v⟩
   | localTee i =>
     cases stack with
     | nil =>
-      dsimp [renameInstr, evalInstr]
-      trivial
+      simp [renameInstr, evalInstr]
     | cons v rest =>
       dsimp [renameInstr, evalInstr]
       exact ⟨rfl, updateEnv_preserves_rel r hinj env env' hrel i v⟩
@@ -135,13 +133,11 @@ theorem evalInstr_preserved (r : Nat → Nat) (hinj : Injective r)
   | addTop =>
     cases stack with
     | nil =>
-      dsimp [renameInstr, evalInstr]
-      trivial
+      simp [renameInstr, evalInstr]
     | cons b tl =>
       cases tl with
       | nil =>
-        dsimp [renameInstr, evalInstr]
-        trivial
+        simp [renameInstr, evalInstr]
       | cons a rest =>
         dsimp [renameInstr, evalInstr]
         exact ⟨rfl, hrel⟩
