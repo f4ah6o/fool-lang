@@ -1,8 +1,8 @@
 {
-  "schema": "fool-pages-manifest/3",
-  "draft": "Draft 12",
-  "built_at_utc": "2026-12-23T15:10:59Z",
-  "git_commit": "bcccba420399",
+  "schema": "fool-pages-manifest/4",
+  "draft": "Draft 15",
+  "built_at_utc": "2026-12-24T03:10:32Z",
+  "git_commit": "f863abde4984",
   "overall_status": "success",
   "self_hosted": true,
   "source": {
