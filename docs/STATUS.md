@@ -1,3 +1,13 @@
+# 統合記録 ｜ 草案15（2026-12-24、M0〜M8 到達・203 関数 GPU コンパイルおよび自己コンパイル固定点一致）
+
+Draft 15 は、Draft 14 の QA 判定欠陥（M0: P1-01〜P1-05）を修正したうえで、GPU プログラムコンパイラ（`gpu/compiler/program_ir.py` / `gpu/compiler/program_wasm.py`）に **関数別可変容量 storage buffer（exclusive prefix sum）** と **線形メモリプリミティブ 5 種（`mload8` / `mload32` / `mstore8` / `mstore32` / `memgrow`）** を実装し、未改変の `bootstrap.compiler_source()`（203 関数, 324,257 B）全体を WebGPU で単一 Wasm モジュール `G0`（56,423 B）へコンパイルし、Node.js Wasm ランタイムでの自己コンパイル連鎖 `G0 → G1 → G2 → G3` が **CPU Stage2 / Stage3 固定点（85,233 B, SHA-256 `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72`）と 1 バイトの差異もなく一致**することを確認した。コンパイルはソフトウェア Vulkan アダプタ `llvmpipe`（`adapter_type='CPU'`、物理ハードウェア GPU ではない）上で実行し、生成コンパイラの実行は Node.js（CPU ホスト）で行う構成であり、GPU 上での自己実行とは明確に区別する。詳細は [docs/DRAFT15-GPU-BOOTSTRAP.md](DRAFT15-GPU-BOOTSTRAP.md)、[docs/DRAFT15-QA.md](DRAFT15-QA.md)、[docs/DRAFT15-BENCHMARK.md](DRAFT15-BENCHMARK.md)。
+
+- **M0（QA 判定修正）**: `qa/draft14_independent.py`（および `draft12` / `draft13` の同型箇所）を修正し、`bootstrap/tests/test_draft14_qa_negative.py`（26 ケース）を追加。`test_draft14_qa.py` と合わせて 30/30 OK。`check.py` に `--log-dir` と Draft 12〜15 の `cpu` / `replay` / `gpu` 分類を追加。
+- **M2〜M5（72/116 関数・容量・線形メモリ）**: 72 関数 `wasm.fool` が生成した 51 B Wasm を `wasm-validate` + Node 実行で CPU Stage2 と一致確認。127/128/129・255/256/257 locals 境界と関数間分離、`mload8`/`mload32`/`mstore8`/`mstore32`/`memgrow`（LE・8-bit 切り捨て・OOB trap・ADR §13 優先規則）を全確認。`proofs/CapacityBounds.lean` に排他的 prefix-sum の非重複・境界定理を追加。
+- **M6〜M8（203 関数・固定点・独立 QA）**: `G0` は 2 回連続コンパイルでバイト一致（`56,423 B`, SHA-256 `a571188fa28a12b2f8e22bf9494f752acba4bd08c11fdeacc9e4c2285835a05e`）、`G1 == G2 == G3 == C2 == C3`。[`qa/draft15_independent.py`](../qa/draft15_independent.py) の全 9 群（CPU/replay 4 群 + ライブ WebGPU 5 群）が PASS（exit 0）。
+
+---
+
 # 統合記録 ｜ 草案14（2026-12-24、M0〜M3 到達・M4 72 関数到達／上限境界特定）
 
 Draft 14 は、Draft 13 で単一 Wasm（12,660 bytes、67 関数）へコンパイルした未改変 `language/v1.fool + LF + bootstrap/lexer.fool + LF + bootstrap/parser.fool` を、Node/V8 の同一 Wasm インスタンス上で字句解析器から構文解析器へ直結して実行し、実ソース全文（`v1.fool` 8 宣言、`lexer.fool` 8 宣言、`parser.fool` 51 宣言、連結 67 宣言・未消費トークン 0）の構文木・後順走査・診断を fresh CPU Stage2/Stage3 および手書き golden と完全一致させた（M0〜M3 PASS）。GPU がコンパイルし CPU（Node/V8）が実行する構成であり、GPU セルフホスト完了とは呼ばない。詳細は [docs/DRAFT14-GPU-PARSER-EXEC.md](DRAFT14-GPU-PARSER-EXEC.md)。
