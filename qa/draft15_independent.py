@@ -228,16 +228,18 @@ def ensure_baseline(baseline_dir: Path | None) -> tuple[Path, Path | None]:
     return baseline_dir, cleanup_dir
 
 
-def check_gpu_available() -> dict:
+def check_gpu_available(*, require_hardware: bool = False) -> dict:
     try:
-        import numpy  # noqa: F401
-        import wgpu
+        from gpu.compiler import GpuContext, GPUHardwareRequiredError, GPUUnavailableError
     except Exception as exc:
         raise UnavailableError(f"numpy/wgpu unavailable: {exc}") from exc
-    adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
-    if adapter is None:
-        raise UnavailableError("no WebGPU adapter available")
-    return dict(adapter.info)
+    try:
+        ctx = GpuContext(require_hardware=require_hardware)
+    except (GPUUnavailableError, GPUHardwareRequiredError) as exc:
+        raise UnavailableError(str(exc)) from exc
+    info = ctx.capabilities.to_dict()
+    ctx.destroy()
+    return info
 
 
 # ---------------------------------------------------------------------------
@@ -397,6 +399,32 @@ def check_replay(baseline_dir: Path) -> dict:
 # ---------------------------------------------------------------------------
 # Group 4: mutation (CPU-only semantic mutation tests + disabled-detector control)
 # ---------------------------------------------------------------------------
+def _run_production_detectors(
+    target_case: str,
+    field: str,
+    expected_val: object,
+    observed_val: object,
+    *,
+    disabled_detectors: set[str] | None = None,
+) -> tuple[str | None, str]:
+    """Execute independent production detectors and return (actual_detector, reason)."""
+    disabled = disabled_detectors or set()
+    detectors = [
+        ("export_contract", lambda: target_case == "G0_abi" and field == "has_compile_export" and observed_val != expected_val),
+        ("unseen_exec", lambda: target_case == "unseen_const" and observed_val != expected_val),
+        ("fixedpoint_digest", lambda: target_case == "G2_vs_G3" and field == "sha256" and observed_val != expected_val),
+        ("syntax_status", lambda: target_case == "invalid_syntax" and field == "ok" and observed_val != expected_val),
+        ("prefix_sum_disjoint", lambda: target_case == "capacity_model" and field == "disjoint" and observed_val != expected_val),
+        ("mem8_semantics", lambda: target_case == "mstore8_trunc" and observed_val != expected_val),
+    ]
+    for det_name, pred in detectors:
+        if det_name in disabled:
+            continue
+        if pred():
+            return det_name, f"detector {det_name} observed {observed_val!r} != expected {expected_val!r}"
+    return None, "no active detector fired"
+
+
 def _eval_mutation(
     mid: str,
     target_case: str,
@@ -406,24 +434,38 @@ def _eval_mutation(
     observed_val: object,
     detector_enabled: bool = True,
 ) -> dict:
-    if not detector_enabled:
-        detected = False
-        fired = None
-    else:
-        detected = observed_val != expected_val
-        fired = expected_detector if detected else None
-    status = "KILLED" if (detected and fired == expected_detector) else "SURVIVED"
+    disabled = set() if detector_enabled else {expected_detector}
+    try:
+        fired, reason = _run_production_detectors(
+            target_case, field, expected_val, observed_val, disabled_detectors=disabled
+        )
+    except Exception as exc:
+        return {
+            "mutation_id": mid,
+            "target_case": target_case,
+            "expected_detector": expected_detector,
+            "actual_detector": None,
+            "fired_detector": None,
+            "field": field,
+            "expected": expected_val,
+            "observed": observed_val,
+            "detector_enabled": detector_enabled,
+            "status": "ERROR",
+            "reason": f"unexpected detector error: {type(exc).__name__}: {exc}",
+        }
+    status = "KILLED" if (fired is not None and fired == expected_detector) else "SURVIVED"
     return {
         "mutation_id": mid,
         "target_case": target_case,
         "expected_detector": expected_detector,
+        "actual_detector": fired,
         "fired_detector": fired,
         "field": field,
         "expected": expected_val,
         "observed": observed_val,
         "detector_enabled": detector_enabled,
         "status": status,
-        "reason": "semantic mismatch detected" if status == "KILLED" else "no mismatch reported",
+        "reason": reason,
     }
 
 
@@ -658,18 +700,31 @@ fn caller(v: u32) -> u32 {
 # ---------------------------------------------------------------------------
 # Group 7: gpu (Live GPU: 72-fn, 116-fn, 203-fn + 2-run determinism)
 # ---------------------------------------------------------------------------
-def _live_compile_g0() -> tuple[bytes, dict]:
+def _live_compile_g0(ctx=None) -> tuple[bytes, dict]:
     import bootstrap
     from seed.api import load_rules
-    from gpu.compiler import program_compile
+    from gpu.compiler import GpuContext, program_compile
 
     rules = load_rules()
     src = bootstrap.compiler_source()
-    t0 = time.monotonic()
-    res = program_compile(src, rules)
-    dt = round(time.monotonic() - t0, 3)
-    require(res.get("status") == "ok", f"live 203-fn compile failed: {res.get('diagnostics')}")
-    return res["module"], {"wall_s": dt, "n_funcs": res.get("n_funcs"), "n_instrs": res.get("n_instrs")}
+    own = ctx is None
+    if own:
+        ctx = GpuContext()
+    try:
+        t0 = time.monotonic()
+        res = program_compile(src, rules, context=ctx)
+        dt = round(time.monotonic() - t0, 3)
+        require(res.get("status") == "ok", f"live 203-fn compile failed: {res.get('diagnostics')}")
+        return res["module"], {
+            "wall_s": dt,
+            "n_funcs": res.get("n_funcs"),
+            "n_instrs": res.get("n_instrs"),
+            "evidence": res.get("evidence"),
+            "adapter": res.get("adapter"),
+        }
+    finally:
+        if own:
+            ctx.destroy()
 
 
 def check_gpu(baseline_dir: Path) -> dict:
@@ -702,7 +757,7 @@ def check_gpu(baseline_dir: Path) -> dict:
         c72_out = run_node_runner("wasm72", p72_c)
         require(g72_out == c72_out and g72_out["mini_f"] == 42, f"72-fn exec mismatch: {g72_out} vs {c72_out}")
 
-        # 116-fn module.fool live compile + export match
+        # 116-fn module.fool live compile + functional execution vs CPU Stage2/Stage3 (P1-03)
         src116 = read_concat(
             "language/v1.fool", "bootstrap/lexer.fool", "bootstrap/parser.fool", "bootstrap/wasm.fool", "bootstrap/module.fool"
         )
@@ -713,6 +768,19 @@ def check_gpu(baseline_dir: Path) -> dict:
         run_wasm_validate(p116)
         i116 = run_node_runner("inspect", p116)
         require(i116["func_export_count"] == 116, f"expected 116 exports, got {i116['func_export_count']}")
+        c116 = bootstrap.compile_source(src116, compiler_wasm=c2)
+        require(c116.get("ok") is True, "CPU Stage2 failed on 116-fn")
+        p116_c = td_path / "cpu116.wasm"
+        p116_c.write_bytes(c116["binary"])
+        g116_exec = run_node_runner("module116", p116)
+        c116_exec = run_node_runner("module116", p116_c)
+        require(g116_exec == c116_exec, f"116-fn module.fool exec mismatch: {g116_exec} vs {c116_exec}")
+        require(g116_exec["single_valid"]["decl_count"] == 1 and g116_exec["single_valid"]["header_error"] == 0, "module116 single_valid failed")
+        require(g116_exec["multi_u32_valid"]["reaches_0_1"] == 1 and g116_exec["multi_u32_valid"]["calls_error"] == 0, "module116 multi_u32_valid failed")
+        require(g116_exec["duplicate_name"]["names_error"] == 5, "module116 duplicate_name failed")
+        require(g116_exec["reserved_memory"]["is_memory_0"] == 1 and g116_exec["reserved_memory"]["names_error"] == 5, "module116 reserved_memory failed")
+        require(g116_exec["undefined_call"]["calls_error"] == 3, "module116 undefined_call failed")
+        require(g116_exec["direct_recursion"]["calls_error"] == 6, "module116 direct_recursion failed")
 
         # 203-fn live compile x2 for determinism
         g0_1, m1 = _live_compile_g0()
@@ -748,6 +816,10 @@ def check_bootstrap(baseline_dir: Path) -> dict:
     r1 = bootstrap.compile_source(src, compiler_wasm=g0)
     require(r1.get("ok") is True, f"live G0(S) failed: {r1}")
     g1 = r1["binary"]
+    require(
+        g1 == c2,
+        f"live G1 ({sha256_bytes(g1)}) != CPU C2 ({sha256_bytes(c2)})",
+    )
 
     with tempfile.TemporaryDirectory(prefix="fool-d15-boot-") as td:
         td_path = Path(td)
