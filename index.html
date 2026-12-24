@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>fool-lang Draft 12 — Full v1.fool on WebGPU, ABI v2 Purity &amp; Self-Hosted Fixed Point</title>
+  <title>fool-lang Draft 15 — 203-Fn Compiler on WebGPU, G0→G1 Fixed Point &amp; ABI v2 Purity</title>
   <meta
     name="description"
-    content="Compile unmodified language/v1.fool (all 8 functions) into a single 681-byte WebAssembly module 100% on your GPU via WebGPU compute shaders, inspect Draft 12 capability purity & ABI v2 zero-growth memory, and reproduce the 85 KB self-hosted fixed point in your browser."
+    content="Compile the entire 203-function fool-lang self-hosted compiler (324 KB) into a 56,423-byte WebAssembly module G0 100% on your GPU via WebGPU compute shaders, verify G0(S) -> G1 === Stage2 (85,233 B) in your browser, and inspect ABI v2 zero-growth memory & capability purity."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,12 +21,12 @@
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-name">fool-lang</span>
-        <span class="pill pill-accent">DRAFT 12</span>
+        <span class="pill pill-accent">DRAFT 15</span>
       </div>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#act-gpu">01 GPU Full v1.fool</a>
+        <a href="#act-gpu">01 WebGPU Compiler</a>
         <a href="#act-abi">02 ABI v2 &amp; Purity</a>
-        <a href="#act-selfhost">03 Fixed Point</a>
+        <a href="#act-selfhost">03 GPU Bootstrap &amp; Fixed Point</a>
         <a href="https://github.com/f4ah6o/fool-lang" target="_blank" rel="noopener">GitHub ↗</a>
       </nav>
       <div class="telemetry-badges">
@@ -40,28 +40,30 @@
     <!-- HERO -->
     <section class="hero">
       <div class="hero-glow" aria-hidden="true"></div>
-      <div class="hero-kicker">WEBGPU MULTI-FUNCTION COMPILER · SELF-HOSTED WASM · LEAN 4 PROVEN</div>
+      <div class="hero-kicker">DRAFT 15 · 203-FUNCTION WEBGPU COMPILER · GPU BOOTSTRAP FIXED POINT · LEAN 4 PROVEN</div>
       <h1 class="hero-title">
-        無改変 <code class="inline-hi">language/v1.fool</code> 全 8 関数を<br />
-        GPU だけで <span class="grad-emerald">681 bytes の Wasm</span> へ直接コンパイル。
+        203 関数のコンパイラ全文 <code class="inline-hi">S</code> (324 KB) を<br />
+        WebGPU だけで <span class="grad-emerald">56,423 B の Wasm (G0)</span> へ直接コンパイル。
       </h1>
       <p class="hero-lead">
-        Draft 12 では <code>program_ir</code> + <code>program_wasm</code> の実 WGSL コンピュートシェーダが
-        宣言表・前方参照・ビットセット推移閉包による再帰検出・全経路 <code>return</code> 解析・異シグネチャ Wasm 生成までを
-        GPU 上で完結。さらに <strong>ABI v2 ゼロ成長 + ケーパビリティ純粋性検査</strong> と
-        <strong>85 KB セルフホスト不動点</strong>をこのブラウザ上で即検証できます。
+        Draft 15 では関数ごとの<strong>可変容量プレフィックス和ストレージバッファ</strong>（<code>_WGSL_CAP</code>）、
+        <code>bool</code>・<code>[u32]</code> 配列 ABI・境界検査付き添字、および 5 種の線形メモリ命令
+        （<code>mload8</code> / <code>mload32</code> / <code>mstore8</code> / <code>mstore32</code> / <code>memgrow</code>）を
+        WGSL に実装。無改変 <code>language/v1.fool</code>（681 B）だけでなく、<strong>203 関数のセルフホストコンパイラ全文 <code>S</code></strong> を
+        GPU 上で <code>G0</code>（56,423 B）へコンパイルし、<code>G0(S) → G1 → G2 → G3 === Stage2/3</code>（85,233 B）の
+        生バイト完全一致不動点まで到達しました。
       </p>
 
       <div class="hero-stats">
         <div class="stat-card stat-emerald">
-          <div class="stat-label">GPU Full Program (M3)</div>
-          <div class="stat-value" id="hero-gpu-val">681 B Wasm</div>
-          <div class="stat-sub" id="hero-gpu-sub">unmodified v1.fool (8 fns)</div>
+          <div class="stat-label">GPU Full Compiler (Draft 15)</div>
+          <div class="stat-value" id="hero-gpu-val">56,423 B G0</div>
+          <div class="stat-sub" id="hero-gpu-sub">203 fns (324 KB S) · v1.fool = 681 B</div>
         </div>
         <div class="stat-card stat-cyan">
-          <div class="stat-label">Self-Hosted Fixed Point</div>
+          <div class="stat-label">GPU → CPU Fixed Point</div>
           <div class="stat-value" id="hero-stage-val">85,233 B</div>
-          <div class="stat-sub" id="hero-stage-sub">Stage2 === Stage3 (raw bytes)</div>
+          <div class="stat-sub" id="hero-stage-sub">G1 === G2 === G3 === Stage2 === Stage3</div>
         </div>
         <div class="stat-card stat-amber">
           <div class="stat-label">ABI v2 + Purity Profile</div>
@@ -71,7 +73,7 @@
         <div class="stat-card stat-violet">
           <div class="stat-label">Formal Proofs</div>
           <div class="stat-value">Lean 4.24</div>
-          <div class="stat-sub">ReturnPaths · Mul32 · CapacityBounds</div>
+          <div class="stat-sub">CapacityBounds (prefix-sum) · ReturnPaths</div>
         </div>
       </div>
     </section>
@@ -80,18 +82,19 @@
     <section id="act-gpu" class="act">
       <div class="act-header">
         <div>
-          <div class="act-eyebrow">ACT 01 · DRAFT 12 REAL WEBGPU MULTI-FUNCTION PIPELINE</div>
-          <h2 class="act-title">無改変 <code class="inline-hi">language/v1.fool</code> をあなたの GPU で丸ごと Wasm コンパイル</h2>
+          <div class="act-eyebrow">ACT 01 · DRAFT 15 REAL WEBGPU MULTI-FUNCTION PIPELINE</div>
+          <h2 class="act-title">線形メモリ・<code>[u32]</code> 配列・無改変 <code class="inline-hi">v1.fool</code> をあなたの GPU で Wasm コンパイル</h2>
           <p class="act-desc">
             <code>gpu/compiler/program_ir.py</code> と <code>gpu/compiler/program_wasm.py</code> の実 WGSL シェーダを
-            <code>navigator.gpu</code> で実行。字句解析 → 宣言表 &amp; 重複検査 → コールグラフ &amp; 再帰推移閉包 →
-            全経路 return 解析付きフロントエンド → 異シグネチャ Wasm バイナリ生成まですべて GPU バッファ上で完結します。
+            <code>navigator.gpu</code> で実行。字句解析 → 関数別容量見積り (<code>pir_cap</code>) &amp; プレフィックス和配置 →
+            宣言表・並列コールスキャン・再帰推移閉包 → 型・配列・メモリ命令付きフロントエンド →
+            異シグネチャ Wasm 生成まですべて GPU バッファ上で完結します。
           </p>
         </div>
         <div class="adapter-box" id="gpu-adapter-box">WebGPU アダプタ検出中…</div>
       </div>
 
-      <div id="gpu-unavailable-banner" class="notice-banner hidden"></div>
+      <div id="gpu-unavailable-banner" class=\"notice-banner hidden\"></div>
 
       <div class="preset-bar">
         <div class="preset-chips" id="gpu-presets"></div>
@@ -128,7 +131,7 @@
 
           <div class="pipeline-strip" id="gpu-pipeline-strip">
             <div class="pipe-node"><span class="pipe-step">1</span><span class="pipe-name">Tokenize &amp; Fn Scan</span><span class="pipe-meta">—</span></div>
-            <div class="pipe-node"><span class="pipe-step">2</span><span class="pipe-name">Call Graph &amp; Closure</span><span class="pipe-meta">—</span></div>
+            <div class="pipe-node"><span class="pipe-step">2</span><span class="pipe-name">Cap &amp; Call Graph</span><span class="pipe-meta">—</span></div>
             <div class="pipe-node"><span class="pipe-step">3</span><span class="pipe-name">Program Frontend</span><span class="pipe-meta">—</span></div>
             <div class="pipe-node"><span class="pipe-step">4</span><span class="pipe-name">Program Wasm Encode</span><span class="pipe-meta">—</span></div>
           </div>
@@ -156,11 +159,11 @@
     <section id="act-abi" class="act">
       <div class="act-header">
         <div>
-          <div class="act-eyebrow">ACT 02 · ABI V2 ZERO-GROWTH &amp; DRAFT 12 CAPABILITY PURITY</div>
+          <div class="act-eyebrow">ACT 02 · ABI V2 ZERO-GROWTH &amp; CAPABILITY PURITY</div>
           <h2 class="act-title">呼び出し側メモリ所有・汚染スクラッチ耐性 &amp; Wasm オペコード純粋性検査</h2>
           <p class="act-desc">
-            Draft 12 では通常 API も完全に <strong>ABI v2</strong>（インポート 0・内部 <code>memory.grow</code> 0）へ一本化され、
-            さらに実験的 <strong>Capability Purity Profile</strong>（<code>program</code> vs <code>compiler</code>）を追加。
+            通常 API は完全に <strong>ABI v2</strong>（インポート 0・内部 <code>memory.grow</code> 0）へ一本化され、
+            <strong>Capability Purity Profile</strong>（<code>program</code> vs <code>compiler</code>）により
             出力 Wasm バイト列からメモリ命令（<code>0x28..0x40</code>）を検出しコールグラフ全体に汚染伝播するため、
             <code>fn mload8</code> のような名前シャドーイングではバイパスできません。
           </p>
@@ -231,44 +234,46 @@
       </div>
     </section>
 
-    <!-- ACT 3: SELF-HOSTED FIXED POINT & STANDALONE DIST -->
+    <!-- ACT 3: GPU BOOTSTRAP FIXED POINT & STANDALONE DIST -->
     <section id="act-selfhost" class="act">
       <div class="act-header">
         <div>
-          <div class="act-eyebrow">ACT 03 · SELF-HOSTING FIXED POINT &amp; NODE-ONLY DIST</div>
-          <h2 class="act-title">ブラウザ内でコンパイラ自身をコンパイル (<code class="inline-hi">Stage2(S) === Stage3</code>)</h2>
+          <div class="act-eyebrow">ACT 03 · DRAFT 15 GPU BOOTSTRAP &amp; SELF-HOSTING FIXED POINT</div>
+          <h2 class="act-title">ブラウザ内で <code class="inline-hi">S → G0 (GPU) → G1 === Stage2 === Stage3</code> をライブ実証</h2>
           <p class="act-desc">
-            6,827 行・324 KB のコンパイラ全ソース <code>S</code> を、今このタブに読み込まれている
-            <code>stage2.wasm</code>（85 KB）自身の <code>compile_v2</code> で再コンパイルし、
-            出力された <code>Stage3</code> と <code>Stage2</code> の生バイト SHA-256 が完全一致することを目の前で証明します。
+            6,827 行・203 関数・324 KB のコンパイラ全ソース <code>S</code> を、
+            <strong>① あなたの WebGPU で直接コンパイルして <code>G0</code>（56,423 B）を生成 → ブラウザ内 Wasm で <code>G0(S) → G1</code>（85,233 B）を実行</strong>、
+            または <strong>② 読み込み済み <code>Stage2</code> 自身で <code>Stage2(S) → Stage3</code> を実行</strong>し、
+            生バイト SHA-256 の完全一致を目の前で検証できます。
+            （※ <code>main</code> CI の 203 関数 GPU ブートストラップ検証は Vulkan ソフトウェアアダプタ <code>llvmpipe</code> + Node.js Wasm ランタイムで実施しており、GPU 上での自己実行とは区別しています）
           </p>
         </div>
       </div>
 
       <div class="stage-chain" id="stage-chain">
         <div class="stage-node">
-          <div class="stage-tag">SOURCE S</div>
+          <div class="stage-tag">SOURCE S (203 FNS)</div>
           <div class="stage-size" id="sc-s-size">324,257 B</div>
           <div class="stage-sub" id="sc-s-lines">6,827 lines (.fool)</div>
           <div class="stage-hash" id="sc-s-hash">—</div>
         </div>
-        <div class="stage-arrow">C0(S) →</div>
-        <div class="stage-node">
-          <div class="stage-tag">STAGE 1</div>
+        <div class="stage-arrow">GPU(S) / C0(S) →</div>
+        <div class="stage-node" id="sc-1-node">
+          <div class="stage-tag">G0 (GPU) / STAGE 1</div>
           <div class="stage-size" id="sc-1-size">56,423 B</div>
-          <div class="stage-sub">MoonBit Seed C0</div>
-          <div class="stage-hash" id="sc-1-hash">—</div>
+          <div class="stage-sub" id="sc-1-sub">WebGPU G0 / Seed C0</div>
+          <div class="stage-hash" id="sc-1-hash">sha256: a571188fa28a12…85835a05e</div>
         </div>
-        <div class="stage-arrow">Stage1(S) →</div>
+        <div class="stage-arrow">G0(S) / Stage1(S) →</div>
         <div class="stage-node stage-node-hi">
           <div class="stage-tag">STAGE 2 (LOADED)</div>
           <div class="stage-size" id="sc-2-size">85,233 B</div>
           <div class="stage-sub">Self-Hosted ABI v2</div>
           <div class="stage-hash" id="sc-2-hash">—</div>
         </div>
-        <div class="stage-arrow">Stage2(S) →</div>
+        <div class="stage-arrow">Live Verify →</div>
         <div class="stage-node stage-node-live" id="sc-3-node">
-          <div class="stage-tag">STAGE 3 (LIVE IN BROWSER)</div>
+          <div class="stage-tag" id="sc-3-tag">G1 / STAGE 3 (LIVE)</div>
           <div class="stage-size" id="sc-3-size">未実行</div>
           <div class="stage-sub" id="sc-3-sub">ボタンを押して検証</div>
           <div class="stage-hash" id="sc-3-hash">—</div>
@@ -276,8 +281,11 @@
       </div>
 
       <div class="selfhost-actions">
-        <button id="btn-selfhost-run" class="btn btn-emerald btn-lg">
-          🚀 今すぐブラウザ内で Stage2(S) → Stage3 不動点を検証
+        <button id="btn-gpu-bootstrap" class="btn btn-emerald btn-lg">
+          ⚡ 203関数 S をあなたの GPU でコンパイル → G0 → G1 === Stage2 検証
+        </button>
+        <button id="btn-selfhost-run" class="btn btn-cyan btn-lg">
+          🚀 Stage2(S) → Stage3 不動点を検証 (Wasm のみ)
         </button>
         <span id="selfhost-status" class="mono-meta"></span>
       </div>
@@ -306,7 +314,7 @@ cmp compiler.wasm rebuilt.wasm &amp;&amp; echo "Stage2 == Stage3: identical byte
 
   <footer class="footer">
     <div class="footer-inner">
-      <span>fool-lang Draft 12 Interactive Showcase</span>
+      <span>fool-lang Draft 15 Interactive Showcase</span>
       <span id="footer-build-info" class="mono-meta"></span>
     </div>
   </footer>

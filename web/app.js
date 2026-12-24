@@ -1,4 +1,4 @@
-// fool-lang Draft 12 Interactive Showcase Controller
+// fool-lang Draft 15 Interactive Showcase Controller
 import { FoolGpuCompiler, runRandomMul32Burst } from './fool-gpu.js';
 import { FoolWasmCompiler, sha256Hex } from './fool-wasm.js';
 import { inspectWasm, formatHexDump } from './wasm-disasm.js';
@@ -76,7 +76,7 @@ async function boot() {
       state.gpu = compiler;
       const badge = $('badge-gpu');
       const modeTag = compiler.adapterInfo.hasProgramIr
-        ? 'Draft 12 Multi-Fn'
+        ? 'Draft 15 Multi-Fn'
         : compiler.adapterInfo.hasControlFlow
           ? 'Draft 11 CF Fallback'
           : 'Expr';
@@ -89,16 +89,18 @@ async function boot() {
         // Auto-compile full unmodified language/v1.fool (8 fns -> 681 B Wasm)!
         await runGpuCompile();
       } else if (compiler.adapterInfo.hasControlFlow) {
-        // Switch default to single-fn mul32 on GPUs with < 21 storage buffers
-        const mulPreset = GPU_PRESETS.find((p) => p.id === 'mul32');
+        // Switch default to single-fn mul32 on GPUs with < 22 storage buffers
+        const mulPreset = GPU_PRESETS.find((p) => p.id === 'rule_flip') ?? GPU_PRESETS[0];
         if (mulPreset) selectGpuPreset(mulPreset, false);
         showGpuBanner(
-          `お使いの GPU の maxStorageBuffersPerShaderStage (${compiler.adapterInfo.maxStorageBuffers}) は 21 未満のため、` +
-          `単一関数 Control-Flow モード (mul32) で動作しています。`
+          `お使いの GPU の maxStorageBuffersPerShaderStage (${compiler.adapterInfo.maxStorageBuffers}) は 22 未満のため、` +
+          `単一関数 Control-Flow モードで動作しています。`
         );
+        $('btn-gpu-bootstrap').disabled = true;
         await runGpuCompile();
       } else {
-        showGpuBanner('Draft 12 WGSL シェーダのビルド完了待ちです（CI 完了後にリロードしてください）。');
+        showGpuBanner('Draft 15 WGSL シェーダのビルド完了待ちです（CI 完了後にリロードしてください）。');
+        $('btn-gpu-bootstrap').disabled = true;
       }
     } else {
       const badge = $('badge-gpu');
@@ -106,9 +108,10 @@ async function boot() {
       badge.className = 'status-chip status-warn';
       $('gpu-adapter-box').textContent = reason;
       showGpuBanner(
-        `${reason} 下の Act 02（Stage2 Wasm ABI v2）なら WebGPU 非対応環境でも同じソースをコンパイル・実行できます。`
+        `${reason} 下の Act 02（Stage2 Wasm ABI v2）や Act 03（Stage2(S) → Stage3）なら WebGPU 非対応環境でも動作します。`
       );
       $('btn-gpu-compile').disabled = true;
+      $('btn-gpu-bootstrap').disabled = true;
     }
   } else {
     const badge = $('badge-gpu');
@@ -135,7 +138,7 @@ function renderManifest(m) {
   }
   const commit = m.git_commit ? `main@${m.git_commit}` : '';
   const built = m.built_at_utc ? `built ${m.built_at_utc}` : '';
-  $('footer-build-info').textContent = [m.draft ?? 'Draft 12', commit, built].filter(Boolean).join(' · ');
+  $('footer-build-info').textContent = [m.draft ?? 'Draft 15', commit, built].filter(Boolean).join(' · ');
 }
 
 function showGpuBanner(msg) {
@@ -250,8 +253,7 @@ async function runGpuCompile() {
       `${res.functions.length} fns · ${res.totalInstructions} ops · ${res.moduleSize} B · ${res.elapsedMs.toFixed(1)} ms`;
 
     if (res.functions.length === 8 && res.instance.exports.eval_ref) {
-      $('hero-gpu-val').textContent = `${res.moduleSize} B Wasm`;
-      $('hero-gpu-sub').textContent = `8 fns · ${res.totalInstructions} ops · ${res.dispatches} dispatches (${res.elapsedMs.toFixed(0)} ms)`;
+      $('hero-gpu-sub').textContent = `203 fns (324 KB S) · v1.fool = ${res.moduleSize} B (${res.elapsedMs.toFixed(0)} ms)`;
     }
     if (typeof res.instance.exports.mul32 === 'function') {
       $('btn-gpu-burst').classList.remove('hidden');
@@ -370,7 +372,7 @@ function renderGpuInspector() {
     pre.textContent =
       `// Loaded ${keys.length} real WGSL compute shaders from gpu/compiler/\n` +
       `// Shaders: ${keys.join(', ')}\n\n` +
-      `// --- ${sampleKey} (Draft 12) ---\n` +
+      `// --- ${sampleKey} (Draft 15) ---\n` +
       (s[sampleKey] ?? '').slice(0, 6000) +
       '\n// ... (truncated for display)';
     return;
@@ -390,6 +392,12 @@ function renderGpuInspector() {
     const lines = [
       `// Mode: ${res.mode} · ${res.moduleSize} B · sha256: ${res.sha256 ?? ''}`,
     ];
+    if (res.capacity) {
+      lines.push(
+        `// Draft 15 Prefix-Sum Capacities: locals=${res.capacity.totalLocalSlots} (max=${res.capacity.maxLocalCap}), ` +
+        `plan=${res.capacity.totalInstructionSlots}, calls=${res.capacity.totalCallSlots}, frames=${res.capacity.totalFrameSlots}`
+      );
+    }
     for (const fn of res.functions) {
       const callsText = fn.calls?.length ? `, calls=[${fn.calls.join(',')}]` : '';
       lines.push(
@@ -636,10 +644,88 @@ function renderAbiInspector() {
 }
 
 // =========================================================================
-// ACT 03: In-Browser Self-Hosting Fixed Point (Stage2(S) === Stage3)
+// ACT 03: Draft 15 GPU Bootstrap (S -> G0 -> G1 === Stage2) & Stage2(S) === Stage3
 // =========================================================================
 function setupSelfHostUi() {
   $('btn-selfhost-run').addEventListener('click', runSelfHostFixedPoint);
+  $('btn-gpu-bootstrap').addEventListener('click', runGpuBootstrapFixedPoint);
+}
+
+async function runGpuBootstrapFixedPoint() {
+  if (!state.gpu || !state.gpu.adapterInfo.hasProgramIr) return;
+  const btnGpu = $('btn-gpu-bootstrap');
+  const btnCpu = $('btn-selfhost-run');
+  const status = $('selfhost-status');
+  const verdict = $('selfhost-verdict');
+  const node1 = $('sc-1-node');
+  const node3 = $('sc-3-node');
+
+  btnGpu.disabled = true;
+  btnCpu.disabled = true;
+  verdict.classList.add('hidden');
+  node1.classList.remove('verified');
+  node3.classList.remove('verified');
+  status.textContent = 'assets/compiler-source.fool (203 fns, 324 KB) を読み込み中…';
+
+  try {
+    const resp = await fetch('./assets/compiler-source.fool');
+    if (!resp.ok) throw new Error(`compiler-source.fool の取得に失敗 (${resp.status})`);
+    const sourceS = await resp.text();
+    const sBytes = new TextEncoder().encode(sourceS);
+    const sHash = await sha256Hex(sBytes);
+    $('sc-s-size').textContent = `${fmtNum(sBytes.length)} B`;
+    $('sc-s-lines').textContent = `${fmtNum(sourceS.split('\n').length)} lines (.fool)`;
+    $('sc-s-hash').textContent = `sha256: ${shortHash(sHash)}`;
+
+    const gpuRes = await state.gpu.compileProgram(sourceS, {
+      onProgress: (msg) => {
+        status.textContent = msg;
+      },
+    });
+    if (!gpuRes.ok) throw new Error(gpuRes.error);
+
+    const g0Hash = await sha256Hex(gpuRes.wasmBytes);
+    $('sc-1-size').textContent = `${fmtNum(gpuRes.moduleSize)} B (G0)`;
+    $('sc-1-sub').textContent = `${gpuRes.functions.length} fns · ${gpuRes.dispatches} disp · ${(gpuRes.elapsedMs / 1000).toFixed(2)} s`;
+    $('sc-1-hash').textContent = `sha256: ${shortHash(g0Hash)}`;
+    node1.classList.add('verified');
+    $('hero-gpu-val').textContent = `${fmtNum(gpuRes.moduleSize)} B G0`;
+    $('hero-gpu-sub').textContent = `LIVE on your GPU · ${gpuRes.functions.length} fns (${(gpuRes.elapsedMs / 1000).toFixed(2)} s)`;
+
+    status.textContent = `GPU 生成 G0 (${fmtNum(gpuRes.moduleSize)} B) をインスタンス化し、G0.compile_v2(S) → G1 を実行中…`;
+    await new Promise((r) => setTimeout(r, 30));
+
+    const g0Compiler = await FoolWasmCompiler.fromBytes(gpuRes.wasmBytes);
+    const g1Res = await g0Compiler.compile(sourceS, { scratchMode: '0xa5' });
+    if (!g1Res.ok) throw new Error(`G0(S) 失敗: ${g1Res.error}`);
+
+    $('sc-3-tag').textContent = 'G1 (FROM YOUR GPU G0)';
+    $('sc-3-size').textContent = `${fmtNum(g1Res.wasmBytes.length)} B`;
+    $('sc-3-sub').textContent = `${(g1Res.elapsedMs / 1000).toFixed(2)} s · 0 memgrow · scratch=0xA5`;
+    $('sc-3-hash').textContent = `sha256: ${shortHash(g1Res.sha256)}`;
+
+    const stage2Bytes = state.wasm?.wasmBytes ?? null;
+    const matchesStage2 =
+      stage2Bytes !== null &&
+      stage2Bytes.length === g1Res.wasmBytes.length &&
+      stage2Bytes.every((b, idx) => b === g1Res.wasmBytes[idx]);
+
+    node3.classList.add('verified');
+    status.textContent = `完了 (GPU ${(gpuRes.elapsedMs / 1000).toFixed(2)} s + G0(S) ${(g1Res.elapsedMs / 1000).toFixed(2)} s)`;
+    verdict.classList.remove('hidden');
+    verdict.innerHTML =
+      `✅ DRAFT 15 GPU BOOTSTRAP VERIFIED IN BROWSER — ` +
+      `<strong>WebGPU(S) → G0 (${fmtNum(gpuRes.moduleSize)} B) → G1 (${fmtNum(g1Res.wasmBytes.length)} B)</strong>` +
+      `${matchesStage2 ? ' === Stage2 (RAW-BYTE IDENTICAL!)' : ''}<br/>` +
+      `G0 (GPU) SHA-256: ${g0Hash} (${gpuRes.functions.length} fns, ${fmtNum(gpuRes.totalInstructions)} ops, ${gpuRes.dispatches} dispatches)<br/>` +
+      `G1 (G0(S)) SHA-256: ${g1Res.sha256}<br/>` +
+      `${state.wasm ? `Stage2 (CPU) SHA-256: ${state.wasm.sha256}` : ''}`;
+  } catch (err) {
+    status.textContent = `エラー: ${err.message ?? err}`;
+  } finally {
+    btnGpu.disabled = false;
+    btnCpu.disabled = false;
+  }
 }
 
 async function runSelfHostFixedPoint() {

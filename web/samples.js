@@ -1,4 +1,4 @@
-// Curated Draft 12 interactive presets for GPU Multi-Function Program Compiler & ABI v2 / Purity Labs.
+// Curated Draft 15 interactive presets for GPU Multi-Function Program Compiler & ABI v2 / Purity Labs.
 
 export const UNMODIFIED_V1_FOOL = `// fool v1 rules, written in the v0 subset accepted by Seed C0.
 //
@@ -112,7 +112,7 @@ export const GPU_PRESETS = [
   {
     id: 'v1_full',
     label: 'language/v1.fool 全文 (8関数 → 681 B)',
-    badge: 'Draft 12 M3 Hero',
+    badge: 'Hero',
     description: '無改変 language/v1.fool 全 8 関数（相互呼び出し・異シグネチャ）を GPU で 1 モジュール 681 bytes Wasm へ直接生成',
     defaultArgsByFn: {
       op_rows: [],
@@ -127,15 +127,79 @@ export const GPU_PRESETS = [
     source: UNMODIFIED_V1_FOOL,
   },
   {
+    id: 'd15_memory',
+    label: 'Draft 15 線形メモリ (mload/mstore/memgrow)',
+    badge: 'Draft 15 M5',
+    description: 'GPU 上で 5 種の線形メモリプリミティブ (i32.load / i32.load8_u / i32.store / i32.store8 / memory.grow) を Wasm エンコード',
+    defaultArgsByFn: {
+      roundtrip32: [64, 305419896],
+      byte_mix: [128, 305419896],
+      grow_check: [0],
+    },
+    source: `// Draft 15 M5: Linear memory primitives compiled 100% on WebGPU
+// Emits i32.store (0x36), i32.load (0x28), i32.store8 (0x3A),
+// i32.load8_u (0x2D), and memory.grow (0x40).
+fn roundtrip32(addr: u32, val: u32) -> u32 {
+  let w: u32 = mstore32(addr, val)
+  return mload32(addr) + w
+}
+
+fn byte_mix(addr: u32, val: u32) -> u32 {
+  let w: u32 = mstore32(addr, val)
+  let lo: u32 = mload8(addr)
+  let hi: u32 = mload8(addr + 1)
+  let w2: u32 = mstore8(addr + 4, lo + hi)
+  return mload8(addr + 4) + w + w2
+}
+
+fn grow_check(delta: u32) -> u32 {
+  return memgrow(delta)
+}`,
+  },
+  {
+    id: 'd13_array_bool',
+    label: 'Draft 13 [u32] 配列 + len + bool',
+    badge: 'Draft 13 ABI',
+    description: '[u32] 引数を物理 (base, len) へ展開し、境界検査付き s[i] (i32.load + unreachable trap) と bool を GPU で生成',
+    defaultArgsByFn: {
+      write_and_sum: [4],
+      sum_slice: [0, 0],
+      is_sorted_pair: [10, 20],
+    },
+    source: `// Draft 13 + 15: [u32] array ABI (base, len), bounds-checked s[i], and bool on GPU
+fn is_sorted_pair(a: u32, b: u32) -> bool {
+  return a <= b
+}
+
+fn sum_slice(s: [u32]) -> u32 {
+  let acc: u32 = 0
+  for i in 0..len(s) {
+    acc = acc + s[i]
+  }
+  return acc
+}
+
+fn write_and_sum(n: u32) -> u32 {
+  for i in 0..n {
+    let w: u32 = mstore32(i * 4, (i + 1) * 10)
+  }
+  let acc: u32 = 0
+  for i in 0..n {
+    acc = acc + mload32(i * 4)
+  }
+  return acc
+}`,
+  },
+  {
     id: 'm2_forward_ref',
-    label: 'M2 前方参照 (quad → twice, 82 B)',
+    label: 'M2 前方参照 (quad → twice)',
     badge: 'Forward Ref',
     description: '宣言前に定義された twice を quad から呼び出し（GPU 宣言表 + コールグラフ解決 → 82 bytes）',
     defaultArgsByFn: {
       quad: [21],
       twice: [21],
     },
-    source: `// Draft 12 M2: forward reference across functions in a single GPU module
+    source: `// Forward reference across functions in a single GPU module
 fn quad(x: u32) -> u32 {
   return twice(twice(x))
 }
@@ -145,30 +209,11 @@ fn twice(x: u32) -> u32 {
 }`,
   },
   {
-    id: 'mul32',
-    label: 'mul32 単体 (116 B)',
-    badge: 'Single Fn',
-    description: 'language/v1.fool の mul32 単体（GPU Control Flow / Fallback でも動作）',
-    defaultArgsByFn: {
-      mul32: [12345, 6789],
-    },
-    source: `// Unmodified mul32 from language/v1.fool
-fn mul32(a: u32, b: u32) -> u32 {
-  let acc: u32 = 0
-  for i in 0..32 {
-    if ((b >> i) & 1) == 1 {
-      acc = acc + (a << i)
-    }
-  }
-  return acc
-}`,
-  },
-  {
     id: 'err_return_paths',
     label: '全経路 return 検査 (E0006 拒否)',
-    badge: 'Task A + Lean 4',
+    badge: 'Lean 4 Proven',
     description: 'else の無い if は必ず return しないため GPU が E0006 で拒否（Lean 4 ReturnPaths.lean で健全性証明済）',
-    source: `// Draft 12 Task A: all-paths return analysis on GPU
+    source: `// All-paths return analysis on GPU
 // Missing return when x == 0 -> rejected with E0006 at closing '}'
 fn maybe_return(x: u32) -> u32 {
   if x > 0 {
@@ -180,8 +225,8 @@ fn maybe_return(x: u32) -> u32 {
     id: 'err_mutual_rec',
     label: '相互再帰サイクル検出 (E0006 拒否)',
     badge: 'Bitset Closure',
-    description: 'GPU ビットセット推移閉包で a -> b -> a の相互再帰サイクルを検出して E0006 拒否',
-    source: `// Draft 12 M2: mutual recursion detected by GPU bitset transitive closure
+    description: 'GPU ビットセット推移閉包で ping -> pong -> ping の相互再帰サイクルを検出して E0006 拒否',
+    source: `// Mutual recursion detected by GPU bitset transitive closure
 fn ping(x: u32) -> u32 {
   return pong(x)
 }
@@ -210,7 +255,7 @@ export const ABI_PRESETS = [
   {
     id: 'purity_shadow',
     label: 'Purity: mload8 シャドーイング (PURE PASS)',
-    source: `// Draft 12 ADR §13: Capability purity inspects Wasm opcodes (0x28..0x40),
+    source: `// ADR §13: Capability purity inspects Wasm opcodes (0x28..0x40),
 // NOT function names! A pure function named \`mload8\` passes \`program\` profile.
 fn mload8(x: u32) -> u32 {
   return x + 42
@@ -223,7 +268,7 @@ fn run(n: u32) -> u32 {
   {
     id: 'purity_tainted',
     label: 'Purity: 間接メモリアクセス汚染 (REJECTED)',
-    source: `// Draft 12 ADR §13: \`entry\` has no direct memory op, but calls \`peek\`,
+    source: `// ADR §13: \`entry\` has no direct memory op, but calls \`peek\`,
 // which emits i32.load (0x28). Call-graph taint flags \`entry\` as error=8 (purity).
 fn peek(addr: u32) -> u32 {
   return mload32(addr)
