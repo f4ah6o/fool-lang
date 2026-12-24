@@ -147,3 +147,8 @@ GPU エンコーダは **正準の最小 ULEB/SLEB** でモジュールを書く
 - `s[i]` の境界違反は既存契約どおり trap（`unreachable`）。`resume_at(s, len(s))` の直接呼び出しは CPU Stage2/3 と GPU の両方で trap する共有境界として記録し、driver は `i >= len` を呼ぶ前に終了する。
 - 呼び出し容量は 32 から 128 に増やした。1 関数の命令上限は 4096 に統一した。Count→Scan→Emit の可変長配置、同期削減、新しい Lean 証明は未実施・実験扱いである。
 - 生成 lexer/parser は CPU 上の Node/V8 Wasm ランタイムで実行する。GPU 上での字句解析・構文解析や GPU セルフホストは達成条件に含めない。詳細は [docs/DRAFT13-GPU-LEXER.md](../docs/DRAFT13-GPU-LEXER.md)。
+
+## 15. Draft 15: 関数別可変容量 storage buffer と GPU 線形メモリプリミティブ
+
+- **決定**: `gpu/compiler/program_ir.py` の固定容量定数（`_MAX_LOCALS = 128` 等）を一律引き上げではなく、`_WGSL_CAP` + exclusive prefix sum による関数別可変容量 storage buffer へ置き換え、境界超過時は原因を識別できる `E0007` を返す。`ef` 演算子スタックは 24-bit トークン位置 + 8-bit 優先度へ拡張し、コール解析は並列トークン単位 `_WGSL_CALL_SCAN` + フラット `_WGSL_GRAPH` へ分離する。線形メモリプリミティブ（`mload8`, `mload32`, `mstore8`, `mstore32`, `memgrow`）は ADR §13 のプリミティブ優先規則に従って GPU IR および GPU/参照 Wasm エンコーダへ実装する。
+- **根拠**: `bootstrap/module.fool` の 128 超ローカル変数や `bootstrap/driver.fool` の線形メモリ操作を、ソース簡略化や CPU 委譲なしで GPU 経路に収容するため。排他的 prefix-sum の非重複性と境界安全性は `proofs/CapacityBounds.lean` で形式モデル化した。

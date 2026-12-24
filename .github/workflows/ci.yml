@@ -213,6 +213,19 @@ jobs:
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft14-stage.json"
           FOOL_D14_BASELINE="$baseline" python qa/draft14_independent.py --group model --group struct --group replay --json "$RUNNER_TEMP/draft14-cpu-replay.json"
           FOOL_D14_BASELINE="$baseline" python bootstrap/tests/test_draft14_qa.py --group model --group struct --group replay -v
+          python -m unittest -v bootstrap/tests/test_draft14_qa_negative.py
+
+      - name: Draft 15 independent QA on CPU + saved GPU Wasm replay (203-fn self-compile fixed point)
+        # No GPU required: validates saved G0 (draft15-gpu-compiler.wasm), runs
+        # self-compilation chain G0->G1->G2->G3 == C2 == C3 on Node, and runs
+        # semantic mutation tests with disabled-detector control.
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d15-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft15-stage.json"
+          FOOL_D15_BASELINE="$baseline" python qa/draft15_independent.py --group model --group struct --group replay --group mutation --json "$RUNNER_TEMP/draft15-cpu-replay.json"
+          FOOL_D15_BASELINE="$baseline" python bootstrap/tests/test_draft15_qa.py --group model --group struct --group replay --group mutation -v
 
   gpu-optional:
     name: Optional real GPU hardware
@@ -297,3 +310,12 @@ jobs:
           rm -rf "$baseline"
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft14-stage.json"
           FOOL_D14_BASELINE="$baseline" python qa/draft14_independent.py --group gpu --json "$RUNNER_TEMP/draft14-gpu.json"
+
+      - name: Draft 15 independent QA on real GPU (capacity, memory, live 203-fn G0, bootstrap, fixedpoint)
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/fool-d15-baseline"
+          rm -rf "$baseline"
+          python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft15-stage.json"
+          FOOL_D15_BASELINE="$baseline" python qa/draft15_independent.py --group capacity --group memory --group gpu --group bootstrap --group fixedpoint --json "$RUNNER_TEMP/draft15-gpu.json"

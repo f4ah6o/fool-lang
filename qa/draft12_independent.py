@@ -1642,14 +1642,19 @@ def run_one(name: str, timeout: float) -> dict:
     except subprocess.TimeoutExpired:
         return {"status": "FAIL", "error": f"TIMEOUT after {timeout:.0f}s (implementation did not return)", "seconds": round(time.perf_counter() - t0, 3)}
     seconds = round(time.perf_counter() - t0, 3)
-    marker = None
-    for line in proc.stdout.splitlines():
-        if line.startswith("__D12_RESULT__"):
-            marker = line[len("__D12_RESULT__"):]
-    if marker is None:
+    if proc.returncode != 0:
         tail = (proc.stdout[-400:] + " / " + proc.stderr[-600:]).strip()
-        return {"status": "FAIL", "error": f"subprocess exit {proc.returncode} without a result marker: {tail[:800]}", "seconds": seconds}
-    row = json.loads(marker)
+        return {"status": "FAIL", "error": f"subprocess exited non-zero ({proc.returncode}): {tail[:800]}", "seconds": seconds}
+    markers = [line[len("__D12_RESULT__"):] for line in proc.stdout.splitlines() if line.startswith("__D12_RESULT__")]
+    if len(markers) != 1:
+        tail = (proc.stdout[-400:] + " / " + proc.stderr[-600:]).strip()
+        return {"status": "FAIL", "error": f"expected 1 result marker, got {len(markers)}: {tail[:800]}", "seconds": seconds}
+    try:
+        row = json.loads(markers[0])
+    except Exception as exc:
+        return {"status": "FAIL", "error": f"invalid result JSON: {exc}", "seconds": seconds}
+    if not isinstance(row, dict) or row.get("status") not in ("PASS", "FAIL", "UNAVAILABLE"):
+        return {"status": "FAIL", "error": f"invalid result payload/status: {row!r:.200}", "seconds": seconds}
     row["seconds"] = seconds
     return row
 

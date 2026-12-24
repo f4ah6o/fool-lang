@@ -111,6 +111,10 @@ INSTR_BYTES_MAX = 11
 #: The plan immediate is reserved and must be 0; any other value is reported
 #: as ``unsupported`` (state ST_BAD_MEMARG) rather than given a second meaning.
 OP_I32_LOAD = 0x28
+OP_I32_LOAD8_U = 0x2D
+OP_I32_STORE = 0x36
+OP_I32_STORE8 = 0x3A
+OP_MEMORY_GROW = 0x40
 I32_LOAD_ALIGN = 2
 I32_LOAD_OFFSET = 0
 #: Upper bound of the fixed module framing written by the frame kernels:
@@ -250,7 +254,9 @@ fn p_classify(op: u32) -> u32 {
   if (op == 12u || op == 13u) { return 4u; }
   if (op == 65u) { return 5u; }
   if (op == 16u) { return 6u; }
-  if (op == 40u) { return 7u; }
+  if (op == 40u || op == 54u) { return 7u; }
+  if (op == 45u || op == 58u) { return 8u; }
+  if (op == 64u) { return 9u; }
   return 0u;
 }
 
@@ -307,7 +313,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (ins.imm >= funcs[f * 8u + 3u]) { state = 3u; }
       } else if (cls == 6u) {
         if (ins.imm >= F) { state = 6u; }
-      } else if (cls == 7u) {
+      } else if (cls == 7u || cls == 8u || cls == 9u) {
         if (ins.imm != 0u) { state = 8u; }
       }
       if (state == 1u && (cls == 4u || cls == 1u)) {
@@ -340,8 +346,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         out = PInstr(ins.op, 64u, 1u, 2u);
       } else if (cls == 3u || cls == 4u || cls == 6u) {
         out = PInstr(ins.op, ins.imm, 1u, 1u + p_uleb_len(ins.imm));
-      } else if (cls == 7u) {
+      } else if (cls == 7u || cls == 8u) {
         out = PInstr(ins.op, 0u, 1u, 3u);
+      } else if (cls == 9u) {
+        out = PInstr(ins.op, 0u, 1u, 2u);
       } else {
         out = PInstr(ins.op, ins.imm, 1u, 1u + p_sleb_len(bitcast<i32>(ins.imm)));
       }
@@ -454,6 +462,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   } else if (cls == 7u) {
     bytes[off + 1u] = 2u;
     bytes[off + 2u] = 0u;
+  } else if (cls == 8u) {
+    bytes[off + 1u] = 0u;
+    bytes[off + 2u] = 0u;
+  } else if (cls == 9u) {
+    bytes[off + 1u] = 0u;
   }
 }
 """
@@ -1278,6 +1291,10 @@ REF_LABEL_OPS = frozenset({0x0C, 0x0D})
 REF_CALL_OP = 0x10
 REF_CONST_OP = 0x41
 REF_I32_LOAD_OP = 0x28
+REF_I32_LOAD8_U_OP = 0x2D
+REF_I32_STORE_OP = 0x36
+REF_I32_STORE8_OP = 0x3A
+REF_MEMORY_GROW_OP = 0x40
 
 
 def _ref_uleb(value: int) -> bytes:
@@ -1309,10 +1326,18 @@ def _ref_sleb(value: int) -> bytes:
 
 
 def _ref_instr(op: int, imm: int) -> bytes:
-    if op == REF_I32_LOAD_OP:
+    if op in (REF_I32_LOAD_OP, REF_I32_STORE_OP):
         if imm != 0:
-            raise ValueError(f"i32.load memarg must be 0 (fixed align=2 offset=0), got {imm!r}")
+            raise ValueError(f"memarg must be 0 (fixed align=2 offset=0), got {imm!r}")
         return bytes([op, 0x02, 0x00])
+    if op in (REF_I32_LOAD8_U_OP, REF_I32_STORE8_OP):
+        if imm != 0:
+            raise ValueError(f"memarg must be 0 (fixed align=0 offset=0), got {imm!r}")
+        return bytes([op, 0x00, 0x00])
+    if op == REF_MEMORY_GROW_OP:
+        if imm != 0:
+            raise ValueError(f"memory.grow memidx must be 0, got {imm!r}")
+        return bytes([op, 0x00])
     if op == REF_CONST_OP:
         return bytes([op]) + _ref_sleb(imm)
     if op in REF_LOCAL_OPS or op in REF_LABEL_OPS or op == REF_CALL_OP:
@@ -1361,9 +1386,9 @@ def program_reference_module(plan: dict) -> bytes:
             elif op in REF_LABEL_OPS:
                 if imm > depth or imm > 31:
                     raise ValueError(f"function {f} instruction {j}: label depth {imm} > {depth}")
-            elif op == REF_I32_LOAD_OP:
+            elif op in (REF_I32_LOAD_OP, REF_I32_LOAD8_U_OP, REF_I32_STORE_OP, REF_I32_STORE8_OP, REF_MEMORY_GROW_OP):
                 if isinstance(ins.get("imm", 0), bool) or not isinstance(ins.get("imm", 0), int) or imm != 0:
-                    raise ValueError(f"function {f} instruction {j}: i32.load memarg must be 0 (fixed align=2 offset=0)")
+                    raise ValueError(f"function {f} instruction {j}: memory op 0x{op:02x} immediate must be 0")
             elif op in REF_BLOCK_OPS:
                 depth += 1
             elif op == 0x0B:
