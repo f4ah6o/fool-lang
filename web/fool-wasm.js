@@ -194,21 +194,25 @@ export class FoolWasmCompiler {
     this.compileCount = 0;
   }
 
-  static async load(wasmUrl = './assets/stage2.wasm') {
-    const res = await fetch(wasmUrl);
-    if (!res.ok) {
-      throw new Error(`stage2.wasm の取得に失敗 (${res.status})`);
-    }
-    const buf = await res.arrayBuffer();
-    const bytes = new Uint8Array(buf);
+  static async fromBytes(rawBytes) {
+    const bytes = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes);
     if (bytes.length < 8 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
-      throw new Error('stage2.wasm が有効な WebAssembly モジュールではありません');
+      throw new Error('有効な WebAssembly モジュールではありません');
     }
     const [{ instance }, sha256] = await Promise.all([
       WebAssembly.instantiate(bytes, {}),
       sha256Hex(bytes),
     ]);
     return new FoolWasmCompiler(bytes, instance, sha256);
+  }
+
+  static async load(wasmUrl = './assets/stage2.wasm') {
+    const res = await fetch(wasmUrl);
+    if (!res.ok) {
+      throw new Error(`stage2.wasm の取得に失敗 (${res.status})`);
+    }
+    const buf = await res.arrayBuffer();
+    return FoolWasmCompiler.fromBytes(new Uint8Array(buf));
   }
 
   computeLayout(inputLen) {

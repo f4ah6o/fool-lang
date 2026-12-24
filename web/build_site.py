@@ -1,12 +1,12 @@
-"""Build Draft 12 assets (or full static site) for the fool-lang GitHub Pages demo.
+"""Build Draft 15 assets (or full static site) for the fool-lang GitHub Pages demo.
 
 Generates:
-  - <assets>/stage2.wasm           (self-hosted Draft 12 compiler Wasm, ABI v2)
-  - <assets>/compiler-source.fool  (concatenated compiler source S)
-  - <assets>/v1.fool               (unmodified language/v1.fool for Draft 12 M3 GPU demo)
+  - <assets>/stage2.wasm           (self-hosted Draft 15 compiler Wasm, ABI v2)
+  - <assets>/compiler-source.fool  (concatenated 203-function compiler source S)
+  - <assets>/v1.fool               (unmodified language/v1.fool for GPU demo)
   - <assets>/launcher.mjs          (standalone Node.js ABI v2 launcher from host10.mjs)
   - <assets>/stage-manifest.json   (build-time Stage1/2/3 verification summary)
-  - <assets>/gpu-shaders.json      (WGSL expression + Draft 11 control-flow + Draft 12 program shaders)
+  - <assets>/gpu-shaders.json      (WGSL expression + Draft 11 control-flow + Draft 15 program shaders)
 
 No WebGPU adapter or wgpu/numpy package is required to build the assets; the WGSL
 shader strings are pure Python constants in ``gpu.compiler.*``.
@@ -179,13 +179,14 @@ def _export_gpu_shaders(
             }
         )
 
-    # Draft 12 multi-function program IR & Wasm encoder shaders.
+    # Draft 15 multi-function program IR (variable-capacity + [u32]/bool + linear memory) & Wasm encoder shaders.
     has_program_ir = (
         program_ir is not None
         and program_wasm is not None
         and hasattr(program_ir, "_WGSL_FRONT")
         and hasattr(program_wasm, "program_ops_shader")
     )
+    has_program_ir_v15 = has_program_ir and hasattr(program_ir, "_WGSL_CAP") and hasattr(program_ir, "_WGSL_CALL_SCAN")
     if has_program_ir:
         constants.update(
             {
@@ -198,34 +199,40 @@ def _export_gpu_shaders(
                 "PIR_MAX_OUT": program_ir._MAX_OUT,
             }
         )
-        shaders.update(
-            {
-                "pir_decl": program_ir._WGSL_DECL,
-                "pir_dup": program_ir._WGSL_DUP,
-                "pir_graph": program_ir._WGSL_GRAPH,
-                "pir_clo_init": program_ir._WGSL_CLOSURE_INIT,
-                "pir_clo_step": program_ir._WGSL_CLOSURE_STEP,
-                "pir_clo_finish": program_ir._WGSL_CLOSURE_FINISH,
-                "pir_front": program_ir._WGSL_FRONT,
-                "pir_fixup": program_ir._WGSL_FIXUP,
-                "program_ops": program_wasm.program_ops_shader(),
-                "program_offsets": program_wasm.program_offsets_shader(),
-                "program_totals": program_wasm.program_totals_shader(),
-                "program_bytes": program_wasm.program_bytes_shader(),
-                "program_body_entries": program_wasm.program_body_entries_shader(),
-                "program_body_lens": program_wasm.program_body_lens_shader(),
-                "program_frame_sizes": program_wasm.program_frame_sizes_shader(),
-                "program_export_entries": program_wasm.program_export_entries_shader(),
-                "program_frame_bodies": program_wasm.program_frame_bodies_shader(),
-                "program_frame_funcs": program_wasm.program_frame_funcs_shader(),
-                "program_frame_layout": program_wasm.program_frame_layout_shader(),
-            }
-        )
+        pir_shaders: dict[str, str] = {
+            "pir_decl": program_ir._WGSL_DECL,
+            "pir_dup": program_ir._WGSL_DUP,
+            "pir_graph": program_ir._WGSL_GRAPH,
+            "pir_clo_init": program_ir._WGSL_CLOSURE_INIT,
+            "pir_clo_step": program_ir._WGSL_CLOSURE_STEP,
+            "pir_clo_finish": program_ir._WGSL_CLOSURE_FINISH,
+            "pir_front": program_ir._WGSL_FRONT,
+            "pir_fixup": program_ir._WGSL_FIXUP,
+            "program_ops": program_wasm.program_ops_shader(),
+            "program_offsets": program_wasm.program_offsets_shader(),
+            "program_totals": program_wasm.program_totals_shader(),
+            "program_bytes": program_wasm.program_bytes_shader(),
+            "program_body_entries": program_wasm.program_body_entries_shader(),
+            "program_body_lens": program_wasm.program_body_lens_shader(),
+            "program_frame_sizes": program_wasm.program_frame_sizes_shader(),
+            "program_export_entries": program_wasm.program_export_entries_shader(),
+            "program_frame_bodies": program_wasm.program_frame_bodies_shader(),
+            "program_frame_funcs": program_wasm.program_frame_funcs_shader(),
+            "program_frame_layout": program_wasm.program_frame_layout_shader(),
+        }
+        if hasattr(program_ir, "_WGSL_CAP"):
+            pir_shaders["pir_cap"] = program_ir._WGSL_CAP
+        if hasattr(program_ir, "_WGSL_PTOK"):
+            pir_shaders["pir_ptok"] = program_ir._WGSL_PTOK
+        if hasattr(program_ir, "_WGSL_CALL_SCAN"):
+            pir_shaders["pir_call_scan"] = program_ir._WGSL_CALL_SCAN
+        shaders.update(pir_shaders)
 
     return {
-        "schema": "fool-gpu-shaders/3",
+        "schema": "fool-gpu-shaders/4",
         "has_control_flow": has_control_flow,
         "has_program_ir": has_program_ir,
+        "has_program_ir_v15": has_program_ir_v15,
         "workgroup_size": wgsl.WORKGROUP_SIZE,
         "constants": constants,
         "rules": rules,
@@ -247,8 +254,8 @@ def _compact_manifest(manifest: dict[str, Any], commit: str | None) -> dict[str,
             "wasm_validate": (art.get("wasm_validate") or {}).get("status"),
         }
     return {
-        "schema": "fool-pages-manifest/3",
-        "draft": "Draft 12",
+        "schema": "fool-pages-manifest/4",
+        "draft": "Draft 15",
         "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "git_commit": commit,
         "overall_status": manifest["overall_status"],
@@ -306,8 +313,8 @@ def build_assets(
     # 4. Build and verify Stage1/2/3 outside the repository, then copy Stage2 Wasm.
     if skip_wasm:
         placeholder = {
-            "schema": "fool-pages-manifest/3",
-            "draft": "Draft 12",
+            "schema": "fool-pages-manifest/4",
+            "draft": "Draft 15",
             "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "git_commit": commit,
             "overall_status": "skipped",
@@ -325,7 +332,7 @@ def build_assets(
             json.dumps(placeholder, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
-        print(f"built Draft 12 assets (without stage2.wasm) -> {assets_dir}")
+        print(f"built Draft 15 assets (without stage2.wasm) -> {assets_dir}")
         return
 
     with tempfile.TemporaryDirectory(prefix="fool-pages-stage-") as tmp:
@@ -344,11 +351,12 @@ def build_assets(
             encoding="utf-8",
         )
         print(
-            f"built fool-lang Draft 12 assets -> {assets_dir} "
+            f"built fool-lang Draft 15 assets -> {assets_dir} "
             f"(stage2.wasm={stage2_path.stat().st_size} bytes, "
             f"sha256={compact['stages']['stage2']['sha256'][:16]}..., "
             f"control_flow={shaders_bundle['has_control_flow']}, "
-            f"program_ir={shaders_bundle['has_program_ir']})"
+            f"program_ir={shaders_bundle['has_program_ir']}, "
+            f"program_ir_v15={shaders_bundle['has_program_ir_v15']})"
         )
 
 
@@ -372,7 +380,7 @@ def build_site(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build the fool-lang Draft 12 GitHub Pages demo assets.")
+    parser = argparse.ArgumentParser(description="Build the fool-lang Draft 15 GitHub Pages demo assets.")
     parser.add_argument(
         "--out",
         default="assets",
