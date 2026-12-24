@@ -1908,15 +1908,15 @@ _CPU_COMPUTED = [
 ]
 
 
-def _engine_for(rules: dict):
+def _engine_for(rules: dict, *, context: Any = None, require_hardware: bool = False):
     from . import engine as engine_module
 
-    return engine_module.get_engine(rules)
+    return engine_module.get_engine(rules, context=context, require_hardware=require_hardware)
 
 
-def get_program_engine(rules: dict):
+def get_program_engine(rules: dict, *, context: Any = None, require_hardware: bool = False):
     """Return the shared Engine for ``rules`` (re-exported convenience)."""
-    return _engine_for(rules)
+    return _engine_for(rules, context=context, require_hardware=require_hardware)
 
 
 def _null_buf(engine, nbytes: int, label: str):
@@ -2390,6 +2390,14 @@ def _closure_reaches(clo_rows, F: int, nw: int, a: int, b: int) -> bool:
     return bool((int(clo_rows[a, b // 32]) >> (b % 32)) & 1)
 
 
-def program_ir(source: str, rules: dict, *, profile: bool = False) -> dict:
+def program_ir(
+    source: str,
+    rules: dict,
+    *,
+    profile: bool = False,
+    context: Any = None,
+    require_hardware: bool = False,
+) -> dict:
     """Compile raw fool source to the Draft 12 typed multi-function plan."""
-    return program_ir_engine(_engine_for(rules), source, profile=profile)
+    eng = _engine_for(rules, context=context, require_hardware=require_hardware)
+    return program_ir_engine(eng, source, profile=profile)

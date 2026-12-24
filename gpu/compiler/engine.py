@@ -72,46 +72,68 @@ def _validate_rules(rules: dict) -> tuple[tuple[int, ...], tuple[int, ...]]:
 
 
 class Engine:
-    """A wgpu device plus cached pipelines for one operator/type table."""
+    """A wgpu device (owned by a GpuContext) plus cached pipelines for one operator/type table."""
 
-    def __init__(self, ops: Iterable[int], types: Iterable[int], power_preference: str = "high-performance"):
+    def __init__(
+        self,
+        ops: Iterable[int],
+        types: Iterable[int],
+        power_preference: str = "high-performance",
+        *,
+        context: Any = None,
+        require_hardware: bool = False,
+    ):
+        from .context import GpuContext
+
         self.ops = tuple(int(v) for v in ops)
         self.types = tuple(int(v) for v in types)
-        try:
-            adapter = wgpu.gpu.request_adapter_sync(power_preference=power_preference)
-        except Exception as exc:  # pragma: no cover - environment dependent
-            raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
-        if adapter is None:
-            try:
-                adapter = wgpu.gpu.request_adapter_sync(power_preference="low-power")
-            except Exception as exc:  # pragma: no cover
-                raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
-        if adapter is None:
-            raise GPUUnavailableError("no WebGPU adapter is available")
-        self.adapter = adapter
-        self.adapter_info = dict(adapter.info)
-        self.device = adapter.request_device_sync(label="fool-gpu-compiler")
-        self._pipelines: dict[str, tuple[Any, Any]] = {}
+        if context is None:
+            context = GpuContext(
+                power_preference=power_preference,
+                require_hardware=require_hardware,
+                label="fool-gpu-compiler",
+            )
+        else:
+            context.ensure_alive()
+            if require_hardware and context.capabilities.execution_mode != "webgpu_hardware":
+                from .context import GPUHardwareRequiredError
+
+                raise GPUHardwareRequiredError(
+                    f"hardware GPU required, but context is {context.capabilities.execution_mode!r}"
+                )
+        self.context = context
+        self.adapter = context.adapter
+        self.adapter_info = dict(context.adapter_info)
+        self.capabilities = context.capabilities
+        self.device = context.device
+        self._pipelines = context._pipelines
+        ops_bytes = np.asarray(self.ops, dtype=U32).tobytes()
+        types_bytes = np.asarray(self.types, dtype=U32).tobytes()
         self._ops_buf = self.device.create_buffer_with_data(
-            data=np.asarray(self.ops, dtype=U32).tobytes(),
+            data=ops_bytes,
             usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
             label="rules.ops",
         )
         self._types_buf = self.device.create_buffer_with_data(
-            data=np.asarray(self.types, dtype=U32).tobytes(),
+            data=types_bytes,
             usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
             label="rules.types",
         )
 
     # ------------------------------------------------------------------ helpers
     def _storage(self, nbytes: int, label: str = "") -> Any:
+        self.context.ensure_alive()
+        sz = max(4, int(nbytes))
+        self.context.record_allocation(sz, uploaded=False)
         return self.device.create_buffer(
-            size=max(4, int(nbytes)),
+            size=sz,
             usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC | wgpu.BufferUsage.COPY_DST,
             label=label,
         )
 
     def _upload(self, data: bytes, label: str = "") -> Any:
+        self.context.ensure_alive()
+        self.context.record_allocation(len(data), uploaded=True)
         return self.device.create_buffer_with_data(
             data=data,
             usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC | wgpu.BufferUsage.COPY_DST,
@@ -119,10 +141,18 @@ class Engine:
         )
 
     def _pipeline(self, key: str, code: str, bindings: list[str]) -> tuple[Any, Any]:
-        cached = self._pipelines.get(key)
+        self.context.ensure_alive()
+        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()[:16]
+        cache_key = f"{key}:{code_hash}:{','.join(bindings)}"
+        cached = self._pipelines.get(cache_key)
         if cached is not None:
             return cached
-        module = self.device.create_shader_module(code=code, label=key)
+        mod_key = f"{key}:{code_hash}"
+        module = self.context._shader_modules.get(mod_key)
+        if module is None:
+            module = self.device.create_shader_module(code=code, label=key)
+            self.context._shader_modules[mod_key] = module
+            self.context.record_shader_compilation()
         entries = []
         for i, access in enumerate(bindings):
             btype = wgpu.BufferBindingType.read_only_storage if access == "ro" else wgpu.BufferBindingType.storage
@@ -140,12 +170,14 @@ class Engine:
             compute={"module": module, "entry_point": "main"},
             label=key,
         )
-        self._pipelines[key] = (pipeline, bgl)
+        self._pipelines[cache_key] = (pipeline, bgl)
+        self.context.record_pipeline_creation()
         return pipeline, bgl
 
     def _encode(self, cp: Any, key: str, code: str, bindings: list[str], buffers: list[Any], count: int) -> None:
         if count <= 0:
             return
+        self.context.ensure_alive()
         pipeline, bgl = self._pipeline(key, code, bindings)
         bg = self.device.create_bind_group(
             layout=bgl,
@@ -158,6 +190,7 @@ class Engine:
         cp.set_pipeline(pipeline)
         cp.set_bind_group(0, bg)
         cp.dispatch_workgroups((count + _WG - 1) // _WG)
+        self.context.record_dispatch()
 
     def _encode_scan(
         self,
@@ -190,11 +223,14 @@ class Engine:
         return steps
 
     def _read(self, buf: Any, offset: int = 0, nbytes: int | None = None) -> bytes:
+        self.context.ensure_alive()
         if nbytes is None:
             nbytes = buf.size - offset
         if nbytes <= 0:
             return b""
-        return bytes(self.device.queue.read_buffer(buf, offset, nbytes))
+        data = bytes(self.device.queue.read_buffer(buf, offset, nbytes))
+        self.context.record_readback(len(data))
+        return data
 
     # ------------------------------------------------------------------ control IR (Draft 11)
     def control_ir(self, source: str, *, profile: bool = False) -> dict:
@@ -1035,15 +1071,23 @@ def _decode_prefix(prefix: np.ndarray) -> Any:
     return root
 
 
-_ENGINES: dict[tuple[tuple[int, ...], tuple[int, ...]], Engine] = {}
+_ENGINES: dict[tuple[Any, ...], Engine] = {}
 
 
-def get_engine(rules: dict) -> Engine:
+def get_engine(rules: dict, *, context: Any = None, require_hardware: bool = False) -> Engine:
     ops, types = _validate_rules(rules)
-    key = (ops, types)
+    if context is not None:
+        context.ensure_alive()
+        key = ("ctx", context.context_id, ops, types)
+        engine = _ENGINES.get(key)
+        if engine is None or engine.context._destroyed:
+            engine = Engine(ops, types, context=context, require_hardware=require_hardware)
+            _ENGINES[key] = engine
+        return engine
+    key = ("default", bool(require_hardware), ops, types)
     engine = _ENGINES.get(key)
-    if engine is None:
-        engine = Engine(ops, types)
+    if engine is None or engine.context._destroyed:
+        engine = Engine(ops, types, require_hardware=require_hardware)
         _ENGINES[key] = engine
     return engine
 
