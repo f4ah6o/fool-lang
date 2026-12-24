@@ -1,9 +1,12 @@
-// Browser WebGPU compiler for fool-lang (Draft 12 + Draft 11 fallback).
+// Browser WebGPU compiler for fool-lang (Draft 15 + Draft 11 fallback).
 // Executes the exact WGSL compute shaders from gpu/compiler/ directly via navigator.gpu:
-//   1. Draft 12 Multi-Function Program Pipeline (program_ir + program_wasm):
-//      Unmodified language/v1.fool (8 functions, calls, forward refs, recursion closure,
-//      all-paths return analysis, multi-signature canonical Wasm -> 681 bytes)
-//   2. Draft 11 Control-Flow Pipeline (fallback when maxStorageBuffersPerShaderStage < 21)
+//   1. Draft 15 Multi-Function Program Pipeline (program_ir + program_wasm):
+//      Per-function variable-capacity prefix-sum storage buffers (_WGSL_CAP),
+//      bool / [u32] array ABI / len / bounds-checked s[i], 5 linear memory primitives
+//      (mload8/mload32/mstore8/mstore32/memgrow), call graph + bitset closure,
+//      all-paths return analysis -> compiles language/v1.fool (8 fns -> 681 B) AND
+//      the full 203-function self-hosted compiler S (324 KB -> G0 56,423 B) on WebGPU!
+//   2. Draft 11 Control-Flow Pipeline (fallback when maxStorageBuffersPerShaderStage < 22)
 
 const STORAGE_USAGE =
   typeof GPUBufferUsage !== 'undefined'
@@ -24,6 +27,11 @@ const OPCODE_NAMES = Object.freeze({
   0x20: 'local.get',
   0x21: 'local.set',
   0x22: 'local.tee',
+  0x28: 'i32.load',
+  0x2d: 'i32.load8_u',
+  0x36: 'i32.store',
+  0x3a: 'i32.store8',
+  0x40: 'memory.grow',
   0x41: 'i32.const',
   0x45: 'i32.eqz',
   0x46: 'i32.eq',
@@ -209,7 +217,9 @@ export class FoolGpuCompiler {
       bundle.has_program_ir &&
       bundle.shaders?.pir_front &&
       bundle.shaders?.program_ops &&
-      targetBuffers >= 21
+      bundle.shaders?.pir_cap &&
+      bundle.shaders?.pir_call_scan &&
+      targetBuffers >= 22
     );
     return {
       compiler: new FoolGpuCompiler(bundle, device, {
@@ -343,11 +353,11 @@ export class FoolGpuCompiler {
   }
 
   // =========================================================================
-  // Draft 12 Multi-Function GPU Program Compiler (program_ir + program_wasm)
+  // Draft 15 Multi-Function GPU Program Compiler (program_ir + program_wasm)
   // =========================================================================
-  async compileProgram(sourceText, { flipPrecedence = false } = {}) {
+  async compileProgram(sourceText, { flipPrecedence = false, onProgress = null } = {}) {
     const shaders = this.bundle.shaders;
-    if (!shaders.pir_front || !shaders.program_ops) {
+    if (!shaders.pir_front || !shaders.program_ops || !shaders.pir_cap || !shaders.pir_call_scan) {
       return this.compileControlFlow(sourceText, { flipPrecedence });
     }
 
@@ -378,7 +388,6 @@ export class FoolGpuCompiler {
     const MAX_FUNCTIONS = this.bundle.constants?.PIR_MAX_FUNCTIONS ?? 2048;
     const MAX_PARAMS = this.bundle.constants?.PIR_MAX_PARAMS ?? 32;
     const ROW_WORDS = this.bundle.constants?.PIR_ROW_WORDS ?? 64;
-    const MAX_OUT = this.bundle.constants?.PIR_MAX_OUT ?? 4096;
 
     const phases = [];
     let totalDispatches = 0;
@@ -387,6 +396,7 @@ export class FoolGpuCompiler {
 
     try {
       // ---- Phase 1: Tokenize + Prefix Scan + Scatter + Fn Discovery ----
+      if (onProgress) onProgress(`Phase 1: Tokenizing ${L.toLocaleString()} bytes on GPU…`);
       const srcBuf = track(this._makeBuffer(srcArr));
       const opsBuf = track(this._makeBuffer(opsU32));
       const typesBuf = track(this._makeBuffer(typesU32));
@@ -489,20 +499,113 @@ export class FoolGpuCompiler {
       phases.push({
         name: 'Tokenize & Fn Scan',
         dispatches: p1Dispatches,
-        detail: `${T} toks · ${F} fn(s)`,
+        detail: `${T.toLocaleString()} toks · ${F} fn(s)`,
       });
 
-      // ---- Phase 2: Decl Table, Duplicate Check, Call Graph & Recursion Closure ----
+      // ---- Phase 1.5 (Draft 15 M3): Per-Function Variable Capacity Estimation ----
+      if (onProgress) onProgress(`Phase 2: Sizing per-function buffers (${F} fns) & Call Graph…`);
       const fStartBuf = track(this._makeBuffer(fStarts));
       const fEndBuf = track(this._makeBuffer(fEnds));
+      const capCountsBuf = track(this._makeBuffer(F * 4));
+      const pirMetaBuf = track(this._makeBuffer(new Uint32Array([T, F, L, 0, ROW_WORDS, 0, 0, 0])));
+
+      enc = this.device.createCommandEncoder();
+      // pir_cap: bindings 4 (ops) and 5 (types) unused -> pass null
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_cap', shaders.pir_cap),
+        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, fStartBuf, fEndBuf, capCountsBuf],
+        F
+      );
+      totalDispatches += 1;
+      this.device.queue.submit([enc.finish()]);
+
+      const capCounts = await this._readU32(capCountsBuf, F * 4);
+      const localCaps = new Uint32Array(F);
+      const outCaps = new Uint32Array(F);
+      const callCaps = new Uint32Array(F);
+      const frameCaps = new Uint32Array(F);
+      const localBases = new Uint32Array(F);
+      const outBases = new Uint32Array(F);
+      const callBases = new Uint32Array(F);
+      const frameBases = new Uint32Array(F);
+
+      let lbAcc = 0;
+      let obAcc = 0;
+      let cbAcc = 0;
+      let fbAcc = 0;
+      let maxLocalCap = 0;
+      let maxOutCap = 0;
+      let maxCallCap = 0;
+      let maxFrameCap = 0;
+      for (let f = 0; f < F; f += 1) {
+        const lc = capCounts[f * 4 + 0];
+        const oc = capCounts[f * 4 + 1];
+        const cc = capCounts[f * 4 + 2];
+        const fc = capCounts[f * 4 + 3];
+        localCaps[f] = lc;
+        outCaps[f] = oc;
+        callCaps[f] = cc;
+        frameCaps[f] = fc;
+        localBases[f] = lbAcc;
+        outBases[f] = obAcc;
+        callBases[f] = cbAcc;
+        frameBases[f] = fbAcc;
+        lbAcc += lc;
+        obAcc += oc;
+        cbAcc += cc;
+        fbAcc += fc;
+        if (lc > maxLocalCap) maxLocalCap = lc;
+        if (oc > maxOutCap) maxOutCap = oc;
+        if (cc > maxCallCap) maxCallCap = cc;
+        if (fc > maxFrameCap) maxFrameCap = fc;
+      }
+
+      const totalLocalCap = Math.max(1, lbAcc);
+      const totalOutCap = Math.max(1, obAcc);
+      const totalCallCap = Math.max(1, cbAcc);
+      const totalFrameCap = Math.max(1, fbAcc);
+
+      // Update pirMetaBuf[5] = totalCallCap for pir_fixup
+      this.device.queue.writeBuffer(
+        pirMetaBuf,
+        0,
+        new Uint32Array([T, F, L, 0, ROW_WORDS, totalCallCap, 0, 0])
+      );
+
+      const callMetaArr = new Uint32Array(F * 2);
+      for (let f = 0; f < F; f += 1) {
+        callMetaArr[f * 2 + 0] = callBases[f];
+        callMetaArr[f * 2 + 1] = callCaps[f];
+      }
+      const callMetaBuf = track(this._makeBuffer(callMetaArr));
+
+      const capacityInfo = {
+        totalLocalSlots: totalLocalCap,
+        maxLocalCap,
+        totalInstructionSlots: totalOutCap,
+        maxInstructionCap: maxOutCap,
+        totalCallSlots: totalCallCap,
+        maxCallCap,
+        totalFrameSlots: totalFrameCap,
+        maxFrameCap,
+        localsBytes: totalLocalCap * 5 * 4,
+        planBytes: totalOutCap * 2 * 4,
+        callsBytes: totalCallCap * 3 * 4,
+        framesBytes: totalFrameCap * 9 * 4,
+      };
+
+      // ---- Phase 2: Decl Table, Duplicate Check, Call Scan, Call Graph & Closure ----
       const declBuf = track(this._makeBuffer(MAX_FUNCTIONS * 8));
       const paramsBuf = track(this._makeBuffer(MAX_FUNCTIONS * MAX_PARAMS));
+      const dsigBuf = track(this._makeBuffer(MAX_FUNCTIONS * 8));
+      const ptokBuf = track(this._makeBuffer(T));
       const boundsBuf = track(this._makeBuffer(F * 2));
+      const callInfoBuf = track(this._makeBuffer(T * 4));
       const edgesBuf = track(this._makeBuffer(MAX_FUNCTIONS * MAX_FUNCTIONS));
-      const callsBuf = track(this._makeBuffer(F * 32 * 3));
+      const callsBuf = track(this._makeBuffer(totalCallCap * 3));
       const gresultBuf = track(this._makeBuffer(F * 8));
       const cycBuf = track(this._makeBuffer(F));
-      const pirMetaBuf = track(this._makeBuffer(new Uint32Array([T, F, L, 0, ROW_WORDS, 0, 0, 0])));
       const cmBuf = track(this._makeBuffer(new Uint32Array([0, F, 0, 0, ROW_WORDS, 0, 0, 0])));
 
       const runClosure = async (commandEnc, nSteps = 12) => {
@@ -538,52 +641,79 @@ export class FoolGpuCompiler {
       const closureSteps = Math.max(2, Math.min(12, Math.ceil(Math.log2(Math.max(2, F))) + 1));
 
       enc = this.device.createCommandEncoder();
-      // pir_decl: bindings 4 (ops) and 5 (types) are unused -> pass null for layout: 'auto'
+      let p2Dispatches = 1; // pir_cap
+      if (shaders.pir_ptok) {
+        this._dispatch(
+          enc,
+          await this._pipeline('pir_ptok', shaders.pir_ptok),
+          [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, ptokBuf],
+          T
+        );
+        p2Dispatches += 1;
+      }
+      // pir_decl: bindings 4 (ops), 5 (types) unused -> null
       this._dispatch(
         enc,
         await this._pipeline('pir_decl', shaders.pir_decl),
-        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, fStartBuf, fEndBuf, declBuf, paramsBuf, boundsBuf],
+        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, fStartBuf, fEndBuf, declBuf, paramsBuf, boundsBuf, dsigBuf],
         F
       );
-      // pir_dup: bindings 1 (tok_kind), 4 (ops), 5 (types) are unused -> pass null
+      // pir_dup: bindings 1 (tok_kind), 4 (ops), 5 (types) unused -> null
       this._dispatch(
         enc,
         await this._pipeline('pir_dup', shaders.pir_dup),
         [srcBuf, null, tokStart, tokEnd, null, null, pirMetaBuf, declBuf],
         F
       );
-      // pir_graph: bindings 4 (ops), 5 (types) are unused -> pass null
+      // pir_call_scan: bindings 4 (ops), 5 (types) unused -> null
+      this._dispatch(
+        enc,
+        await this._pipeline('pir_call_scan', shaders.pir_call_scan),
+        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, fStartBuf, declBuf, boundsBuf, callInfoBuf],
+        T
+      );
+      // pir_graph: bindings 0 (src), 1 (tok_kind), 4 (ops), 5 (types) unused -> null
       this._dispatch(
         enc,
         await this._pipeline('pir_graph', shaders.pir_graph),
-        [srcBuf, tokKind, tokStart, tokEnd, null, null, pirMetaBuf, declBuf, boundsBuf, edgesBuf, callsBuf, gresultBuf],
+        [null, null, tokStart, tokEnd, null, null, pirMetaBuf, declBuf, boundsBuf, edgesBuf, callsBuf, gresultBuf, callMetaBuf, callInfoBuf],
         F
       );
       await runClosure(enc, closureSteps);
-      const p2Dispatches = 3 + 2 + closureSteps;
-      totalDispatches += p2Dispatches;
+      p2Dispatches += 4 + 2 + closureSteps;
+      totalDispatches += p2Dispatches - 1; // pir_cap already counted
       this.device.queue.submit([enc.finish()]);
 
       phases.push({
-        name: 'Call Graph & Closure',
+        name: 'Cap & Call Graph',
         dispatches: p2Dispatches,
-        detail: `${F} decls · ${closureSteps}-step bitset`,
+        detail: `${F} fns · maxLoc=${maxLocalCap} · ${closureSteps}-step`,
       });
 
       // ---- Phase 3: Multi-Function Frontend State Machine (pir_front) ----
-      const planBuf = track(this._makeBuffer(F * MAX_OUT * 2));
+      const planBuf = track(this._makeBuffer(totalOutCap * 2));
       const resBuf = track(this._makeBuffer(F * 16));
       const fstateBuf = track(this._makeBuffer(F * 24));
-      const localsBuf = track(this._makeBuffer(F * 128 * 5));
-      const framesBuf = track(this._makeBuffer(F * 64 * 9));
+      const localsBuf = track(this._makeBuffer(totalLocalCap * 5));
+      const framesBuf = track(this._makeBuffer(totalFrameCap * 9));
       const nodesBuf = track(this._makeBuffer(F * 256 * 5));
       const valBuf = track(this._makeBuffer(F * 256));
       const efBuf = track(this._makeBuffer(F * 128));
       const cframesBuf = track(this._makeBuffer(F * 32 * 6));
-      const ebaseBuf = track(this._makeBuffer(F * 12));
+      const ebaseInit = new Uint32Array(F * 12);
+      for (let f = 0; f < F; f += 1) {
+        ebaseInit[f * 12 + 4] = localBases[f];
+        ebaseInit[f * 12 + 5] = localCaps[f];
+        ebaseInit[f * 12 + 6] = outBases[f];
+        ebaseInit[f * 12 + 7] = outCaps[f];
+        ebaseInit[f * 12 + 9] = frameBases[f];
+        ebaseInit[f * 12 + 10] = frameCaps[f];
+      }
+      const ebaseBuf = track(this._makeBuffer(ebaseInit));
       const activeBuf = track(this._makeBuffer(new Uint32Array(F).fill(1)));
 
       const frontPipe = await this._pipeline('pir_front', shaders.pir_front);
+      // CRITICAL: binding 21 (ptok) is declared in _WGSL_FRONT but never referenced -> pass null for layout: 'auto'
       const frontBuffers = [
         srcBuf,
         tokKind,
@@ -606,6 +736,8 @@ export class FoolGpuCompiler {
         cframesBuf,
         ebaseBuf,
         activeBuf,
+        null,
+        dsigBuf,
       ];
 
       let frontDispatches = 0;
@@ -628,6 +760,7 @@ export class FoolGpuCompiler {
         const resNow = await this._readU32(resBuf, F * 16);
         const fsNow = await this._readU32(fstateBuf, F * 24);
         let allDone = true;
+        let doneCount = 0;
         const maskExpr = new Uint32Array(F);
         const maskStmt = new Uint32Array(F);
         let anyExpr = false;
@@ -636,7 +769,10 @@ export class FoolGpuCompiler {
         for (let f = 0; f < F; f += 1) {
           const alive = resNow[f * 16 + 6] === 0;
           const fin = fsNow[f * 24 + 21] === 1;
-          if (!alive || fin) continue;
+          if (!alive || fin) {
+            doneCount += 1;
+            continue;
+          }
           allDone = false;
           const pend = fsNow[f * 24 + 16];
           if (pend > 0 && pend < 16) {
@@ -646,6 +782,9 @@ export class FoolGpuCompiler {
             maskStmt[f] = 1;
             anyStmt = true;
           }
+        }
+        if (onProgress && steps % 12 === 0) {
+          onProgress(`Phase 3: GPU Program Frontend (${doneCount}/${F} fns · step ${steps})…`);
         }
         if (allDone) break;
         if (anyExpr) {
@@ -665,7 +804,7 @@ export class FoolGpuCompiler {
         enc,
         await this._pipeline('pir_fixup', shaders.pir_fixup),
         [callsBuf, edgesBuf, pirMetaBuf],
-        F * 32
+        totalCallCap
       );
       const cloFinalBuf = await runClosure(enc, closureSteps);
       const fixupDispatches = 1 + 2 + closureSteps;
@@ -674,7 +813,8 @@ export class FoolGpuCompiler {
 
       // Readback frontend + call graph diagnostics
       const declArr = await this._readU32(declBuf, F * 8);
-      const callsArr = await this._readU32(callsBuf, F * 32 * 3);
+      const dsigArr = await this._readU32(dsigBuf, F * 8);
+      const callsArr = await this._readU32(callsBuf, totalCallCap * 3);
       const gresArr = await this._readU32(gresultBuf, F * 8);
       const cycArr = await this._readU32(cycBuf, F);
       const cloRows = await this._readU32(cloFinalBuf, F * ROW_WORDS);
@@ -696,8 +836,10 @@ export class FoolGpuCompiler {
         }
         if (cycArr[f] !== 0) {
           let firstTok = -1;
-          for (let k = 0; k < 32; k += 1) {
-            const base = (f * 32 + k) * 3;
+          const cbase = callBases[f];
+          const ccap = callCaps[f];
+          for (let k = 0; k < ccap; k += 1) {
+            const base = (cbase + k) * 3;
             const tok = callsArr[base];
             const to = callsArr[base + 2];
             if (tok === 0 || to === 0xffffffff) continue;
@@ -735,18 +877,21 @@ export class FoolGpuCompiler {
         return {
           ok: false,
           status: 'rejected',
-          mode: 'program-ir',
+          mode: 'program-ir-v15',
           diagnostics,
-          error: `GPU Draft 12 Frontend 拒否: ${label} at ${first.start}..${first.end}${snippet ? ` "${snippet}"` : ''} (${diagnostics.length}件の診断)`,
+          capacity: capacityInfo,
+          error: `GPU Draft 15 Frontend 拒否: ${label} at ${first.start}..${first.end}${snippet ? ` "${snippet}"` : ''} (${diagnostics.length}件の診断)`,
           phases,
           dispatches: totalDispatches,
         };
       }
 
       // Extract compiled functions + call graph
-      const planArr = await this._readU32(planBuf, F * MAX_OUT * 2);
+      const planArr = await this._readU32(planBuf, totalOutCap * 2);
       const compiledFuncs = [];
       let totalInstrs = 0;
+
+      const TYPE_LABELS = { 1: 'bool', 2: 'u32', 3: '[u32]' };
 
       for (let f = 0; f < F; f += 1) {
         const ns = declArr[f * 8 + 1];
@@ -757,6 +902,17 @@ export class FoolGpuCompiler {
         const localCount = resArr[f * 16 + 2];
         const instrCount = resArr[f * 16 + 3];
         const ibase = resArr[f * 16 + 4];
+        const lparamCount = declArr[f * 8 + 7];
+        const arrbits = dsigArr[f * 8 + 0];
+        const logtyLo = dsigArr[f * 8 + 1];
+        const retty = dsigArr[f * 8 + 2];
+        const logtyHi = dsigArr[f * 8 + 3];
+
+        const paramTypes = [];
+        for (let k = 0; k < lparamCount; k += 1) {
+          const tid = k < 16 ? (logtyLo >>> (k * 2)) & 3 : (logtyHi >>> ((k - 16) * 2)) & 3;
+          paramTypes.push(TYPE_LABELS[tid] ?? 'u32');
+        }
 
         const instructions = [];
         for (let k = 0; k < instrCount; k += 1) {
@@ -769,8 +925,10 @@ export class FoolGpuCompiler {
           });
         }
         const calls = [];
-        for (let k = 0; k < 32; k += 1) {
-          const base = (f * 32 + k) * 3;
+        const cbase = callBases[f];
+        const ccap = callCaps[f];
+        for (let k = 0; k < ccap; k += 1) {
+          const base = (cbase + k) * 3;
           if (callsArr[base] === 0) break;
           const to = callsArr[base + 2];
           if (to !== 0xffffffff) calls.push(to);
@@ -781,6 +939,10 @@ export class FoolGpuCompiler {
           name,
           nameBytes,
           paramCount,
+          logicalParamCount: lparamCount,
+          paramTypes,
+          arrayMask: arrbits,
+          returnType: TYPE_LABELS[retty] ?? 'u32',
           localCount,
           ntemps: Math.max(0, localCount - paramCount),
           instrStart: totalInstrs,
@@ -794,10 +956,11 @@ export class FoolGpuCompiler {
       phases.push({
         name: 'Program Frontend',
         dispatches: frontDispatches + fixupDispatches,
-        detail: `${F} fns · ${totalInstrs} ops`,
+        detail: `${F} fns · ${totalInstrs.toLocaleString()} ops`,
       });
 
-      // ---- Phase 4: Draft 12 Multi-Signature GPU Wasm Encoder (program_wasm) ----
+      // ---- Phase 4: Draft 15 Multi-Signature GPU Wasm Encoder (program_wasm) ----
+      if (onProgress) onProgress(`Phase 4: Encoding ${totalInstrs.toLocaleString()} Wasm ops on GPU…`);
       const P = Math.max(1, nextPow2(totalInstrs));
       const instrFlat = new Uint32Array(P * 4);
       let cursor = 0;
@@ -984,7 +1147,7 @@ export class FoolGpuCompiler {
       phases.push({
         name: 'Program Wasm Encode',
         dispatches: encDispatches,
-        detail: `${moduleSize} B module`,
+        detail: `${moduleSize.toLocaleString()} B module`,
       });
 
       const elapsedMs = performance.now() - t0;
@@ -993,13 +1156,14 @@ export class FoolGpuCompiler {
       return {
         ok: true,
         status: 'ok',
-        mode: 'program-ir',
+        mode: 'program-ir-v15',
         wasmBytes,
         instance,
         elapsedMs,
         dispatches: totalDispatches,
         encoderDispatches: encDispatches,
         phases,
+        capacity: capacityInfo,
         functions: compiledFuncs,
         totalInstructions: totalInstrs,
         moduleSize,
