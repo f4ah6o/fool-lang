@@ -255,6 +255,11 @@ export const ABI_PRESETS = [
   {
     id: 'purity_shadow',
     label: 'Purity: mload8 同名純粋関数 (PURE PASS)',
+    expectedPure: true,
+    sampleCalls: [
+      ['mload8', [10], 52],
+      ['double', [10], 20],
+    ],
     source: `// ADR §13: Capability purity inspects emitted Wasm opcodes (0x28..0x40),
 // NOT function names! Defining a pure function named \`mload8\` passes
 // \`program\` profile. (Calling \`mload8(addr)\` inside another function
@@ -270,6 +275,11 @@ fn double(n: u32) -> u32 {
   {
     id: 'purity_tainted',
     label: 'Purity: 間接メモリアクセス汚染 (REJECTED)',
+    expectedPure: false,
+    sampleCalls: [
+      ['peek', [0], 0],
+      ['entry', [7], 7],
+    ],
     source: `// ADR §13: \`entry\` has no direct memory op, but calls \`peek\`,
 // which emits i32.load (0x28). Call-graph taint flags \`entry\` as error=8 (purity).
 fn peek(addr: u32) -> u32 {
@@ -283,6 +293,11 @@ fn entry(x: u32) -> u32 {
   {
     id: 'v1_mul32_sum',
     label: 'mul32 + sum_squares',
+    expectedPure: true,
+    sampleCalls: [
+      ['mul32', [12345, 6789], Math.imul(12345, 6789) >>> 0],
+      ['sum_squares', [5], 30],
+    ],
     source: `// Full fool-lang functions compiled via ABI v2 (zero memgrow)
 fn mul32(a: u32, b: u32) -> u32 {
   let acc: u32 = 0
@@ -305,6 +320,8 @@ fn sum_squares(n: u32) -> u32 {
   {
     id: 'collatz',
     label: 'collatz_steps (while + if)',
+    expectedPure: true,
+    sampleCalls: [['collatz_steps', [27], 111]],
     source: `// Count Collatz steps until reaching 1
 fn collatz_steps(n: u32) -> u32 {
   let x: u32 = n
