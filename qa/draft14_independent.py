@@ -29,6 +29,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import hashlib
 import json
@@ -45,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from bootstrap import abi  # noqa: E402
+from bootstrap import abi, compiler_source  # noqa: E402
 from qa.draft13_independent import parse_module  # noqa: E402
 
 RUNNER = ROOT / "qa" / "draft14_runner.mjs"
@@ -54,9 +55,25 @@ NODE = shutil.which("node") or "node"
 GROUPS = ("model", "struct", "replay", "gpu")
 RESULT_MARKER = "__D14_RESULT__"
 SEED = 20261224
+VALID_STATUSES = frozenset({"PASS", "FAIL", "UNAVAILABLE"})
+MUTATION_STATUSES = frozenset({"KILLED", "SURVIVED", "INVALID", "ERROR", "UNAVAILABLE"})
+_TEMP_BASELINES: list[Path] = []
+
+
+def _cleanup_temp_baselines() -> None:
+    while _TEMP_BASELINES:
+        p = _TEMP_BASELINES.pop()
+        shutil.rmtree(p, ignore_errors=True)
+
+
+atexit.register(_cleanup_temp_baselines)
 
 
 class UnavailableError(RuntimeError):
+    pass
+
+
+class BaselineTimeoutError(AssertionError):
     pass
 
 
@@ -94,8 +111,8 @@ def wasm_validate(wasm_bytes: bytes) -> None:
             pass
 
 
-def inspect_wasm_abi(wasm_bytes: bytes) -> dict:
-    """Parse Wasm sections, verify 0 imports, 67 fn exports + memory, and return signatures."""
+def inspect_wasm_abi(wasm_bytes: bytes, expected_fn_count: int | None = 67) -> dict:
+    """Parse Wasm sections, verify 0 imports, fn exports + memory, and return signatures."""
     parsed = parse_module(wasm_bytes)
     sections = list(parsed["sections"])
     if "import" in sections:
@@ -106,21 +123,24 @@ def inspect_wasm_abi(wasm_bytes: bytes) -> dict:
     mem_exports = [e["name"] for e in exports if e["kind"] == "memory"]
     if mem_exports != ["memory"]:
         raise AssertionError(f"expected single 'memory' export, got {mem_exports!r}")
-    if len(fn_exports) != 67:
-        raise AssertionError(f"expected 67 function exports, got {len(fn_exports)}")
-    # Also read function->type indices directly from section 3 for exact signature mapping.
-    def _uleb(buf, pos):
+    if expected_fn_count is not None and len(fn_exports) != expected_fn_count:
+        raise AssertionError(f"expected {expected_fn_count} function exports, got {len(fn_exports)}")
+
+    def _uleb(buf: bytes, pos: int) -> tuple[int, int]:
         val, shift = 0, 0
         while True:
-            b = buf[pos]; pos += 1
+            b = buf[pos]
+            pos += 1
             val |= (b & 0x7F) << shift
             if not (b & 0x80):
                 return val, pos
             shift += 7
-    func_type_idxs = []
+
+    func_type_idxs: list[int] = []
     pos = 8
     while pos < len(wasm_bytes):
-        sid = wasm_bytes[pos]; pos += 1
+        sid = wasm_bytes[pos]
+        pos += 1
         slen, pos = _uleb(wasm_bytes, pos)
         end = pos + slen
         if sid == 3:
@@ -144,22 +164,74 @@ def inspect_wasm_abi(wasm_bytes: bytes) -> dict:
     }
 
 
+def _validate_baseline_dir(p: Path) -> None:
+    s2 = p / "stage2" / "stage2.wasm"
+    s3 = p / "stage3" / "stage3.wasm"
+    if not s2.is_file() or not s3.is_file():
+        raise AssertionError(f"baseline directory incomplete (missing stage2/stage3 wasm): {p}")
+    b2 = s2.read_bytes()
+    b3 = s3.read_bytes()
+    if len(b2) < 8 or b2[:4] != b"\x00asm" or len(b3) < 8 or b3[:4] != b"\x00asm":
+        raise AssertionError(f"baseline stage2/stage3 artifact is not valid Wasm magic: {p}")
+    if b2 != b3:
+        raise AssertionError(f"baseline stage2 != stage3 fixed point broken in {p}")
+    # If manifest/source hash is recorded in baseline, verify freshness against current compiler_source().
+    for mname in ("manifest.json", "stage.json", "summary.json"):
+        mp = p / mname
+        if mp.is_file():
+            try:
+                m = json.loads(mp.read_text("utf-8"))
+            except Exception as exc:
+                raise AssertionError(f"corrupt baseline metadata {mp}: {exc}") from exc
+            recorded = m.get("source_sha256") or m.get("compiler_source_sha256")
+            if recorded:
+                cur_sha = _sha256(compiler_source().encode("utf-8"))
+                if recorded != cur_sha:
+                    raise AssertionError(f"stale baseline {p}: recorded source {recorded} != current {cur_sha}")
+
+
+def _is_missing_dependency_error(returncode: int, stderr: str, stdout: str) -> bool:
+    combined = (stderr + "\n" + stdout).lower()
+    if returncode == 77:
+        return True
+    needles = (
+        "filenotfounderror",
+        "no such file or directory: 'moon",
+        "no such file or directory: 'moonc",
+        "no such file or directory: 'node",
+        "no such file or directory: 'wasm-validate",
+        "command not found",
+        "unavailable:",
+        "missing required tool",
+    )
+    return any(n in combined for n in needles)
+
+
 def ensure_baseline() -> Path:
     env_dir = os.environ.get("FOOL_D14_BASELINE") or os.environ.get("FOOL_D13_BASELINE") or os.environ.get("FOOL_D12_BASELINE")
     if env_dir:
         p = Path(env_dir)
-        if (p / "stage2" / "stage2.wasm").is_file() and (p / "stage3" / "stage3.wasm").is_file():
-            return p
+        _validate_baseline_dir(p)
+        return p
     out = Path(tempfile.mkdtemp(prefix="fool-d14-baseline-"))
-    proc = subprocess.run(
-        [sys.executable, "-m", "bootstrap.stage", "--out", str(out), "--json"],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    _TEMP_BASELINES.append(out)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "bootstrap.stage", "--out", str(out), "--json"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise BaselineTimeoutError(f"bootstrap.stage timed out after {exc.timeout}s") from exc
+    except FileNotFoundError as exc:
+        raise UnavailableError(f"bootstrap.stage dependency missing: {exc}") from exc
     if proc.returncode != 0:
-        raise UnavailableError(f"bootstrap.stage failed: {proc.stderr.strip()[:400]}")
+        if _is_missing_dependency_error(proc.returncode, proc.stderr or "", proc.stdout or ""):
+            raise UnavailableError(f"bootstrap.stage environment/dependency unavailable (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}")
+        raise AssertionError(f"bootstrap.stage failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}")
+    _validate_baseline_dir(out)
     return out
 
 
@@ -233,11 +305,6 @@ M1_DECIMAL_PROBES: list[dict] = [
     {"source": "99999999999", "i": 0, "end": 11, "expected_value": 1, "expected_overflow": 1},
 ]
 
-# Hand-written M2 golden expectations (detects 3-way shared bugs).
-# postorder entry format: [token_pos, tag, meaning, immediate]
-# For "fn f(x: u32) -> u32 { return 1 + x * 2 }":
-#   tokens: 0:fn 1:f 2:( 3:x 4:: 5:u32 6:) 7:-> 8:u32 9:{ 10:return 11:1 12:+ 13:x 14:* 15:2 16:}
-#   tags: 1->1(m=0,imm=1), x->2(m=0xffffffff,imm=0), 2->1(m=0,imm=2), *->4(m=2,imm=0), +->3(m=1,imm=0)
 M2_GOLDEN_PARSE: list[dict] = [
     {
         "name": "golden_prec_add_mul",
@@ -270,7 +337,6 @@ M2_GOLDEN_PARSE: list[dict] = [
         "source": "fn f(a: u32, b: u32, c: u32) -> u32 { return a + b + c }",
         "accepted": True,
         "path": "normal",
-        # 0:fn 1:f 2:( 3:a 4:: 5:u32 6:, 7:b 8:: 9:u32 10:, 11:c 12:: 13:u32 14:) 15:-> 16:u32 17:{ 18:return 19:a 20:+ 21:b 22:+ 23:c 24:}
         "expected_post": [
             [19, 2, 4294967295, 0],
             [21, 2, 4294967295, 1],
@@ -340,7 +406,6 @@ def build_feature_matrix() -> list[dict]:
         {"name": "feat_missing_brace", "source": "fn f(x: u32) -> u32 { return x "},
         {"name": "feat_bad_op_slash", "source": "fn f(x: u32) -> u32 { return x / 2 }"},
         {"name": "feat_invalid_char_ext", "source": "fn f(s: [u32]) -> u32 { let x: u32 = len(s) @ 1 return x }"},
-        # Syntax-valid but downstream type error (must be accepted by parser.fool, rejected by full compiler with code 2).
         {"name": "feat_syntax_ok_type_err", "source": "fn f(x: u32) -> u32 { return true }"},
     ]
 
@@ -351,12 +416,10 @@ def build_seeded_cases(seed: int = SEED, count: int = 24) -> list[dict]:
     ops = ["+", "*"]
     for idx in range(count):
         if idx % 3 == 0:
-            # Valid normal expression with nested parens and precedence.
             a, b, c = rng.randint(0, 99), rng.randint(0, 99), rng.randint(0, 99)
             op1, op2 = rng.choice(ops), rng.choice(ops)
             src = f"fn f{idx}(x: u32, y: u32) -> u32 {{ return ({a} {op1} x) {op2} (y {op1} {b}) + {c} }}"
         elif idx % 3 == 1:
-            # Valid extended function with let + for + if + array indexing.
             k = rng.randint(1, 15)
             src = (
                 f"fn f{idx}(s: [u32], n: u32) -> u32 {{ "
@@ -365,7 +428,6 @@ def build_seeded_cases(seed: int = SEED, count: int = 24) -> list[dict]:
                 f"return acc }}"
             )
         else:
-            # Invalid syntax/range/char cases.
             kind = idx % 4
             if kind == 0:
                 src = f"fn f{idx}(x: u32) -> u32 {{ return x + }}"
@@ -391,20 +453,121 @@ def build_layout_cases() -> list[dict]:
     ]
 
 
+def verify_differential_cases(
+    requested_cases: list[dict],
+    target_cases: list[dict],
+    stage2_cases: list[dict],
+    stage3_cases: list[dict],
+) -> None:
+    """P1-03: Strict completeness, uniqueness, order, and value comparison."""
+    expected_names = [c["name"] for c in requested_cases]
+    if len(set(expected_names)) != len(expected_names):
+        raise AssertionError("duplicate case name in requested_cases")
+
+    for label, got in (("target", target_cases), ("stage2", stage2_cases), ("stage3", stage3_cases)):
+        if len(got) != len(expected_names):
+            raise AssertionError(
+                f"{label} returned {len(got)} cases, expected {len(expected_names)}"
+            )
+        got_names = [c.get("name") for c in got]
+        if len(set(got_names)) != len(got_names):
+            raise AssertionError(f"{label} returned duplicate case names")
+        missing = [n for n in expected_names if n not in got_names]
+        extra = [n for n in got_names if n not in expected_names]
+        if missing or extra:
+            raise AssertionError(f"{label} case mismatch: missing={missing} extra={extra}")
+        if got_names != expected_names:
+            raise AssertionError(f"{label} case order mismatch")
+
+    for req, ct, c2, c3 in zip(requested_cases, target_cases, stage2_cases, stage3_cases, strict=True):
+        name = req["name"]
+        if not (ct.get("ok") and c2.get("ok") and c3.get("ok")):
+            raise AssertionError(
+                f"case {name} failed: target={ct.get('error')} s2={c2.get('error')} s3={c3.get('error')}"
+            )
+        for field in (
+            "tokens", "symbols", "declaration_count", "consumed_tokens",
+            "unconsumed_tokens", "accepted", "first_diag", "declarations",
+        ):
+            if ct[field] != c2[field] or ct[field] != c3[field]:
+                raise AssertionError(f"mismatch in {name}.{field}: target != CPU Stage2/Stage3")
+
+
+def evaluate_mutation(
+    *,
+    mutation_id: str,
+    case_name: str,
+    expected_detector: str,
+    target_field: str,
+    ref_case: dict,
+    mut_case: dict,
+    detector_enabled: bool = True,
+) -> dict:
+    """P1-04: Semantic mutation classifier (never treats arbitrary runtime errors as KILLED)."""
+    expected_val = ref_case.get(target_field)
+    observed_val = mut_case.get(target_field)
+    record = {
+        "mutation_id": mutation_id,
+        "case": case_name,
+        "expected_detector": expected_detector,
+        "actual_detector": None,
+        "target_field": target_field,
+        "expected_value": expected_val,
+        "observed_value": observed_val,
+        "status": "SURVIVED",
+        "reason": "",
+    }
+    if not mut_case.get("ok"):
+        err = str(mut_case.get("error") or "")
+        # swap_parent intentionally corrupts parent pointers so the postorder
+        # cycle/bounds guard in the runner triggers; only accept that exact
+        # semantic guard for swap_parent, never arbitrary traps or crashes.
+        if mutation_id == "swap_parent" and detector_enabled and (
+            "postorder" in err or "whole-tail" in err
+        ):
+            record["actual_detector"] = expected_detector
+            record["status"] = "KILLED"
+            record["observed_value"] = err
+            record["reason"] = f"expected postorder invariant guard triggered: {err}"
+            return record
+        record["status"] = "ERROR"
+        record["observed_value"] = err
+        record["reason"] = f"unexpected runtime error (not counted as KILLED): {err}"
+        return record
+
+    if not detector_enabled:
+        record["status"] = "SURVIVED"
+        record["reason"] = "detector disabled (control test)"
+        return record
+
+    if observed_val != expected_val:
+        record["actual_detector"] = expected_detector
+        record["status"] = "KILLED"
+        record["reason"] = f"{target_field} diverged from reference"
+        return record
+
+    record["status"] = "SURVIVED"
+    record["reason"] = f"{target_field} matched reference despite mutation"
+    return record
+
+
 def verify_golden_on_output(out: dict) -> None:
     by_name = {c["name"]: c for c in out["cases"]}
-    # M1 byte-by-byte checks.
     for name, _src, expected in M1_GOLDEN_LEX:
+        if name not in by_name:
+            raise AssertionError(f"M1 golden case missing from output: {name}")
         got = by_name[name]
-        actual = [[tok[0], tok[1], tok[2], sym] for tok, sym in zip(got["tokens"], got["symbols"])]
+        actual = [[tok[0], tok[1], tok[2], sym] for tok, sym in zip(got["tokens"], got["symbols"], strict=True)]
         if actual != expected:
             raise AssertionError(f"M1 golden mismatch on {name}: got={actual} expected={expected}")
-    # M1 decimal check=0/1 probes.
-    for probe, got in zip(M1_DECIMAL_PROBES, out["decimal_probes"]):
+    if len(out["decimal_probes"]) != len(M1_DECIMAL_PROBES):
+        raise AssertionError(f"decimal probe count mismatch: {len(out['decimal_probes'])} != {len(M1_DECIMAL_PROBES)}")
+    for probe, got in zip(M1_DECIMAL_PROBES, out["decimal_probes"], strict=True):
         if got["value"] != probe["expected_value"] or got["overflow"] != probe["expected_overflow"]:
             raise AssertionError(f"M1 decimal mismatch on {probe['source']}: got={got} expected={probe}")
-    # M2 golden parse checks.
     for g in M2_GOLDEN_PARSE:
+        if g["name"] not in by_name:
+            raise AssertionError(f"M2 golden case missing from output: {g['name']}")
         got = by_name[g["name"]]
         if not got["ok"]:
             raise AssertionError(f"M2 golden {g['name']} fatal error: {got.get('error')}")
@@ -448,17 +611,8 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
     verify_golden_on_output(out_target)
     verify_golden_on_output(out_s2)
     verify_golden_on_output(out_s3)
+    verify_differential_cases(all_cases, out_target["cases"], out_s2["cases"], out_s3["cases"])
 
-    # Compare target vs CPU Stage2 vs CPU Stage3 across every single case.
-    for ct, c2, c3 in zip(out_target["cases"], out_s2["cases"], out_s3["cases"]):
-        name = ct["name"]
-        if not (ct["ok"] and c2["ok"] and c3["ok"]):
-            raise AssertionError(f"case {name} failed: target={ct.get('error')} s2={c2.get('error')} s3={c3.get('error')}")
-        for field in ("tokens", "symbols", "declaration_count", "consumed_tokens", "unconsumed_tokens", "accepted", "first_diag", "declarations"):
-            if ct[field] != c2[field] or ct[field] != c3[field]:
-                raise AssertionError(f"mismatch in {name}.{field}: target != CPU Stage2/Stage3")
-
-    # Verify all 4 real sources have 0 unconsumed tokens and exact declaration counts.
     by_name = {c["name"]: c for c in out_target["cases"]}
     real_expected = {
         "real_v1_full": 8,
@@ -481,7 +635,6 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
             "accepted": r["accepted"],
         }
 
-    # Verify memory layout cases all match default layout and layout_high_grow triggered memory.grow.
     base_res = by_name["layout_default"]
     for lname in ("layout_nonzero_256", "layout_reverse", "layout_high_grow"):
         lr = by_name[lname]
@@ -492,7 +645,6 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
     if by_name["layout_high_grow"]["grow_count"] < 1:
         raise AssertionError("layout_high_grow did not exercise memory.grow")
 
-    # Cross-check syntax vs downstream type error against production Stage2 compiler (bootstrap.abi).
     s2_comp = (baseline / "stage2" / "stage2.wasm").read_bytes()
     type_err_src = "fn f(x: u32) -> u32 { return true }"
     prod_res = abi.compile(s2_comp, type_err_src)
@@ -501,17 +653,17 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
     if prod_res.get("status") != 2 or prod_res.get("error") != 2:
         raise AssertionError(f"production compiler should reject type error with code 2, got {prod_res}")
 
-    # Run all 6 individual mutations and verify each is detected.
+    # P1-04: Structured semantic mutation testing + detector-disabled control verification.
     mutation_specs = [
-        ("leak_whitespace", "m1_space_sep", "a b", "model.m1_golden_and_abi:m1_space_sep"),
-        ("drop_invalid", "m1_invalid_char", "a@b", "model.m1_golden_and_abi:m1_invalid_char"),
-        ("shift_span", "m1_space_sep", "a b", "model.m1_golden_and_abi:m1_space_sep"),
-        ("swap_parent", "golden_prec_add_mul", "fn f(x: u32) -> u32 { return 1 + x * 2 }", "model.m1_golden_and_abi:golden_prec_add_mul"),
-        ("shift_diag", "golden_int_overflow", "fn f(x: u32) -> u32 { return 4294967296 }", "model.m1_golden_and_abi:golden_int_overflow"),
-        ("skip_parser", "golden_invalid_at", "fn f(x: u32) -> u32 { return x @ 1 }", "model.m1_golden_and_abi:golden_invalid_at"),
+        ("leak_whitespace", "m1_space_sep", "a b", "m1_golden_lex", "tokens"),
+        ("drop_invalid", "m1_invalid_char", "a@b", "m1_golden_lex", "tokens"),
+        ("shift_span", "m1_space_sep", "a b", "m1_golden_lex", "tokens"),
+        ("swap_parent", "golden_prec_add_mul", "fn f(x: u32) -> u32 { return 1 + x * 2 }", "m2_postorder_tree", "declarations"),
+        ("shift_diag", "golden_int_overflow", "fn f(x: u32) -> u32 { return 4294967296 }", "m2_golden_diag", "first_diag"),
+        ("skip_parser", "golden_invalid_at", "fn f(x: u32) -> u32 { return x @ 1 }", "m2_golden_diag", "accepted"),
     ]
     mutation_results = {}
-    for mut_key, case_name, src, detector in mutation_specs:
+    for mut_key, case_name, src, detector, field in mutation_specs:
         m_out = run_node_driver(
             wasm_bytes,
             [{"name": case_name, "source": src, "mutations": {mut_key: True}}],
@@ -519,17 +671,30 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
         )
         mc = m_out["cases"][0]
         ref = by_name[case_name]
-        detected = (
-            (not mc["ok"])
-            or mc["tokens"] != ref["tokens"]
-            or mc["symbols"] != ref["symbols"]
-            or mc["accepted"] != ref["accepted"]
-            or mc["first_diag"] != ref["first_diag"]
-            or mc["declarations"] != ref["declarations"]
+        ev = evaluate_mutation(
+            mutation_id=mut_key,
+            case_name=case_name,
+            expected_detector=detector,
+            target_field=field,
+            ref_case=ref,
+            mut_case=mc,
+            detector_enabled=True,
         )
-        if not detected:
-            raise AssertionError(f"mutation {mut_key} was NOT detected on {case_name}")
-        mutation_results[mut_key] = {"detected": True, "case": case_name, "detected_by": detector}
+        if ev["status"] != "KILLED":
+            raise AssertionError(f"mutation {mut_key} was {ev['status']} (expected KILLED): {ev['reason']}")
+        ctrl = evaluate_mutation(
+            mutation_id=mut_key,
+            case_name=case_name,
+            expected_detector=detector,
+            target_field=field,
+            ref_case=ref,
+            mut_case=mc,
+            detector_enabled=False,
+        )
+        if mut_key != "swap_parent" and ctrl["status"] != "SURVIVED":
+            raise AssertionError(f"control check failed for {mut_key}: disabled detector returned {ctrl['status']}")
+        ev["control_disabled_status"] = ctrl["status"]
+        mutation_results[mut_key] = ev
 
     return {
         "total_cases": len(all_cases),
@@ -551,13 +716,15 @@ def run_full_suite_against_wasm(wasm_bytes: bytes, cpu_s2_wasm: bytes, cpu_s3_wa
 # ---------------------------------------------------------------------------
 
 def check_model_m1_golden_and_abi() -> dict:
-    # Self-consistency of hand-written golden vectors (no GPU or Wasm needed).
     for name, src, expected in M1_GOLDEN_LEX:
         raw = src.encode("utf-8")
         for kind, start, end, sym in expected:
-            assert 0 <= start < end <= len(raw), f"bad span in {name}"
-            assert kind in (1, 2, 3, 4), f"bad kind in {name}"
-            assert sym >= 0
+            if not (0 <= start < end <= len(raw)):
+                raise AssertionError(f"bad span in {name}: [{start}, {end}) vs len {len(raw)}")
+            if kind not in (1, 2, 3, 4):
+                raise AssertionError(f"bad kind in {name}: {kind}")
+            if sym < 0:
+                raise AssertionError(f"negative sym in {name}: {sym}")
     return {
         "m1_golden_cases": len(M1_GOLDEN_LEX),
         "m1_decimal_probes": len(M1_DECIMAL_PROBES),
@@ -574,7 +741,7 @@ def check_struct_cpu_stage2_stage3_parser() -> dict:
     w2, w3 = compile_cpu_stage_modules(baseline, sources["concat"])
     wasm_validate(w2)
     wasm_validate(w3)
-    abi_info = inspect_wasm_abi(w2)
+    abi_info = inspect_wasm_abi(w2, expected_fn_count=67)
     suite = run_full_suite_against_wasm(w2, w2, w3, baseline)
     return {
         "execution_mode": "cpu_stage2_stage3",
@@ -593,8 +760,8 @@ def check_replay_saved_gpu_wasm_parser() -> dict:
     w2, w3 = compile_cpu_stage_modules(baseline, sources["concat"])
     saved = SAVED_GPU_WASM.read_bytes()
     wasm_validate(saved)
-    saved_abi = inspect_wasm_abi(saved)
-    cpu_abi = inspect_wasm_abi(w2)
+    saved_abi = inspect_wasm_abi(saved, expected_fn_count=67)
+    cpu_abi = inspect_wasm_abi(w2, expected_fn_count=67)
     if saved_abi["signatures"] != cpu_abi["signatures"]:
         raise AssertionError("saved GPU Wasm export signatures differ from CPU Stage2")
     suite = run_full_suite_against_wasm(saved, w2, w3, baseline)
@@ -633,15 +800,15 @@ def check_gpu_live_compile_and_parser_exec() -> dict:
 
     baseline = ensure_baseline()
     w2, w3 = compile_cpu_stage_modules(baseline, sources["concat"])
-    gpu_abi = inspect_wasm_abi(gpu_wasm)
-    cpu_abi = inspect_wasm_abi(w2)
+    gpu_abi = inspect_wasm_abi(gpu_wasm, expected_fn_count=67)
+    cpu_abi = inspect_wasm_abi(w2, expected_fn_count=67)
     if gpu_abi["signatures"] != cpu_abi["signatures"]:
         raise AssertionError("live GPU Wasm export signatures differ from CPU Stage2")
 
     suite = run_full_suite_against_wasm(gpu_wasm, w2, w3, baseline)
     return {
         "execution_mode": "live_webgpu_compile",
-        "adapter": adapter_info,
+        "adapter": res.get("adapter") or adapter_info,
         "compile_seconds": round(dt, 3),
         "dispatches": res.get("dispatches"),
         "wasm_abi": {k: v for k, v in gpu_abi.items() if k != "signatures"},
@@ -667,11 +834,15 @@ def _run_single_in_process(name: str) -> dict:
         return {"name": name, "group": ch["group"], "status": "PASS", "seconds": round(time.monotonic() - t0, 3), "data": data}
     except UnavailableError as exc:
         return {"name": name, "group": ch["group"], "status": "UNAVAILABLE", "seconds": round(time.monotonic() - t0, 3), "reason": str(exc)}
+    except BaselineTimeoutError as exc:
+        return {"name": name, "group": ch["group"], "status": "FAIL", "timed_out": True, "seconds": round(time.monotonic() - t0, 3), "error": str(exc)}
     except Exception as exc:
         return {"name": name, "group": ch["group"], "status": "FAIL", "seconds": round(time.monotonic() - t0, 3), "error": f"{type(exc).__name__}: {exc}"}
 
 
 def run_one(name: str, timeout: float = 600.0) -> dict:
+    """P1-02: Strict subprocess result validation."""
+    ch = CHECK_BY_NAME[name]
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
@@ -684,23 +855,71 @@ def run_one(name: str, timeout: float = 600.0) -> dict:
     except subprocess.TimeoutExpired:
         return {
             "name": name,
-            "group": CHECK_BY_NAME[name]["group"],
+            "group": ch["group"],
             "status": "FAIL",
             "timed_out": True,
             "seconds": round(time.monotonic() - t0, 3),
             "error": f"timed out after {timeout}s",
         }
-    for line in reversed(proc.stdout.splitlines()):
-        if line.startswith(RESULT_MARKER):
-            return json.loads(line[len(RESULT_MARKER):])
-    return {
-        "name": name,
-        "group": CHECK_BY_NAME[name]["group"],
-        "status": "FAIL",
-        "timed_out": False,
-        "seconds": round(time.monotonic() - t0, 3),
-        "error": f"no result marker (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}",
-    }
+    elapsed = round(time.monotonic() - t0, 3)
+    if proc.returncode != 0:
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": f"subprocess exited non-zero (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()[:400]}",
+        }
+    markers = [line[len(RESULT_MARKER):] for line in proc.stdout.splitlines() if line.startswith(RESULT_MARKER)]
+    if len(markers) != 1:
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": f"expected exactly 1 result marker, found {len(markers)}",
+        }
+    try:
+        row = json.loads(markers[0])
+    except Exception as exc:
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": f"invalid result JSON: {exc}",
+        }
+    if not isinstance(row, dict):
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": "result payload is not a JSON object",
+        }
+    if row.get("name") != name:
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": f"result name mismatch: got {row.get('name')!r}, expected {name!r}",
+        }
+    if row.get("status") not in VALID_STATUSES:
+        return {
+            "name": name,
+            "group": ch["group"],
+            "status": "FAIL",
+            "timed_out": False,
+            "seconds": elapsed,
+            "error": f"invalid status in result: {row.get('status')!r}",
+        }
+    return row
 
 
 def main(argv: list[str] | None = None) -> int:
