@@ -254,15 +254,17 @@ fn expr(x: u32) -> u32 {
 export const ABI_PRESETS = [
   {
     id: 'purity_shadow',
-    label: 'Purity: mload8 シャドーイング (PURE PASS)',
-    source: `// ADR §13: Capability purity inspects Wasm opcodes (0x28..0x40),
-// NOT function names! A pure function named \`mload8\` passes \`program\` profile.
+    label: 'Purity: mload8 同名純粋関数 (PURE PASS)',
+    source: `// ADR §13: Capability purity inspects emitted Wasm opcodes (0x28..0x40),
+// NOT function names! Defining a pure function named \`mload8\` passes
+// \`program\` profile. (Calling \`mload8(addr)\` inside another function
+// always resolves to the built-in i32.load8_u primitive per ADR §13.)
 fn mload8(x: u32) -> u32 {
   return x + 42
 }
 
-fn run(n: u32) -> u32 {
-  return mload8(n) * 2
+fn double(n: u32) -> u32 {
+  return n * 2
 }`,
   },
   {
