@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import lzma
 import json
 import os
 import shutil
@@ -46,7 +47,10 @@ SAVED_G0_JSON = ROOT / "gpu" / "compiler" / "results" / "draft15-gpu-compiler.wa
 def load_saved_g0() -> bytes:
     require(SAVED_G0_JSON.is_file(), f"missing saved GPU replay artifact: {SAVED_G0_JSON}")
     meta = json.loads(SAVED_G0_JSON.read_text(encoding="utf-8"))
-    raw = base64.b64decode(meta["wasm_base64"])
+    if "wasm_lzma_base64" in meta:
+        raw = lzma.decompress(base64.b64decode(meta["wasm_lzma_base64"]))
+    else:
+        raw = base64.b64decode(meta["wasm_base64"])
     require(len(raw) == meta["bytes"], "saved G0 byte length mismatch")
     require(sha256_bytes(raw) == meta["sha256"], "saved G0 sha256 mismatch")
     return raw
