@@ -76,6 +76,7 @@ _ROW_WORDS = (MAX_FUNCTIONS + 31) // 32
 # Diagnostic codes as numbers on the GPU, strings in the JSON plan.
 _DIAG_CODES = {1: "E0001", 2: "E0002", 3: "E0003", 4: "E0004", 5: "E0005",
                6: "E0006", 7: "E0007"}
+_CAP_CAUSES = {1: "locals", 2: "instructions", 3: "frames", 4: "nodes", 5: "ef", 6: "cframes", 7: "calls"}
 # Source type IDs (bool=1, u32=2; both are Wasm i32 physically).
 _TYPE_NAMES = {1: "bool", 2: "u32", 3: "[u32]"}
 
@@ -209,6 +210,95 @@ fn type_lookup(m: u32, lt: u32, rt: u32) -> u32 {
     if (types[k] == m && types[k + 1u] == lt && types[k + 2u] == rt) { return types[k + 3u]; }
   }
   return 0u;
+}
+// Draft 15: linear memory primitives (ADR 13: primitive names resolve to
+// primitives when called, even if a function of that name is declared).
+// Returns: 1 mload8, 2 mload32, 3 mstore8, 4 mstore32, 5 memgrow, 0 none.
+fn mem_prim_id(i: u32) -> u32 {
+  if (i >= T || tok_kind[i] != 1u) { return 0u; }
+  let s = tok_start[i];
+  let n = tok_end[i] - s;
+  if (n == 6u) {
+    if (src[s] == 109u && src[s + 1u] == 108u && src[s + 2u] == 111u
+        && src[s + 3u] == 97u && src[s + 4u] == 100u && src[s + 5u] == 56u) {
+      return 1u;
+    }
+    return 0u;
+  }
+  if (n == 7u) {
+    if (src[s] == 109u && src[s + 1u] == 108u && src[s + 2u] == 111u
+        && src[s + 3u] == 97u && src[s + 4u] == 100u && src[s + 5u] == 51u && src[s + 6u] == 50u) {
+      return 2u;
+    }
+    if (src[s] == 109u && src[s + 1u] == 115u && src[s + 2u] == 116u
+        && src[s + 3u] == 111u && src[s + 4u] == 114u && src[s + 5u] == 101u && src[s + 6u] == 56u) {
+      return 3u;
+    }
+    if (src[s] == 109u && src[s + 1u] == 101u && src[s + 2u] == 109u
+        && src[s + 3u] == 103u && src[s + 4u] == 114u && src[s + 5u] == 111u && src[s + 6u] == 119u) {
+      return 5u;
+    }
+    return 0u;
+  }
+  if (n == 8u) {
+    if (src[s] == 109u && src[s + 1u] == 115u && src[s + 2u] == 116u
+        && src[s + 3u] == 111u && src[s + 4u] == 114u && src[s + 5u] == 101u
+        && src[s + 6u] == 51u && src[s + 7u] == 50u) {
+      return 4u;
+    }
+  }
+  return 0u;
+}
+fn mem_prim_arity(pid: u32) -> u32 {
+  if (pid == 3u || pid == 4u) { return 2u; }
+  return 1u;
+}
+"""
+
+# --------------------------------------------------------------------------- per-function capacity estimator kernel (Draft 15 M3)
+_WGSL_CAP = _WGSL_COMMON + r"""
+@group(0) @binding(7) var<storage, read> f_start: array<u32>;
+@group(0) @binding(8) var<storage, read> f_end: array<u32>;
+@group(0) @binding(9) var<storage, read_write> cap_counts: array<u32>; // F x 4: local_need, out_need, call_need, tok_count
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let f = gid.x;
+  let F = gmeta[1];
+  if (f >= F) { return; }
+  T = gmeta[0];
+  L = gmeta[2];
+  let fs = f_start[f];
+  let fe = f_end[f];
+  var n_let = 0u;
+  var n_for = 0u;
+  var n_lbrack = 0u;
+  var n_lparen = 0u;
+  var n_colon = 0u;
+  var bdepth = 0u;
+  var max_bdepth = 0u;
+  for (var i = fs; i < fe; i += 1u) {
+    if (kw(i, 2u)) { n_let += 1u; }
+    if (kw(i, 5u)) { n_for += 1u; }
+    if (is_lbrack(i)) { n_lbrack += 1u; }
+    if (is_lparen(i)) { n_lparen += 1u; }
+    if (is_colon(i)) { n_colon += 1u; }
+    if (is_lbrace(i)) { bdepth += 1u; if (bdepth > max_bdepth) { max_bdepth = bdepth; } }
+    if (is_rbrace(i)) { if (bdepth > 0u) { bdepth -= 1u; } }
+  }
+  let ntok = select(0u, fe - fs, fe >= fs);
+  // Exact upper bound on physical locals: up to 64 for params (32 x [u32]) +
+  // 1 per let + 2 per for (ivar + upper temp) + 1 per '[' (index temp) + slack.
+  let param_bound = min(64u, n_colon * 2u + 4u);
+  let local_need = max(16u, param_bound + n_let + n_for * 2u + n_lbrack + 8u);
+  let out_need = max(64u, ntok * 4u + n_lbrack * 16u + n_for * 16u + 32u);
+  let call_need = max(4u, n_lparen);
+  let frame_need = max(32u, max_bdepth * 2u + 8u);
+  let b = f * 4u;
+  cap_counts[b + 0u] = local_need;
+  cap_counts[b + 1u] = out_need;
+  cap_counts[b + 2u] = call_need;
+  cap_counts[b + 3u] = frame_need;
 }
 """
 
@@ -356,18 +446,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 """
 
-# --------------------------------------------------------------------------- call-graph kernel
-_WGSL_GRAPH = _WGSL_COMMON + r"""
-@group(0) @binding(7) var<storage, read> decl: array<u32>;
-@group(0) @binding(8) var<storage, read> body_bounds: array<u32>;
-@group(0) @binding(9) var<storage, read_write> edges: array<u32>;  // MAX_FUNCTIONS x MAX_FUNCTIONS
-@group(0) @binding(10) var<storage, read_write> calls: array<u32>;  // F x 32 x 3
-@group(0) @binding(11) var<storage, read_write> gresult: array<u32>; // F x 8
+# --------------------------------------------------------------------------- call-graph kernels (parallel token scan + per-fn pack)
+_WGSL_CALL_SCAN = _WGSL_COMMON + r"""
+@group(0) @binding(7) var<storage, read> f_start: array<u32>;
+@group(0) @binding(8) var<storage, read> decl: array<u32>;
+@group(0) @binding(9) var<storage, read> body_bounds: array<u32>;
+@group(0) @binding(10) var<storage, read_write> call_info: array<u32>; // T x 4: tag, g, err, owner_f
 
+fn find_owner(i: u32, F: u32) -> u32 {
+  var lo = 0u;
+  var hi = F;
+  while (lo + 1u < hi) {
+    let mid = (lo + hi) >> 1u;
+    if (f_start[mid] <= i) { lo = mid; } else { hi = mid; }
+  }
+  return lo;
+}
 fn find_decl(name_tok: u32, F: u32) -> u32 {
+  let nlen = tok_end[name_tok] - tok_start[name_tok];
   for (var g = 0u; g < F; g += 1u) {
     let d = g * 8u;
-    if (decl[d + 4u] == 0u && decl[d + 0u] < T && same_name(decl[d + 0u], name_tok)) { return g; }
+    if (decl[d + 4u] == 0u && decl[d + 0u] < T && (decl[d + 2u] - decl[d + 1u]) == nlen) {
+      if (same_name(decl[d + 0u], name_tok)) { return g; }
+    }
   }
   return 0xffffffffu;
 }
@@ -395,6 +496,60 @@ fn call_arity(lp: u32, lim: u32) -> u32 {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  T = gmeta[0];
+  let F = gmeta[1];
+  L = gmeta[2];
+  if (i >= T || F == 0u) { return; }
+  let ci = i * 4u;
+  call_info[ci + 0u] = 0u;
+  call_info[ci + 1u] = 0xffffffffu;
+  call_info[ci + 2u] = 0u;
+  call_info[ci + 3u] = 0u;
+  if (tok_kind[i] != 1u || is_reserved(i) || i + 1u >= T || !is_lparen(i + 1u)) { return; }
+  if ((tok_end[i] - tok_start[i] == 3u) && src[tok_start[i]] == 108u && src[tok_start[i] + 1u] == 101u && src[tok_start[i] + 2u] == 110u) {
+    return;
+  }
+  let f = find_owner(i, F);
+  if (decl[f * 8u + 4u] != 0u) { return; }
+  let bs = body_bounds[f * 2u];
+  let be = body_bounds[f * 2u + 1u];
+  if (bs == 0xffffffffu || be == 0xffffffffu || i <= bs || i >= be) { return; }
+  let pid = mem_prim_id(i);
+  if (pid != 0u) {
+    let want = mem_prim_arity(pid);
+    let have = call_arity(i + 1u, be);
+    call_info[ci + 0u] = 2u;
+    call_info[ci + 1u] = pid;
+    call_info[ci + 2u] = select(0u, 2u, have != want);
+    call_info[ci + 3u] = f;
+    return;
+  }
+  let g = find_decl(i, F);
+  call_info[ci + 0u] = 1u;
+  call_info[ci + 1u] = g;
+  call_info[ci + 3u] = f;
+  if (g == 0xffffffffu) {
+    call_info[ci + 2u] = 3u;
+    return;
+  }
+  let want = decl[g * 8u + 7u];
+  let have = call_arity(i + 1u, be);
+  call_info[ci + 2u] = select(0u, 2u, have != want);
+}
+"""
+
+_WGSL_GRAPH = _WGSL_COMMON + r"""
+@group(0) @binding(7) var<storage, read> decl: array<u32>;
+@group(0) @binding(8) var<storage, read> body_bounds: array<u32>;
+@group(0) @binding(9) var<storage, read_write> edges: array<u32>;  // MAX_FUNCTIONS x MAX_FUNCTIONS
+@group(0) @binding(10) var<storage, read_write> calls: array<u32>; // sum(call_cap) x 3
+@group(0) @binding(11) var<storage, read_write> gresult: array<u32>; // F x 8
+@group(0) @binding(12) var<storage, read> call_meta: array<u32>; // F x 2 (call_base, call_cap)
+@group(0) @binding(13) var<storage, read> call_info: array<u32>; // T x 4 (tag, g, err, owner_f)
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let f = gid.x;
   let F = gmeta[1];
   if (f >= F) { return; }
@@ -410,43 +565,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bs = body_bounds[f * 2u];
   let be = body_bounds[f * 2u + 1u];
   if (bs == 0xffffffffu || be == 0xffffffffu || bs >= be) { return; }
-  let base = f * 128u;
+  let base = call_meta[f * 2u + 0u];
+  let ccap = call_meta[f * 2u + 1u];
   var cc = 0u;
-  for (var i = bs + 1u; i < body_bounds[f * 2u + 1u]; i += 1u) {
-    let be = body_bounds[f * 2u + 1u];
-    let is_len_builtin = (tok_end[i] - tok_start[i] == 3u) && src[tok_start[i]] == 108u && src[tok_start[i] + 1u] == 101u && src[tok_start[i] + 2u] == 110u;
-    if (tok_kind[i] == 1u && !is_reserved(i) && !is_len_builtin && i + 1u < be && is_lparen(i + 1u)) {
-      if (cc >= 128u) {
-        if (gresult[r + 0u] == 0u) {
-          gresult[r + 0u] = 7u; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
-        }
-        continue;
+  for (var i = bs + 1u; i < be; i += 1u) {
+    let ci = i * 4u;
+    let tag = call_info[ci + 0u];
+    if (tag == 0u) { continue; }
+    let g = call_info[ci + 1u];
+    let cerr = call_info[ci + 2u];
+    if (tag == 2u) {
+      if (cerr != 0u && gresult[r + 0u] == 0u) {
+        gresult[r + 0u] = cerr; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
       }
-      let g = find_decl(i, F);
-      if (g == 0xffffffffu) {
-        if (gresult[r + 0u] == 0u) {
-          gresult[r + 0u] = 3u; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
-        }
-        calls[(base + cc) * 3u + 0u] = i;
-        calls[(base + cc) * 3u + 1u] = f;
-        calls[(base + cc) * 3u + 2u] = 0xffffffffu;
-        cc += 1u;
-        continue;
-      }
-      let gd = g * 8u;
-      let want = decl[gd + 7u];
-      let have = call_arity(i + 1u, be);
-      if (have != want) {
-        if (gresult[r + 0u] == 0u) {
-          gresult[r + 0u] = 2u; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
-        }
-      }
-      calls[(base + cc) * 3u + 0u] = i;
-      calls[(base + cc) * 3u + 1u] = f;
-      calls[(base + cc) * 3u + 2u] = g;
-      edges[f * MAX_FUNCTIONS + g] = 1u;
-      cc += 1u;
+      continue;
     }
+    if (cc >= ccap) {
+      if (gresult[r + 0u] == 0u) {
+        gresult[r + 0u] = 7u; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
+      }
+      continue;
+    }
+    if (cerr != 0u && gresult[r + 0u] == 0u) {
+      gresult[r + 0u] = cerr; gresult[r + 1u] = tok_start[i]; gresult[r + 2u] = tok_end[i];
+    }
+    calls[(base + cc) * 3u + 0u] = i;
+    calls[(base + cc) * 3u + 1u] = f;
+    calls[(base + cc) * 3u + 2u] = g;
+    if (g != 0xffffffffu) {
+      edges[f * MAX_FUNCTIONS + g] = 1u;
+    }
+    cc += 1u;
   }
   gresult[r + 3u] = cc;
 }
@@ -606,13 +755,15 @@ fn fail(code: u32, s: u32, e: u32) -> bool { set_err(code, s, e); return false; 
 fn fok() -> bool { return ebase[EB + ERRC] == 0u; }
 fn emit(op: u32, imm: u32) {
   let n = fstate[FS + 7u];
-  if (n < MAX_OUT) {
+  let cap_out = ebase[EB + 7u];
+  if (n < cap_out) {
     let ib = res[fid * 16u + 4u];
     plan[(ib + n) * 2u] = op;
     plan[(ib + n) * 2u + 1u] = imm;
     fstate[FS + 7u] = n + 1u;
   } else if (ebase[EB + ERRC] == 0u) {
-    set_err(1u, tstart(fpos()), tstart(fpos()));
+    ebase[EB + 8u] = 2u;
+    set_err(7u, tstart(fpos()), tstart(fpos()));
   }
 }
 
@@ -708,15 +859,18 @@ fn bin_ty(i: u32, lt: u32, rt: u32) -> u32 {
 }
 
 // ---- storage accessors ------------------------------------------------------
-fn local_base() -> u32 { return fid * MAX_LOCALS * 5u; }
-fn frame_base() -> u32 { return fid * MAX_FRAMES * 9u; }
+fn local_base() -> u32 { return ebase[EB + 4u] * 5u; }
+fn frame_base() -> u32 { return ebase[EB + 9u] * 9u; }
 fn node_base() -> u32 { return fid * MAX_NODES * 5u; }
 fn val_base() -> u32 { return fid * MAX_VAL; }
 fn ef_base_arr() -> u32 { return fid * MAX_EF; }
 fn cf_base() -> u32 { return fid * MAX_CF * 6u; }
 fn add_local(s: u32, ty: u32, ro: u32, hidden: u32) -> u32 {
   let n = fstate[FS + 8u];
-  if (n >= MAX_LOCALS) { return SENT; }
+  if (n >= ebase[EB + 5u]) {
+    if (ebase[EB + 8u] == 0u) { ebase[EB + 8u] = 1u; }
+    return SENT;
+  }
   let lb = local_base() + n * 5u;
   locals[lb + 0u] = s; locals[lb + 1u] = hidden; locals[lb + 2u] = ty;
   locals[lb + 3u] = ro; locals[lb + 4u] = fstate[FS + 9u];
@@ -768,7 +922,7 @@ fn alloc_temp() -> u32 {
 }
 fn push_frame(kind: u32, base: u32) -> bool {
   let d = fstate[FS + 10u];
-  if (d >= MAX_FRAMES) { return fail(1u, tstart(base), tstart(base)); }
+  if (d >= ebase[EB + 10u]) { ebase[EB + 8u] = 3u; return fail(7u, tstart(base), tstart(base)); }
   let fb = frame_base() + d * 9u;
   for (var q = 0u; q < 9u; q += 1u) { frames[fb + q] = 0u; }
   frames[fb + 0u] = kind;
@@ -798,7 +952,7 @@ fn find_decl(name_tok: u32) -> u32 {
 fn push_node(ty: u32, kind: u32, v: u32, op: u32, imm: u32) -> bool {
   let nn = fstate[FS + 13u];
   let vt = fstate[FS + 14u];
-  if (nn >= MAX_NODES || vt >= MAX_VAL) { return fail(1u, tstart(fpos()), tstart(fpos())); }
+  if (nn >= MAX_NODES || vt >= MAX_VAL) { ebase[EB + 8u] = 4u; return fail(7u, tstart(fpos()), tstart(fpos())); }
   let nb = node_base() + nn * 5u;
   nodes[nb + 0u] = ty; nodes[nb + 1u] = kind; nodes[nb + 2u] = v;
   nodes[nb + 3u] = op; nodes[nb + 4u] = imm;
@@ -809,20 +963,21 @@ fn push_node(ty: u32, kind: u32, v: u32, op: u32, imm: u32) -> bool {
 }
 fn push_ef(entry: u32) -> bool {
   let t = fstate[FS + 11u];
-  if (t >= MAX_EF) { return fail(1u, tstart(fpos()), tstart(fpos())); }
+  if (t >= MAX_EF) { ebase[EB + 8u] = 5u; return fail(7u, tstart(fpos()), tstart(fpos())); }
   ef[ef_base_arr() + t] = entry;
   fstate[FS + 11u] = t + 1u;
   return true;
 }
 fn ef_top() -> u32 { let t = fstate[FS + 11u]; if (t == 0u) { return 0u; } return ef[ef_base_arr() + t - 1u]; }
-fn is_paren_entry(e: u32) -> bool { return (e & 0xc0000000u) == 0x80000000u; }
-fn is_brack_entry(e: u32) -> bool { return (e & 0x40000000u) != 0u; }
+fn is_paren_entry(e: u32) -> bool { return e == 0xffffffffu; }
+fn is_brack_entry(e: u32) -> bool { return e == 0xfffffffeu; }
+fn is_group_entry(e: u32) -> bool { return e >= 0xfffffffeu; }
 fn reduce_top() -> bool {
   let t = fstate[FS + 11u];
   let e = ef[ef_base_arr() + t - 1u];
   fstate[FS + 11u] = t - 1u;
-  if (is_paren_entry(e)) { return fail(1u, tstart(fstate[FS + 15u]), tstart(fstate[FS + 15u])); }
-  let op_tok = (e >> 16u) & 0x7fffu;
+  if (is_group_entry(e)) { return fail(1u, tstart(fstate[FS + 15u]), tstart(fstate[FS + 15u])); }
+  let op_tok = e >> 8u;
   let vt = fstate[FS + 14u];
   if (vt < 2u) { return fail(1u, tstart(op_tok), tend(op_tok)); }
   let lty = nodes[node_base() + val[val_base() + vt - 2u] * 5u + 0u];
@@ -901,8 +1056,8 @@ fn after_operand(i0: u32) -> u32 {
     let nkind = nodes[nb + 1u];
     if (nkind != 0u) { if (nty != TY_U32) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; } }
     else { if (local_ty(nodes[nb + 2u]) != TY_ARRAY) { if (nty != TY_U32) { set_err(2u, tok_start[i], tok_end[i]); return 0xfffffffeu; } } }
-    // bracket entry: high bit + kind 0x40000000 (0x80000000 is a paren).
-    if (!push_ef(0xc0000000u)) { return 0xfffffffeu; }
+    // bracket sentinel: 0xfffffffeu (paren sentinel is 0xffffffffu).
+    if (!push_ef(0xfffffffeu)) { return 0xfffffffeu; }
     expect_operand = true;
     return i + 1u;
   }
@@ -910,17 +1065,21 @@ fn after_operand(i0: u32) -> u32 {
     // If an open call frame exists above the innermost paren entry, this ')'
     // closes the call argument list: let the call-close step handle it.
     let ct = fstate[FS + 12u];
+    var stop_ef = 0u;
     if (ct > 0u) {
       let cb0 = cf_base() + (ct - 1u) * 6u;
-      if (fstate[FS + 11u] <= cframes[cb0 + 5u]) { return 0xffffffffu; }
+      stop_ef = cframes[cb0 + 5u];
+      if (fstate[FS + 11u] <= stop_ef) { return 0xffffffffu; }
     }
     var has_paren = false;
-    for (var q = fstate[FS + 11u]; q > 0u; q -= 1u) {
-      if (is_paren_entry(ef[ef_base_arr() + q - 1u])) { has_paren = true; break; }
+    for (var q = fstate[FS + 11u]; q > stop_ef; q -= 1u) {
+      let ev = ef[ef_base_arr() + q - 1u];
+      if (is_paren_entry(ev)) { has_paren = true; break; }
+      if (is_brack_entry(ev)) { break; }
     }
     if (!has_paren) { return 0xffffffffu; }
     loop {
-      if (fstate[FS + 11u] == 0u) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
+      if (fstate[FS + 11u] <= stop_ef) { set_err(1u, tok_start[i], tok_end[i]); return 0xfffffffeu; }
       if (is_paren_entry(ef_top())) { fstate[FS + 11u] -= 1u; break; }
       if (!reduce_top()) { return 0xfffffffeu; }
     }
@@ -929,15 +1088,22 @@ fn after_operand(i0: u32) -> u32 {
   if (k == 3u && bin_prec(i) != 0u) {
     let prec = bin_prec(i);
     let dir = bin_dir(i);
+    let ct = fstate[FS + 12u];
+    var stop_ef = 0u;
+    if (ct > 0u) {
+      let cb0 = cf_base() + (ct - 1u) * 6u;
+      stop_ef = cframes[cb0 + 5u];
+    }
     loop {
+      if (fstate[FS + 11u] <= stop_ef) { break; }
       let top = ef_top();
       if (top == 0u) { break; }
-      if (is_paren_entry(top)) { break; }
-      let tp = top & 0xffffu;
+      if (is_group_entry(top)) { break; }
+      let tp = top & 0xffu;
       if (tp > prec || (tp == prec && dir == 0u)) { if (!reduce_top()) { return 0xfffffffeu; } }
       else { break; }
     }
-    if (!push_ef((i << 16u) | (prec & 0xffffu))) { return 0xfffffffeu; }
+    if (!push_ef((i << 8u) | (prec & 0xffu))) { return 0xfffffffeu; }
     expect_operand = true;
     return i + 1u;
   }
@@ -986,11 +1152,19 @@ fn parse_expr() -> bool {
         i = a + 2u;
       } else if (k == 1u && !is_reserved(i)) {
         if (i + 1u < r && is_lparen(i + 1u)) {
-          let g = find_decl(i);
-          if (g == SENT) { return fail(3u, tok_start[i], tok_end[i]); }
-          let want = decl[g * 8u + 7u];   // logical arity
+          let pid = mem_prim_id(i);
+          var g = 0u;
+          var want = 0u;
+          if (pid != 0u) {
+            g = 0x80000000u | pid;
+            want = mem_prim_arity(pid);
+          } else {
+            g = find_decl(i);
+            if (g == SENT) { return fail(3u, tok_start[i], tok_end[i]); }
+            want = decl[g * 8u + 7u];   // logical arity
+          }
           let ct = fstate[FS + 12u];
-          if (ct >= MAX_CF) { return fail(1u, tok_start[i], tok_end[i]); }
+          if (ct >= MAX_CF) { ebase[EB + 8u] = 6u; return fail(7u, tok_start[i], tok_end[i]); }
           let cb = cf_base() + ct * 6u;
           cframes[cb + 0u] = i; cframes[cb + 1u] = g; cframes[cb + 2u] = want;
           cframes[cb + 3u] = 0u; cframes[cb + 4u] = fstate[FS + 14u];
@@ -1000,6 +1174,7 @@ fn parse_expr() -> bool {
           fstate[FS + 12u] = ct + 1u;
           i += 2u;
           if (i < r && is_rparen(i)) {
+            if (want != 0u) { return fail(2u, tok_start[cframes[cb + 0u]], tok_end[cframes[cb + 0u]]); }
             fstate[FS + 12u] = ct;
             i += 1u;
             // zero-argument call: no argument value to pop
@@ -1017,7 +1192,7 @@ fn parse_expr() -> bool {
           i += 1u;
         }
       } else if (k == 3u && is_lparen(i)) {
-        if (!push_ef(0x80000000u)) { return false; }
+        if (!push_ef(0xffffffffu)) { return false; }
         expect_operand = true;
         i += 1u;
       } else {
@@ -1040,7 +1215,13 @@ fn parse_expr() -> bool {
       let fr_argc = cframes[cb + 3u];
       let fr_base = cframes[cb + 4u];
       let fr_ef = cframes[cb + 5u];
-      if (i < r && is_rparen(i)) {
+      var has_inner_group = false;
+      for (var q = fstate[FS + 11u]; q > fr_ef; q -= 1u) {
+        if (is_group_entry(ef[ef_base_arr() + q - 1u])) { has_inner_group = true; break; }
+      }
+      if (has_inner_group) {
+        closing = false;
+      } else if (i < r && is_rparen(i)) {
         loop {
           if (fstate[FS + 11u] <= fr_ef) { break; }
           if (!reduce_top()) { return false; }
@@ -1050,8 +1231,12 @@ fn parse_expr() -> bool {
         }
         if (!expand_arg(fr_g, fr_argc, fr_name)) { return false; }
         var phys = 0u;
-        for (var ak = 0u; ak < fr_want; ak += 1u) {
-          if (logical_type(fr_g, ak) == TY_ARRAY) { phys += 2u; } else { phys += 1u; }
+        if ((fr_g & 0x80000000u) != 0u) {
+          phys = fr_want;
+        } else {
+          for (var ak = 0u; ak < fr_want; ak += 1u) {
+            if (logical_type(fr_g, ak) == TY_ARRAY) { phys += 2u; } else { phys += 1u; }
+          }
         }
         if (fstate[FS + 14u] != fr_base + phys) {
           return fail(2u, tstart(fr_name), tend(fr_name));
@@ -1087,7 +1272,7 @@ fn parse_expr() -> bool {
   }
   if (fstate[FS + 12u] != 0u) { return fail(1u, tstart(xstart), tstart(xstart)); }
   while (fstate[FS + 11u] > 0u) {
-    if (is_paren_entry(ef_top())) {
+    if (is_group_entry(ef_top())) {
       return fail(1u, tstart(xstart), tstart(xstart));
     }
     if (!reduce_top()) { return false; }
@@ -1127,6 +1312,20 @@ fn parse_expr() -> bool {
       emit(0x74u, 0u);
       emit(0x6au, 0u);
       emit(0x28u, 0u);
+    } else if (nkind == 6u) {
+      if (nv == 1u) {
+        emit(0x2du, 0u);
+      } else if (nv == 2u) {
+        emit(0x28u, 0u);
+      } else if (nv == 3u) {
+        emit(0x3au, 0u);
+        emit(0x41u, 0u);
+      } else if (nv == 4u) {
+        emit(0x36u, 0u);
+        emit(0x41u, 0u);
+      } else if (nv == 5u) {
+        emit(0x40u, 0u);
+      }
     }
   }
   ebase[EB + TY] = nodes[node_base() + (nn - 1u) * 5u + 0u];
@@ -1198,7 +1397,8 @@ fn enter_block_frame(kind: u32, base: u32, ph: u32, save: bool) -> bool {
 fn expand_arg(g: u32, argc: u32, name_tok: u32) -> bool {
   let vt = fstate[FS + 14u];
   if (vt < 1u) { return fail(1u, tstart(name_tok), tend(name_tok)); }
-  let want = logical_type(g, argc);
+  let is_prim = (g & 0x80000000u) != 0u;
+  let want = select(logical_type(g, argc), TY_U32, is_prim);
   let an = val[val_base() + vt - 1u];
   let nb = node_base() + an * 5u;
   let nty = nodes[nb + 0u];
@@ -1220,9 +1420,10 @@ fn logical_type(g: u32, k: u32) -> u32 {
 fn finish_call(g: u32, s: u32, e: u32) -> bool {
   let vt = fstate[FS + 14u];
   if (vt < 1u) { return fail(1u, s, e); }
-  let an = val[val_base() + vt - 1u];
-  let nb = node_base() + an * 5u;
   fstate[FS + 14u] = vt - 1u;
+  if ((g & 0x80000000u) != 0u) {
+    return push_node(TY_U32, 6u, g & 0x7fffffffu, 0u, 0u);
+  }
   return push_node(dsig[g * 8u + 2u], 3u, g, 0u, 0u);
 }
 
@@ -1258,7 +1459,7 @@ fn resume_stmt() -> bool {
       let want_ty = fstate[FS + 22u];
       if (ty != want_ty) { return fail(2u, tstart(itok), tend(itok)); }
       let idx = add_local(name_tok, want_ty, 0u, 0u);
-      if (idx == SENT) { return fail(1u, tstart(itok), tstart(itok)); }
+      if (idx == SENT) { return fail(7u, tstart(itok), tstart(itok)); }
       emit(0x21u, idx);
       if (!stmt_end(pos)) { return fail(1u, tstart(pos), tstart(pos)); }
     } else if (pending == 2u) {
@@ -1310,7 +1511,7 @@ fn resume_stmt() -> bool {
       // Activate the loop variable now that both bounds have been evaluated.
       locals[local_base() + li * 5u + 1u] = 0u;
       let tidx = alloc_temp();
-      if (tidx == SENT) { return fail(1u, tstart(ftok), tstart(ftok)); }
+      if (tidx == SENT) { return fail(7u, tstart(ftok), tstart(ftok)); }
       emit(0x21u, tidx);
       emit(0x02u, 0x40u);
       emit(0x03u, 0x40u);
@@ -1537,8 +1738,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     res[r + 1u] = decl[d + 3u];
     res[r + 2u] = 0u;
     res[r + 3u] = 0u;
-    res[r + 4u] = f * 4096u;
-    res[r + 5u] = f * 128u;
+    res[r + 4u] = ebase[EB + 6u];
+    res[r + 5u] = ebase[EB + 4u];
     res[r + 6u] = 0u;
     res[r + 7u] = 0u;
     res[r + 13u] = 0u;
@@ -1546,7 +1747,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     res[r + 15u] = 0u;
     for (var q = 0u; q < 24u; q += 1u) { fstate[FS + q] = 0u; }
     ebase[EB + 0u] = 0u; ebase[EB + 1u] = 0u; ebase[EB + 2u] = 0u;
-    ebase[EB + 3u] = 0u;
+    ebase[EB + 3u] = 0u; ebase[EB + 8u] = 0u;
     if (decl[d + 4u] != 0u) {
       res[r + 6u] = 1u;
       res[r + 13u] = decl[d + 4u];
@@ -1578,7 +1779,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let l = add_local(pt, TY_U32, 1u, 1u);
         if (b == SENT || l == SENT) { ok = fail(1u, tok_start[pt], tok_end[pt]); break; }
       } else {
-        if (add_local(pt, pty, 1u, 0u) == SENT) { ok = fail(1u, tok_start[pt], tok_end[pt]); break; }
+        if (add_local(pt, pty, 1u, 0u) == SENT) { ok = fail(7u, tok_start[pt], tok_end[pt]); break; }
       }
     }
     if (ok) { ok = push_frame(1u, bs); }
@@ -1680,7 +1881,7 @@ const MAX_FUNCTIONS: u32 = 2048u;
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let w = gid.x;
-  let total = gmeta[1] * 128u;
+  let total = gmeta[5];
   if (w >= total) { return; }
   let tok = calls[w * 3u + 0u];
   if (tok == 0u) { return; }
@@ -1725,9 +1926,9 @@ def _null_buf(engine, nbytes: int, label: str):
     return engine._upload(bytes(n), label)
 
 
-def _diag(code_num: int, start: int, end: int) -> dict:
+def _diag(code_num: int, start: int, end: int, args: list[str] | None = None) -> dict:
     return {"code": _DIAG_CODES.get(int(code_num), f"E{int(code_num):04d}"),
-            "severity": "error", "start": int(start), "end": int(end), "args": []}
+            "severity": "error", "start": int(start), "end": int(end), "args": list(args) if args else []}
 
 
 def _sort_diags(diags: list[dict]) -> list[dict]:
@@ -1735,7 +1936,16 @@ def _sort_diags(diags: list[dict]) -> list[dict]:
     return diags
 
 
-def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list | None = None) -> dict:
+def program_ir_engine(
+    engine,
+    source: str,
+    *,
+    profile: bool = False,
+    trace: list | None = None,
+    max_locals_override: int | None = None,
+    max_out_override: int | None = None,
+    max_calls_override: int | None = None,
+) -> dict:
     """GPU program IR frontend on an existing Engine (see ``program_ir``)."""
     t_start = time.perf_counter_ns() if profile else 0
     timings: dict[str, float] = {}
@@ -1815,21 +2025,73 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     ptok_buf = _null_buf(engine, T * 4, "pir_ptok")
     bounds_buf = _null_buf(engine, F * _BOUND_FIELDS * 4, "pir_bounds")
     nw = _ROW_WORDS
+    gmeta_buf = engine._upload(np.array([T, F, L, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_meta")
+    cm_buf = engine._upload(np.array([0, F, 0, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_cm")
+    common = [src_buf, p1["tok_kind"], p1["tok_start"], p1["tok_end"], engine._ops_buf, engine._types_buf, gmeta_buf]
+
+    # Draft 15 M3: GPU per-function capacity estimation -> exclusive prefix sums
+    # so storage buffers scale with each function's actual requirement rather
+    # than allocating a flat giant region per function.
+    cap_counts_buf = _null_buf(engine, F * 4 * 4, "pir_cap_counts")
+    enc_cap = engine.device.create_command_encoder(label="program_ir_cap")
+    cp_cap = enc_cap.begin_compute_pass(label="program_ir_cap")
+    engine._encode(cp_cap, "pir_cap", _WGSL_CAP, ["ro"] * 9 + ["rw"],
+                   common + [f_start_buf, f_end_buf, cap_counts_buf], F)
+    cp_cap.end()
+    engine.device.queue.submit([enc_cap.finish()])
+    base["dispatches"] += 1
+    cap_counts = np.frombuffer(engine._read(cap_counts_buf, 0, F * 4 * 4), dtype=U32).reshape(F, 4)
+
+    local_caps = [int(cap_counts[f, 0]) for f in range(F)]
+    out_caps = [int(cap_counts[f, 1]) for f in range(F)]
+    call_caps = [int(cap_counts[f, 2]) for f in range(F)]
+    frame_caps = [int(cap_counts[f, 3]) for f in range(F)]
+    if max_locals_override is not None:
+        local_caps = [max(1, int(max_locals_override)) for _ in range(F)]
+    if max_out_override is not None:
+        out_caps = [max(1, int(max_out_override)) for _ in range(F)]
+    if max_calls_override is not None:
+        call_caps = [max(1, int(max_calls_override)) for _ in range(F)]
+
+    local_bases: list[int] = []
+    out_bases: list[int] = []
+    call_bases: list[int] = []
+    frame_bases: list[int] = []
+    lb_acc = ob_acc = cb_acc = fb_acc = 0
+    for f in range(F):
+        local_bases.append(lb_acc)
+        lb_acc += local_caps[f]
+        out_bases.append(ob_acc)
+        ob_acc += out_caps[f]
+        call_bases.append(cb_acc)
+        cb_acc += call_caps[f]
+        frame_bases.append(fb_acc)
+        fb_acc += frame_caps[f]
+    total_local_cap = max(1, lb_acc)
+    cap = max(1, ob_acc)
+    total_call_cap = max(1, cb_acc)
+    total_frame_cap = max(1, fb_acc)
+
+    # Update gmeta[5] = total_call_cap for _WGSL_FIXUP
+    engine.device.queue.write_buffer(
+        gmeta_buf, 0, np.array([T, F, L, 0, nw, total_call_cap, 0, 0], dtype=U32).tobytes()
+    )
+    call_meta_arr = np.zeros((F, 2), dtype=U32)
+    for f in range(F):
+        call_meta_arr[f, 0] = call_bases[f]
+        call_meta_arr[f, 1] = call_caps[f]
+    call_meta_buf = engine._upload(call_meta_arr.tobytes(), "pir_call_meta")
+
     edges_buf = _null_buf(engine, MAX_FUNCTIONS * MAX_FUNCTIONS * 4, "pir_edges")
-    calls_buf = _null_buf(engine, F * 128 * _CALL_FIELDS * 4, "pir_calls")
+    calls_buf = _null_buf(engine, total_call_cap * _CALL_FIELDS * 4, "pir_calls")
     gresult_buf = _null_buf(engine, F * 8 * 4, "pir_gresult")
     cyc_buf = _null_buf(engine, F * 4, "pir_cyc")
     clo_a = clo_b = None
     _CLOSURE_FINAL = [None]
 
-    # Each function owns a fixed instruction region of 4096 pairs; regions
-    # never overlap. gmeta[4] is the closure row width, not an instruction base.
-    cap = F * 4096
     plan_buf = _null_buf(engine, cap * 2 * 4, "pir_plan")
     res_buf = _null_buf(engine, F * _RES_FIELDS * 4, "pir_res")
     fdiags_buf = _null_buf(engine, F * 4 * 4, "pir_fdiags")
-    gmeta_buf = engine._upload(np.array([T, F, L, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_meta")
-    cm_buf = engine._upload(np.array([0, F, 0, 0, nw, 0, 0, 0], dtype=U32).tobytes(), "pir_cm")
 
     def run_closure(cp, n_steps: int = 12) -> None:
         # fresh ping-pong buffers per closure pass (no aliasing inside a dispatch)
@@ -1854,13 +2116,35 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
 
     # ---- split frontend state buffers --------------------------------------
     fstate_buf = _null_buf(engine, F * 24 * 4, "pir_fstate")
-    locals_buf = _null_buf(engine, F * 128 * 5 * 4, "pir_locals")
-    frames_buf = _null_buf(engine, F * 64 * 9 * 4, "pir_frames")
+    locals_buf = _null_buf(engine, total_local_cap * 5 * 4, "pir_locals")
+    frames_buf = _null_buf(engine, total_frame_cap * 9 * 4, "pir_frames")
     nodes_buf = _null_buf(engine, F * 256 * 5 * 4, "pir_nodes")
     val_buf = _null_buf(engine, F * 256 * 4, "pir_val")
     ef_buf = _null_buf(engine, F * 128 * 4, "pir_ef")
     cframes_buf = _null_buf(engine, F * 32 * 6 * 4, "pir_cframes")
-    ebase_buf = _null_buf(engine, F * 12 * 4, "pir_ebase")
+    ebase_init = np.zeros((F, 12), dtype=U32)
+    for f in range(F):
+        ebase_init[f, 4] = local_bases[f]
+        ebase_init[f, 5] = local_caps[f]
+        ebase_init[f, 6] = out_bases[f]
+        ebase_init[f, 7] = out_caps[f]
+        ebase_init[f, 9] = frame_bases[f]
+        ebase_init[f, 10] = frame_caps[f]
+    ebase_buf = engine._upload(ebase_init.tobytes(), "pir_ebase")
+    base["capacity"] = {
+        "total_local_slots": total_local_cap,
+        "max_local_cap": max(local_caps) if local_caps else 0,
+        "total_instruction_slots": cap,
+        "max_instruction_cap": max(out_caps) if out_caps else 0,
+        "total_call_slots": total_call_cap,
+        "max_call_cap": max(call_caps) if call_caps else 0,
+        "locals_bytes": total_local_cap * 5 * 4,
+        "plan_bytes": cap * 2 * 4,
+        "calls_bytes": total_call_cap * _CALL_FIELDS * 4,
+        "total_frame_slots": total_frame_cap,
+        "max_frame_cap": max(frame_caps) if frame_caps else 0,
+        "frames_bytes": total_frame_cap * 9 * 4,
+    }
     active_buf = engine._upload(np.zeros(F, dtype=U32).tobytes(), "pir_active")
     active_now = [active_buf]
     front_acc = ["ro"] * 10 + ["rw"] * 10 + ["ro", "ro", "ro"]
@@ -1892,17 +2176,19 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     # ---- dispatch: declarations, call graph, closure, init, host-driven loop
     enc = engine.device.create_command_encoder(label="program_ir")
     cp = enc.begin_compute_pass(label="program_ir")
-    common = [src_buf, p1["tok_kind"], p1["tok_start"], p1["tok_end"], engine._ops_buf, engine._types_buf, gmeta_buf]
     engine._encode(cp, "pir_ptok", _WGSL_PTOK, ["ro"] * 7 + ["rw"], common + [ptok_buf], T)
     engine._encode(cp, "pir_decl", _WGSL_DECL, ["ro"] * 9 + ["rw"] * 4,
                    common + [f_start_buf, f_end_buf, decl_buf, params_buf, bounds_buf, dsig_buf], F)
+    call_info_buf = _null_buf(engine, T * 4 * 4, "pir_call_info")
     engine._encode(cp, "pir_dup", _WGSL_DUP, ["ro"] * 7 + ["rw"], common + [decl_buf], F)
-    engine._encode(cp, "pir_graph", _WGSL_GRAPH, ["ro"] * 9 + ["rw"] * 3,
-                   common + [decl_buf, bounds_buf, edges_buf, calls_buf, gresult_buf], F)
+    engine._encode(cp, "pir_call_scan", _WGSL_CALL_SCAN, ["ro"] * 10 + ["rw"],
+                   common + [f_start_buf, decl_buf, bounds_buf, call_info_buf], T)
+    engine._encode(cp, "pir_graph", _WGSL_GRAPH, ["ro"] * 9 + ["rw"] * 3 + ["ro", "ro"],
+                   common + [decl_buf, bounds_buf, edges_buf, calls_buf, gresult_buf, call_meta_buf, call_info_buf], F)
     run_closure(cp, 12)
     cp.end()
     engine.device.queue.submit([enc.finish()])
-    base["dispatches"] += 1 + 1 + 1 + 1 + 14
+    base["dispatches"] += 1 + 1 + 1 + 1 + 1 + 14
 
     # frontend kernel kind 0: initialise per-function state (frames, params)
     run_front_kind(0, [1] * F)
@@ -1962,8 +2248,8 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
         if int(res_now[f, 6]) == _STATE_OK and int(fs_now[f, 21]) != 1:
             raise RuntimeError(f"program_ir: function {f} incomplete after dispatch loop")
     for f in range(F):
-        if int(res_arr[f, 3]) > _MAX_OUT:
-            raise RuntimeError(f"program_ir: function {f} instruction count exceeds fixed region")
+        if int(res_arr[f, 3]) > out_caps[f]:
+            raise RuntimeError(f"program_ir: function {f} instruction count exceeds allocated region ({res_arr[f, 3]} > {out_caps[f]})")
     counts = [int(res_arr[f, 3]) for f in range(F) if int(res_arr[f, 6]) == _STATE_OK]
     need = sum(counts)
     base["instruction_capacity"] = cap
@@ -1976,7 +2262,7 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     enc = engine.device.create_command_encoder(label="program_ir_fixup")
     cp = enc.begin_compute_pass(label="program_ir_fixup")
     engine._encode(cp, "pir_fixup", _WGSL_FIXUP, ["ro", "rw", "ro"],
-                   [calls_buf, edges_buf, gmeta_buf], F * 128)
+                   [calls_buf, edges_buf, gmeta_buf], total_call_cap)
     run_closure(cp, 12)
     cp.end()
     engine.device.queue.submit([enc.finish()])
@@ -1985,13 +2271,14 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     # ---- readback and JSON shaping -----------------------------------------
     decl_arr = np.frombuffer(engine._read(decl_buf, 0, F * _DECL_FIELDS * 4), dtype=U32).reshape(F, _DECL_FIELDS)
     params_arr = np.frombuffer(engine._read(params_buf, 0, MAX_FUNCTIONS * MAX_PARAMS * 4), dtype=U32).reshape(MAX_FUNCTIONS, MAX_PARAMS)
-    calls_arr = np.frombuffer(engine._read(calls_buf, 0, F * 128 * _CALL_FIELDS * 4), dtype=U32).reshape(F, 128, _CALL_FIELDS)
+    calls_arr = np.frombuffer(engine._read(calls_buf, 0, total_call_cap * _CALL_FIELDS * 4), dtype=U32).reshape(total_call_cap, _CALL_FIELDS)
+    ebase_arr = np.frombuffer(engine._read(ebase_buf, 0, F * 12 * 4), dtype=U32).reshape(F, 12)
     dsig_arr = np.frombuffer(engine._read(dsig_buf, 0, F * 8 * 4), dtype=U32).reshape(F, 8)
     gres_arr = np.frombuffer(engine._read(gresult_buf, 0, F * 8 * 4), dtype=U32).reshape(F, 8)
     cyc_arr = np.frombuffer(engine._read(cyc_buf, 0, F * 4), dtype=U32)
     # final closure rows (after the second closure pass) for cycle reporting
     clo_rows = np.frombuffer(engine._read(_CLOSURE_FINAL[0], 0, F * nw * 4), dtype=U32).reshape(F, nw)
-    plan_arr = np.frombuffer(engine._read(plan_buf, 0, F * 4096 * 2 * 4), dtype=U32).reshape(-1, 2)
+    plan_arr = np.frombuffer(engine._read(plan_buf, 0, cap * 2 * 4), dtype=U32).reshape(-1, 2)
     diagnostics: list[dict] = []
     # 1. declaration diagnostics (syntax, reserved name, name length)
     for f in range(F):
@@ -2003,21 +2290,18 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     # 3. call-graph diagnostics: undefined callee, arity, recursion
     for f in range(F):
         gcode, gs, ge = int(gres_arr[f, 0]), int(gres_arr[f, 1]), int(gres_arr[f, 2])
-        if gcode == 3 or gcode == 2 or gcode == 7:
+        if gcode == 3 or gcode == 2:
             diagnostics.append(_diag(gcode, gs, ge))
+        elif gcode == 7:
+            diagnostics.append(_diag(gcode, gs, ge, ["calls"]))
         if int(cyc_arr[f]) != 0:
-            # report the first call site in declaration order whose callee is
-            # on a cycle reaching back to f (i.e. the first call in f to a
-            # function that can reach f); the GPU closure decides reachability.
             first_tok = -1
-            for k in range(32):
-                tok = int(calls_arr[f, k, 0])
-                to = int(calls_arr[f, k, 2])
+            cbase, ccap = call_bases[f], call_caps[f]
+            for k in range(ccap):
+                tok = int(calls_arr[cbase + k, 0])
+                to = int(calls_arr[cbase + k, 2])
                 if tok == 0 or to == 0xFFFFFFFF:
                     continue
-                # to is on a cycle that returns to f iff to can reach f and f
-                # can reach to (both rows of the closure are checked on GPU
-                # data, read back through the closure result buffer).
                 if _closure_reaches(clo_rows, F, nw, to, f) and _closure_reaches(clo_rows, F, nw, f, to):
                     first_tok = tok
                     break
@@ -2029,7 +2313,10 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
     for f in range(F):
         row = res_arr[f]
         if int(row[6]) != _STATE_OK:
-            diagnostics.append(_diag(int(row[13]), int(row[14]), int(row[15])))
+            code_num = int(row[13])
+            cause_id = int(ebase_arr[f, 8])
+            cargs = [_CAP_CAUSES[cause_id]] if (code_num == 7 and cause_id in _CAP_CAUSES) else None
+            diagnostics.append(_diag(code_num, int(row[14]), int(row[15]), cargs))
 
     _sort_diags(diagnostics)
     base["diagnostics"] = diagnostics
@@ -2071,9 +2358,10 @@ def program_ir_engine(engine, source: str, *, profile: bool = False, trace: list
         assert len(phys_types) == pcount, (f, phys_types, pcount)
         instrs = [{"op": int(plan_arr[ibase + k, 0]), "imm": int(plan_arr[ibase + k, 1])} for k in range(icount)]
         calls = []
-        for k in range(128):
-            to = int(calls_arr[f, k, 2])
-            if int(calls_arr[f, k, 0]) == 0:
+        cbase, ccap = call_bases[f], call_caps[f]
+        for k in range(ccap):
+            to = int(calls_arr[cbase + k, 2])
+            if int(calls_arr[cbase + k, 0]) == 0:
                 break
             if to != 0xFFFFFFFF:
                 calls.append(to)
