@@ -741,21 +741,104 @@ def group_browser() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# GPU helper
+# GPU helper & strict exception classification
 # ---------------------------------------------------------------------------
 _SHARED_CTX: dict[bool, Any] = {}
+_OPTIONAL_GPU_DEPS = frozenset({"wgpu", "numpy"})
+
+
+class _GpuInitFailure(RuntimeError):
+    """Internal sentinel carrying a classified FAIL diagnostic from GPU init."""
+
+    def __init__(self, diag: dict[str, Any]) -> None:
+        super().__init__(diag.get("cause", "GPU initialization failed"))
+        self.diag = diag
+
+
+def _is_optional_gpu_dep_import_error(exc: BaseException) -> bool:
+    if not isinstance(exc, ImportError):
+        return False
+    mod_name = getattr(exc, "name", None)
+    if not mod_name or not isinstance(mod_name, str):
+        return False
+    return mod_name.split(".")[0] in _OPTIONAL_GPU_DEPS
+
+
+def _classify_gpu_exception(
+    exc: BaseException,
+    *,
+    stage: str,
+    retry_history: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Classify a GPU-related exception into UNAVAILABLE vs FAIL with stage & cause.
+
+    Only expected optional dependency absence (wgpu/numpy), no adapter found
+    (GPUUnavailableError), or software adapter when --require-hardware is set
+    (GPUHardwareRequiredError) classify as UNAVAILABLE.
+    All other exceptions (TypeError, AttributeError, unexpected RuntimeError,
+    internal ImportError, GPUDeviceLostError, GPULimitError, etc.) classify as FAIL.
+    """
+    from gpu.compiler.context import GPUHardwareRequiredError, GPUUnavailableError
+
+    exc_type_name = type(exc).__name__
+    is_unavailable = (
+        _is_optional_gpu_dep_import_error(exc)
+        or isinstance(exc, (GPUUnavailableError, GPUHardwareRequiredError))
+        or exc_type_name in ("GPUUnavailableError", "GPUHardwareRequiredError")
+    )
+    status = "UNAVAILABLE" if is_unavailable else "FAIL"
+    diag: dict[str, Any] = {
+        "status": status,
+        "stage": stage,
+        "exception_type": exc_type_name,
+        "cause": f"{exc_type_name}: {exc}",
+        "retry_history": list(retry_history or []),
+    }
+    if status == "UNAVAILABLE":
+        diag["reason"] = diag["cause"]
+    else:
+        diag["error"] = diag["cause"]
+    return diag
+
+
+def open_gpu_context_classified(
+    require_hardware: bool = False,
+    *,
+    fresh: bool = False,
+) -> tuple[Any | None, dict[str, Any] | None]:
+    """Open a GpuContext and return (ctx, None) or (None, classified_diag)."""
+    if not fresh and require_hardware in _SHARED_CTX:
+        ctx = _SHARED_CTX[require_hardware]
+        try:
+            ctx.ensure_alive()
+            return ctx, None
+        except Exception as exc:
+            _SHARED_CTX.pop(require_hardware, None)
+            return None, _classify_gpu_exception(exc, stage="context_reuse")
+
+    try:
+        from gpu.compiler.context import GpuContext
+    except Exception as exc:
+        return None, _classify_gpu_exception(exc, stage="import_gpu_context")
+
+    try:
+        ctx = GpuContext(require_hardware=require_hardware)
+    except Exception as exc:
+        return None, _classify_gpu_exception(exc, stage="open_gpu_context")
+
+    if not fresh:
+        _SHARED_CTX[require_hardware] = ctx
+    return ctx, None
 
 
 def _try_open_gpu_context(require_hardware: bool = False):
-    if require_hardware in _SHARED_CTX:
-        return _SHARED_CTX[require_hardware], None
-    try:
-        from gpu.compiler.context import GpuContext
-        ctx = GpuContext(require_hardware=require_hardware)
-        _SHARED_CTX[require_hardware] = ctx
+    ctx, diag = open_gpu_context_classified(require_hardware=require_hardware, fresh=False)
+    if ctx is not None:
         return ctx, None
-    except Exception as exc:
-        return None, f"{type(exc).__name__}: {exc}"
+    assert diag is not None
+    if diag["status"] == "UNAVAILABLE":
+        return None, diag["cause"]
+    raise _GpuInitFailure(diag)
 
 
 def _gpu_compile(src: str, ctx):
@@ -945,24 +1028,104 @@ def group_fixedpoint(baseline: Path, require_hardware: bool = False) -> dict[str
     }
 
 
-def group_benchmark(require_hardware: bool = False) -> dict[str, Any]:
-    ctx, err = _try_open_gpu_context(require_hardware)
-    if ctx is None:
-        return {"group": "benchmark", "status": "UNAVAILABLE", "reason": err}
-    src = (ROOT / "language" / "v1.fool").read_text(encoding="utf-8")
-    r1 = _gpu_compile(src, ctx)
-    r2 = _gpu_compile(src, ctx)
-    same_bytes = r1["module"] == r2["module"]
-    cached = r2["counters"].get("pipeline_creations", 0) == 0
-    ok = same_bytes and _wasm_validate(r1["module"])[0]
+def _is_int_counter(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def evaluate_benchmark_runs(
+    r1: dict[str, Any],
+    r2: dict[str, Any],
+    *,
+    wasm_validate_fn: Any = None,
+) -> dict[str, Any]:
+    """Evaluate two consecutive compilations on a fresh GpuContext for cache correctness.
+
+    Requirements:
+    - Real counters must be present on both runs (missing counter -> FAIL, never 0).
+    - First compile must create at least one pipeline (pipeline_creations > 0).
+    - Second compile must reuse cached pipelines (pipeline_creations == 0; and
+      pipeline_cache_hits > 0 if reported).
+    - Output Wasm bytes must be identical and pass wasm-validate.
+    - Timing (warm_ms vs cold_ms) is reported for observability only, NEVER a pass/fail gate.
+    """
+    validate_fn = wasm_validate_fn if wasm_validate_fn is not None else _wasm_validate
+    c1 = r1.get("counters")
+    c2 = r2.get("counters")
+    counters_present = (
+        isinstance(c1, dict)
+        and isinstance(c2, dict)
+        and "pipeline_creations" in c1
+        and "pipeline_creations" in c2
+        and _is_int_counter(c1["pipeline_creations"])
+        and _is_int_counter(c2["pipeline_creations"])
+    )
+    first_creations: int | None = c1["pipeline_creations"] if counters_present else None
+    second_creations: int | None = c2["pipeline_creations"] if counters_present else None
+    second_cache_hits: int | None = None
+    if counters_present and "pipeline_cache_hits" in c2:
+        if _is_int_counter(c2["pipeline_cache_hits"]):
+            second_cache_hits = c2["pipeline_cache_hits"]
+        else:
+            counters_present = False
+
+    first_created = bool(counters_present and first_creations is not None and first_creations > 0)
+    second_reused = bool(counters_present and second_creations == 0)
+    if second_cache_hits is not None:
+        second_reused = second_reused and second_cache_hits > 0
+    cached = first_created and second_reused
+
+    m1 = r1.get("module")
+    m2 = r2.get("module")
+    same_bytes = (
+        isinstance(m1, (bytes, bytearray))
+        and isinstance(m2, (bytes, bytearray))
+        and len(m1) > 0
+        and bytes(m1) == bytes(m2)
+    )
+    v_ok, v_msg = validate_fn(bytes(m1)) if same_bytes else (False, "missing or mismatched module bytes")
+    ok = counters_present and cached and same_bytes and v_ok
+
+    ev1 = r1.get("evidence") if isinstance(r1.get("evidence"), dict) else {}
+    ev2 = r2.get("evidence") if isinstance(r2.get("evidence"), dict) else {}
+    t1 = ev1.get("timings") if isinstance(ev1.get("timings"), dict) else {}
+    t2 = ev2.get("timings") if isinstance(ev2.get("timings"), dict) else {}
+
     return {
         "group": "benchmark",
         "status": "PASS" if ok else "FAIL",
-        "executionMode": r1["evidence"]["executionMode"],
-        "cold_ms": r1["evidence"]["timings"].get("total"),
-        "warm_ms": r2["evidence"]["timings"].get("total"),
+        "executionMode": ev1.get("executionMode", "unknown"),
+        "cold_ms": t1.get("total"),
+        "warm_ms": t2.get("total"),
         "byte_identical": same_bytes,
+        "wasm_validate": v_ok,
+        "wasm_validate_msg": v_msg,
+        "counters_present": counters_present,
+        "first_pipeline_creations": first_creations,
+        "second_pipeline_creations": second_creations,
+        "second_pipeline_cache_hits": second_cache_hits,
+        "cached": cached,
     }
+
+
+def group_benchmark(require_hardware: bool = False) -> dict[str, Any]:
+    ctx, diag = open_gpu_context_classified(require_hardware=require_hardware, fresh=True)
+    if ctx is None:
+        assert diag is not None
+        return {"group": "benchmark", **diag}
+    try:
+        src = (ROOT / "language" / "v1.fool").read_text(encoding="utf-8")
+        r1 = _gpu_compile(src, ctx)
+        r2 = _gpu_compile(src, ctx)
+    except Exception as exc:
+        return {"group": "benchmark", **_classify_gpu_exception(exc, stage="benchmark_compile")}
+    finally:
+        destroy_fn = getattr(ctx, "destroy", None)
+        if callable(destroy_fn):
+            try:
+                destroy_fn()
+            except Exception:
+                pass
+    return evaluate_benchmark_runs(r1, r2)
 
 
 # ---------------------------------------------------------------------------
@@ -1008,46 +1171,51 @@ def main(argv: list[str] | None = None) -> int:
     results: list[dict[str, Any]] = []
     for g in groups:
         t0 = time.monotonic()
-        if g == "model":
-            res = group_model()
-        elif g == "qa-negative":
-            res = group_qa_negative(baseline)
-        elif g == "mutation":
-            res = group_mutation(baseline)
-        elif g == "struct":
-            res = group_struct(baseline)
-        elif g == "replay":
-            res = group_replay(baseline)
-        elif g == "equivalence":
-            res = group_equivalence(baseline)
-        elif g == "differential":
-            res = group_differential(baseline)
-        elif g == "browser":
-            res = group_browser()
-        elif g == "capacity":
-            res = group_capacity(args.require_hardware)
-        elif g == "memory":
-            res = group_memory(args.require_hardware)
-        elif g == "gpu":
-            res = group_gpu(args.require_hardware)
-        elif g == "bootstrap":
-            res = group_bootstrap(baseline, args.require_hardware)
-        elif g == "fixedpoint":
-            res = group_fixedpoint(baseline, args.require_hardware)
-        elif g == "benchmark":
-            res = group_benchmark(args.require_hardware)
-        elif g == "lean":
-            res = group_lean()
-        else:
-            res = {"group": g, "status": "FAIL", "error": f"unknown group {g}"}
+        try:
+            if g == "model":
+                res = group_model()
+            elif g == "qa-negative":
+                res = group_qa_negative(baseline)
+            elif g == "mutation":
+                res = group_mutation(baseline)
+            elif g == "struct":
+                res = group_struct(baseline)
+            elif g == "replay":
+                res = group_replay(baseline)
+            elif g == "equivalence":
+                res = group_equivalence(baseline)
+            elif g == "differential":
+                res = group_differential(baseline)
+            elif g == "browser":
+                res = group_browser()
+            elif g == "capacity":
+                res = group_capacity(args.require_hardware)
+            elif g == "memory":
+                res = group_memory(args.require_hardware)
+            elif g == "gpu":
+                res = group_gpu(args.require_hardware)
+            elif g == "bootstrap":
+                res = group_bootstrap(baseline, args.require_hardware)
+            elif g == "fixedpoint":
+                res = group_fixedpoint(baseline, args.require_hardware)
+            elif g == "benchmark":
+                res = group_benchmark(args.require_hardware)
+            elif g == "lean":
+                res = group_lean()
+            else:
+                res = {"group": g, "status": "FAIL", "error": f"unknown group {g}"}
+        except _GpuInitFailure as exc:
+            res = {"group": g, **exc.diag}
+        except Exception as exc:
+            res = {"group": g, **_classify_gpu_exception(exc, stage=f"group_{g}")}
         res["seconds"] = round(time.monotonic() - t0, 3)
         results.append(res)
         print(f"[draft16-qa] {g:14s}: {res['status']} ({res['seconds']}s)", flush=True)
 
     summary = {
-        "PASS": sum(1 for r in results if r["status"] == "PASS"),
-        "FAIL": sum(1 for r in results if r["status"] == "FAIL"),
-        "UNAVAILABLE": sum(1 for r in results if r["status"] == "UNAVAILABLE"),
+        "PASS": sum(1 for r in results if r.get("status") == "PASS"),
+        "FAIL": sum(1 for r in results if r.get("status") not in ("PASS", "UNAVAILABLE")),
+        "UNAVAILABLE": sum(1 for r in results if r.get("status") == "UNAVAILABLE"),
     }
     exit_code = 1 if summary["FAIL"] else 77 if summary["UNAVAILABLE"] else 0
     payload = {

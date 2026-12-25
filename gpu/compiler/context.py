@@ -84,6 +84,10 @@ _SOFTWARE_TOKENS = (
 )
 
 
+class GPUUnavailableError(RuntimeError):
+    """Raised when no usable WebGPU adapter/device or optional GPU dependency is available."""
+
+
 class GPUDeviceLostError(RuntimeError):
     """Raised when attempting to compile on a destroyed or lost GpuContext."""
 
@@ -278,27 +282,43 @@ class GpuContext:
         required_limits: dict[str, int] | None = None,
         label: str = "fool-gpu-compiler",
     ) -> None:
-        from .engine import GPUUnavailableError
-
         self.context_id = uuid.uuid4().hex[:12]
         self.require_hardware = bool(require_hardware)
         self._destroyed = False
         self._lost_reason: str | None = None
+        self.init_retry_history: list[dict[str, Any]] = []
 
         if wgpu is None:
-            raise GPUUnavailableError('wgpu is not installed in this Python environment')
-        t0 = time.perf_counter_ns()
+            raise GPUUnavailableError("wgpu is not installed in this Python environment")
+
+        # Use engine.GPUUnavailableError when engine is importable so callers catching
+        # either engine.GPUUnavailableError or context.GPUUnavailableError match.
+        unavail_cls: type[RuntimeError] = GPUUnavailableError
         try:
-            adapter = wgpu.gpu.request_adapter_sync(power_preference=power_preference)
-        except Exception as exc:  # pragma: no cover - environment dependent
-            raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
+            from .engine import GPUUnavailableError as _EngineGPUUnavailableError
+            unavail_cls = _EngineGPUUnavailableError
+        except ImportError as exc:
+            mod_root = (getattr(exc, "name", None) or "").split(".")[0]
+            if mod_root in ("wgpu", "numpy"):
+                raise GPUUnavailableError(f"optional GPU dependency missing: {exc}") from exc
+            raise
+
+        t0 = time.perf_counter_ns()
+        adapter = wgpu.gpu.request_adapter_sync(power_preference=power_preference)
+        self.init_retry_history.append({
+            "stage": "request_adapter",
+            "power_preference": power_preference,
+            "outcome": "found" if adapter is not None else "none",
+        })
+        if adapter is None and power_preference != "low-power":
+            adapter = wgpu.gpu.request_adapter_sync(power_preference="low-power")
+            self.init_retry_history.append({
+                "stage": "request_adapter_retry",
+                "power_preference": "low-power",
+                "outcome": "found" if adapter is not None else "none",
+            })
         if adapter is None:
-            try:
-                adapter = wgpu.gpu.request_adapter_sync(power_preference="low-power")
-            except Exception as exc:  # pragma: no cover
-                raise GPUUnavailableError(f"request_adapter_sync failed: {exc}") from exc
-        if adapter is None:
-            raise GPUUnavailableError("no WebGPU adapter is available")
+            raise unavail_cls("no WebGPU adapter is available")
         t1 = time.perf_counter_ns()
 
         adapter_info = dict(adapter.info)
@@ -356,7 +376,9 @@ class GpuContext:
             "upload_bytes": 0,
             "readback_bytes": 0,
             "pipeline_creations": 0,
+            "pipeline_cache_hits": 0,
             "shader_compilations": 0,
+            "shader_cache_hits": 0,
             "buffer_allocations": 0,
         }
 
@@ -415,8 +437,60 @@ class GpuContext:
     def record_pipeline_creation(self) -> None:
         self._counters["pipeline_creations"] += 1
 
+    def record_pipeline_cache_hit(self) -> None:
+        self._counters["pipeline_cache_hits"] += 1
+
     def record_shader_compilation(self) -> None:
         self._counters["shader_compilations"] += 1
+
+    def record_shader_cache_hit(self) -> None:
+        self._counters["shader_cache_hits"] += 1
+
+    def pipeline_cache_key(self, key: str, code: str, bindings: list[str] | tuple[str, ...]) -> tuple[str, str]:
+        """Compute device-, shader-, and layout-scoped cache keys for a compute pipeline."""
+        code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        device_id = id(self.device)
+        layout_sig = ",".join(str(b) for b in bindings)
+        mod_key = f"{device_id}:{key}:{code_hash}"
+        pipe_key = f"{device_id}:{key}:{code_hash}:{layout_sig}"
+        return pipe_key, mod_key
+
+    def get_or_create_pipeline(
+        self,
+        key: str,
+        code: str,
+        bindings: list[str] | tuple[str, ...],
+        *,
+        create_shader_fn: Any,
+        create_pipeline_fn: Any,
+        enable_cache: bool = True,
+    ) -> tuple[Any, Any]:
+        """Return a cached (pipeline, bgl) or create and record it.
+
+        Cache keys include ``id(self.device)``, full SHA-256 of ``code``, and the
+        exact binding layout signature so different shaders, layouts, or devices
+        never improperly reuse a cached pipeline.
+        """
+        self.ensure_alive()
+        pipe_key, mod_key = self.pipeline_cache_key(key, code, bindings)
+        if enable_cache:
+            cached = self._pipelines.get(pipe_key)
+            if cached is not None:
+                self.record_pipeline_cache_hit()
+                return cached
+        module = self._shader_modules.get(mod_key) if enable_cache else None
+        if module is not None:
+            self.record_shader_cache_hit()
+        else:
+            module = create_shader_fn(code, key)
+            if enable_cache:
+                self._shader_modules[mod_key] = module
+            self.record_shader_compilation()
+        pipeline, bgl = create_pipeline_fn(module, bindings, key)
+        if enable_cache:
+            self._pipelines[pipe_key] = (pipeline, bgl)
+        self.record_pipeline_creation()
+        return pipeline, bgl
 
     def build_evidence(
         self,
