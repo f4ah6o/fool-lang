@@ -26,8 +26,31 @@ import json
 import lzma
 import struct
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
+
+SECTION_NAMES: dict[int, str] = {
+    0: "Custom",
+    1: "Type",
+    2: "Import",
+    3: "Function",
+    4: "Table",
+    5: "Memory",
+    6: "Global",
+    7: "Export",
+    8: "Start",
+    9: "Element",
+    10: "Code",
+    11: "Data",
+    12: "DataCount",
+}
+
+_CONST_OPS = {0x41, 0x42, 0x43, 0x44}
+
+
+def section_name(sid: int) -> str:
+    return SECTION_NAMES.get(sid, f"Unknown({sid})")
 
 # Standard Wasm 1.0 opcodes with explicit operand decoders.
 # Any opcode absent from these sets is classified as UNSUPPORTED (never ignored).
@@ -175,37 +198,60 @@ def parse_wasm_module(data: bytes) -> dict[str, Any]:
                     raise WasmDecodeError("invalid functype tag")
                 p += 1
                 np_, p = _read_uleb(payload, p)
+                if p + np_ > len(payload):
+                    raise WasmDecodeError("truncated functype params")
                 params = tuple(payload[p : p + np_])
                 p += np_
                 nr, p = _read_uleb(payload, p)
+                if p + nr > len(payload):
+                    raise WasmDecodeError("truncated functype results")
                 results = tuple(payload[p : p + nr])
                 p += nr
                 types.append((params, results))
+            if p != len(payload):
+                raise WasmDecodeError("trailing bytes in Type section")
         elif sid == 3:  # Function section
             n, p = _read_uleb(payload, p)
             for _ in range(n):
                 tidx, p = _read_uleb(payload, p)
                 func_type_indices.append(tidx)
+            if p != len(payload):
+                raise WasmDecodeError("trailing bytes in Function section")
         elif sid == 5:  # Memory section
             n, p = _read_uleb(payload, p)
             for _ in range(n):
+                if p >= len(payload):
+                    raise WasmDecodeError("truncated memory limits flags")
                 flags = payload[p]
                 p += 1
+                if flags not in (0, 1):
+                    raise WasmDecodeError(f"invalid memory limits flags: {flags}")
                 mn, p = _read_uleb(payload, p)
                 mx = None
                 if flags == 1:
                     mx, p = _read_uleb(payload, p)
                 memories.append((flags, mn, mx))
+            if p != len(payload):
+                raise WasmDecodeError("trailing bytes in Memory section")
         elif sid == 7:  # Export section
             n, p = _read_uleb(payload, p)
             for _ in range(n):
                 nlen, p = _read_uleb(payload, p)
-                name = payload[p : p + nlen].decode("utf-8")
+                if p + nlen > len(payload):
+                    raise WasmDecodeError("truncated export name")
+                try:
+                    name = payload[p : p + nlen].decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise WasmDecodeError(f"invalid utf-8 export name: {exc}") from exc
                 p += nlen
+                if p >= len(payload):
+                    raise WasmDecodeError("truncated export kind")
                 kind = payload[p]
                 p += 1
                 idx, p = _read_uleb(payload, p)
                 exports.append((name, kind, idx))
+            if p != len(payload):
+                raise WasmDecodeError("trailing bytes in Export section")
         elif sid == 10:  # Code section
             n, p = _read_uleb(payload, p)
             for _ in range(n):
@@ -214,6 +260,8 @@ def parse_wasm_module(data: bytes) -> dict[str, Any]:
                     raise WasmDecodeError("truncated function body")
                 code_bodies.append(payload[p : p + bsz])
                 p += bsz
+            if p != len(payload):
+                raise WasmDecodeError("trailing bytes in Code section")
 
     return {
         "sections": sections,
@@ -332,6 +380,110 @@ def normalize_locals(
     return normalized, mapping
 
 
+def _compare_non_code_sections(
+    sections_a: list[dict[str, Any]],
+    sections_b: list[dict[str, Any]],
+    *,
+    include_custom: bool = True,
+) -> dict[str, Any]:
+    """Compare all non-Code sections (id != 10) for exact order, count, ID, and payload bytes."""
+    nc_a = [s for s in sections_a if s["id"] != 10 and (include_custom or s["id"] != 0)]
+    nc_b = [s for s in sections_b if s["id"] != 10 and (include_custom or s["id"] != 0)]
+
+    ids_a = [s["id"] for s in nc_a]
+    ids_b = [s["id"] for s in nc_b]
+    order_and_count_equal = ids_a == ids_b
+
+    differing: list[dict[str, Any]] = []
+    if order_and_count_equal:
+        for idx, (sa, sb) in enumerate(zip(nc_a, nc_b, strict=True)):
+            if sa["payload"] != sb["payload"]:
+                diff_bytes = (
+                    sum(1 for x, y in zip(sa["payload"], sb["payload"]) if x != y)
+                    + abs(len(sa["payload"]) - len(sb["payload"]))
+                )
+                differing.append(
+                    {
+                        "position": idx,
+                        "id": sa["id"],
+                        "name": section_name(sa["id"]),
+                        "reason": "payload_mismatch",
+                        "bytes_a": sa["size"],
+                        "bytes_b": sb["size"],
+                        "diff_bytes": diff_bytes,
+                    }
+                )
+    else:
+        # Report missing, extra, or reordered non-Code sections explicitly.
+        cnt_a = Counter(ids_a)
+        cnt_b = Counter(ids_b)
+        all_ids = sorted(set(ids_a) | set(ids_b))
+        for sid in all_ids:
+            if cnt_a[sid] > cnt_b[sid]:
+                differing.append(
+                    {
+                        "id": sid,
+                        "name": section_name(sid),
+                        "reason": "missing_in_b",
+                        "count_a": cnt_a[sid],
+                        "count_b": cnt_b[sid],
+                    }
+                )
+            elif cnt_b[sid] > cnt_a[sid]:
+                differing.append(
+                    {
+                        "id": sid,
+                        "name": section_name(sid),
+                        "reason": "extra_in_b",
+                        "count_a": cnt_a[sid],
+                        "count_b": cnt_b[sid],
+                    }
+                )
+        if not differing:
+            # Same multiset of section IDs, but different order.
+            differing.append(
+                {
+                    "id": -1,
+                    "name": "SectionOrder",
+                    "reason": "section_order_mismatch",
+                    "ids_a": ids_a,
+                    "ids_b": ids_b,
+                }
+            )
+        else:
+            # Also check payload mismatches for shared unique sections.
+            map_a = {s["id"]: s for s in nc_a if cnt_a[s["id"]] == 1}
+            map_b = {s["id"]: s for s in nc_b if cnt_b[s["id"]] == 1}
+            for sid in sorted(set(map_a) & set(map_b)):
+                sa, sb = map_a[sid], map_b[sid]
+                if sa["payload"] != sb["payload"]:
+                    diff_bytes = (
+                        sum(1 for x, y in zip(sa["payload"], sb["payload"]) if x != y)
+                        + abs(len(sa["payload"]) - len(sb["payload"]))
+                    )
+                    differing.append(
+                        {
+                            "id": sid,
+                            "name": section_name(sid),
+                            "reason": "payload_mismatch",
+                            "bytes_a": sa["size"],
+                            "bytes_b": sb["size"],
+                            "diff_bytes": diff_bytes,
+                        }
+                    )
+
+    return {
+        "order_and_count_equal": order_and_count_equal,
+        "byte_identical": order_and_count_equal and len(differing) == 0,
+        "section_ids_a": ids_a,
+        "section_ids_b": ids_b,
+        "count_a": len(nc_a),
+        "count_b": len(nc_b),
+        "differing": differing,
+        "differing_names": [d["name"] for d in differing],
+    }
+
+
 def compare_function_bodies(
     body_a: bytes,
     body_b: bytes,
@@ -342,6 +494,7 @@ def compare_function_bodies(
     if param_types_a != param_types_b:
         return {
             "classification": "STRUCTURALLY_DIFFERENT",
+            "diff_kind": "signature_mismatch",
             "reason": f"parameter types differ: {param_types_a} vs {param_types_b}",
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
@@ -350,6 +503,7 @@ def compare_function_bodies(
     if body_a == body_b:
         return {
             "classification": "IDENTICAL",
+            "diff_kind": None,
             "reason": "raw code body bytes identical",
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
@@ -361,6 +515,7 @@ def compare_function_bodies(
     except UnsupportedOpcodeError as exc:
         return {
             "classification": "UNSUPPORTED",
+            "diff_kind": "unsupported_opcode",
             "reason": str(exc),
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
@@ -368,6 +523,7 @@ def compare_function_bodies(
     except WasmDecodeError as exc:
         return {
             "classification": "INVALID",
+            "diff_kind": "decode_error",
             "reason": str(exc),
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
@@ -377,22 +533,45 @@ def compare_function_bodies(
     norm_a, map_a = normalize_locals(param_count, locals_a, instrs_a)
     norm_b, map_b = normalize_locals(param_count, locals_b, instrs_b)
 
+    const_multiset_equal = (
+        Counter((op, imm) for op, imm in instrs_a if op in _CONST_OPS)
+        == Counter((op, imm) for op, imm in instrs_b if op in _CONST_OPS)
+    )
+    opcode_multiset_equal = (
+        Counter(op for op, _ in instrs_a) == Counter(op for op, _ in instrs_b)
+    )
+    non_local_instr_multiset_equal = (
+        Counter((op, imm) for op, imm in instrs_a if op not in _LOCAL_OPS)
+        == Counter((op, imm) for op, imm in instrs_b if op not in _LOCAL_OPS)
+    )
+
     if len(norm_a) != len(norm_b):
         return {
             "classification": "STRUCTURALLY_DIFFERENT",
+            "diff_kind": "instruction_count_mismatch",
             "reason": f"instruction count differs: {len(norm_a)} vs {len(norm_b)}",
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
             "instrs_a": len(norm_a),
             "instrs_b": len(norm_b),
+            "const_multiset_equal": const_multiset_equal,
+            "opcode_multiset_equal": opcode_multiset_equal,
+            "non_local_instr_multiset_equal": non_local_instr_multiset_equal,
         }
 
     for idx, (ia, ib) in enumerate(zip(norm_a, norm_b, strict=True)):
         if ia != ib:
             op_a, imm_a = ia
             op_b, imm_b = ib
+            if not const_multiset_equal:
+                diff_kind = "constant_mismatch"
+            elif not opcode_multiset_equal or not non_local_instr_multiset_equal:
+                diff_kind = "operator_or_immediate_mismatch"
+            else:
+                diff_kind = "instruction_order_or_local_mismatch"
             return {
                 "classification": "STRUCTURALLY_DIFFERENT",
+                "diff_kind": diff_kind,
                 "reason": (
                     f"first divergence at instr {idx}: "
                     f"({_OP_NAMES.get(op_a, hex(op_a))}, {imm_a}) vs "
@@ -403,6 +582,9 @@ def compare_function_bodies(
                 "bytes_b": len(body_b),
                 "instrs_a": len(norm_a),
                 "instrs_b": len(norm_b),
+                "const_multiset_equal": const_multiset_equal,
+                "opcode_multiset_equal": opcode_multiset_equal,
+                "non_local_instr_multiset_equal": non_local_instr_multiset_equal,
             }
 
     # Verify strict bijection between used extra locals of A and B:
@@ -413,14 +595,19 @@ def compare_function_bodies(
     if len(set(a_to_b.values())) != len(a_to_b):
         return {
             "classification": "STRUCTURALLY_DIFFERENT",
+            "diff_kind": "non_injective_local_renaming",
             "reason": "local renaming is not injective",
             "bytes_a": len(body_a),
             "bytes_b": len(body_b),
+            "const_multiset_equal": const_multiset_equal,
+            "opcode_multiset_equal": opcode_multiset_equal,
+            "non_local_instr_multiset_equal": non_local_instr_multiset_equal,
         }
 
     renamed_pairs = {k: v for k, v in a_to_b.items() if k != v}
     return {
         "classification": "LOCAL_RENAMING_EQUIVALENT",
+        "diff_kind": None,
         "reason": f"bijective local renaming ({len(renamed_pairs)} remapped slots, {len(instrs_a)} instrs)",
         "bytes_a": len(body_a),
         "bytes_b": len(body_b),
@@ -432,8 +619,21 @@ def compare_function_bodies(
     }
 
 
-def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
-    """Compare two Wasm modules section-by-section and function-by-function."""
+def compare_wasm_modules(
+    wasm_a: bytes,
+    wasm_b: bytes,
+    *,
+    known_diff_profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compare two Wasm modules section-by-section and function-by-function.
+
+    Non-Code section policy:
+      - `non_code_sections_byte_identical` (and alias `non_code_sections_identical`)
+        checks ALL non-Code sections (including Custom section ID 0) for exact
+        order, count, section ID, and payload byte equality.
+      - `non_code_standard_sections_identical` performs the same check while
+        excluding Custom sections (ID 0), reported separately for transparency.
+    """
     mod_a = parse_wasm_module(wasm_a)
     mod_b = parse_wasm_module(wasm_b)
 
@@ -449,6 +649,7 @@ def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
             section_summary.append(
                 {
                     "id": sa["id"],
+                    "name": section_name(sa["id"]),
                     "bytes_a": sa["size"],
                     "bytes_b": sb["size"],
                     "diff_bytes": diff_bytes,
@@ -456,9 +657,23 @@ def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
                 }
             )
 
+    nc_strict = _compare_non_code_sections(mod_a["sections"], mod_b["sections"], include_custom=True)
+    nc_standard = _compare_non_code_sections(mod_a["sections"], mod_b["sections"], include_custom=False)
+
     func_export_names_a = {idx: name for name, kind, idx in mod_a["exports"] if kind == 0}
     n_funcs_a = len(mod_a["code_bodies"])
     n_funcs_b = len(mod_b["code_bodies"])
+
+    if len(mod_a["func_type_indices"]) != n_funcs_a:
+        raise WasmDecodeError(
+            f"module A Function section count ({len(mod_a['func_type_indices'])}) "
+            f"!= Code section count ({n_funcs_a})"
+        )
+    if len(mod_b["func_type_indices"]) != n_funcs_b:
+        raise WasmDecodeError(
+            f"module B Function section count ({len(mod_b['func_type_indices'])}) "
+            f"!= Code section count ({n_funcs_b})"
+        )
 
     counts = {
         "IDENTICAL": 0,
@@ -470,8 +685,14 @@ def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
     functions: list[dict[str, Any]] = []
     if n_funcs_a == n_funcs_b:
         for i in range(n_funcs_a):
-            ta = mod_a["types"][mod_a["func_type_indices"][i]]
-            tb = mod_b["types"][mod_b["func_type_indices"][i]]
+            tidx_a = mod_a["func_type_indices"][i]
+            tidx_b = mod_b["func_type_indices"][i]
+            if tidx_a >= len(mod_a["types"]):
+                raise WasmDecodeError(f"module A func {i} references out-of-range type {tidx_a}")
+            if tidx_b >= len(mod_b["types"]):
+                raise WasmDecodeError(f"module B func {i} references out-of-range type {tidx_b}")
+            ta = mod_a["types"][tidx_a]
+            tb = mod_b["types"][tidx_b]
             cmp_res = compare_function_bodies(
                 mod_a["code_bodies"][i], mod_b["code_bodies"][i], ta[0], tb[0]
             )
@@ -482,13 +703,74 @@ def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
                     "index": i,
                     "name": func_export_names_a.get(i, f"func_{i}"),
                     "param_count": len(ta[0]),
+                    "result_types_equal": ta[1] == tb[1],
                     **cmp_res,
                 }
             )
 
+    function_diffs = [
+        f for f in functions if f["classification"] != "IDENTICAL"
+    ]
+    constant_mismatches = [
+        f for f in functions if f.get("diff_kind") == "constant_mismatch"
+    ]
+    operator_mismatches = [
+        f for f in functions if f.get("diff_kind") == "operator_or_immediate_mismatch"
+    ]
+    instruction_count_mismatches = [
+        f for f in functions if f.get("diff_kind") == "instruction_count_mismatch"
+    ]
+
     unexplained = [
         f for f in functions if f["classification"] not in ("IDENTICAL", "LOCAL_RENAMING_EQUIVALENT")
     ]
+
+    # Known-diff profile evaluation (distinct from semantic equivalence proof).
+    allowed_diff_kinds = {"instruction_order_or_local_mismatch"}
+    max_structurally_different: int | None = None
+    known_diff_names: set[str] | None = None
+    if known_diff_profile is not None:
+        if "allowed_diff_kinds" in known_diff_profile:
+            allowed_diff_kinds = set(known_diff_profile["allowed_diff_kinds"])
+        if "max_structurally_different" in known_diff_profile:
+            max_structurally_different = int(known_diff_profile["max_structurally_different"])
+        if "known_diff_names" in known_diff_profile and known_diff_profile["known_diff_names"] is not None:
+            known_diff_names = set(known_diff_profile["known_diff_names"])
+
+    unexplained_profile_diffs: list[dict[str, Any]] = []
+    for f in functions:
+        cls = f["classification"]
+        if cls in ("UNSUPPORTED", "INVALID"):
+            unexplained_profile_diffs.append(f)
+        elif cls == "STRUCTURALLY_DIFFERENT":
+            if f.get("diff_kind") not in allowed_diff_kinds:
+                unexplained_profile_diffs.append(f)
+            elif known_diff_names is not None and f["name"] not in known_diff_names:
+                unexplained_profile_diffs.append(f)
+
+    unexplained_diff_increase = (
+        max_structurally_different is not None
+        and counts["STRUCTURALLY_DIFFERENT"] > max_structurally_different
+    )
+
+    structural_comparison_complete = (
+        n_funcs_a == n_funcs_b
+        and counts["UNSUPPORTED"] == 0
+        and counts["INVALID"] == 0
+    )
+    matches_known_diff_profile = (
+        nc_strict["byte_identical"]
+        and structural_comparison_complete
+        and len(unexplained_profile_diffs) == 0
+        and not unexplained_diff_increase
+    )
+    # Semantic equivalence is ONLY proven when all non-Code sections are byte-identical
+    # AND every function is IDENTICAL or LOCAL_RENAMING_EQUIVALENT (0 STRUCTURALLY_DIFFERENT).
+    semantic_equivalence_proven = (
+        nc_strict["byte_identical"]
+        and structural_comparison_complete
+        and counts["STRUCTURALLY_DIFFERENT"] == 0
+    )
 
     return {
         "wasm_a_bytes": len(wasm_a),
@@ -496,23 +778,38 @@ def compare_wasm_modules(wasm_a: bytes, wasm_b: bytes) -> dict[str, Any]:
         "wasm_a_sha256": hashlib.sha256(wasm_a).hexdigest(),
         "wasm_b_sha256": hashlib.sha256(wasm_b).hexdigest(),
         "section_order_equal": sec_ids_a == sec_ids_b,
+        "non_code_section_order_equal": nc_strict["order_and_count_equal"],
+        "non_code_sections_byte_identical": nc_strict["byte_identical"],
+        "non_code_standard_sections_identical": nc_standard["byte_identical"],
+        "non_code_sections_identical": nc_strict["byte_identical"],
+        "differing_non_code_sections": nc_strict["differing"],
+        "differing_non_code_section_names": nc_strict["differing_names"],
         "types_equal": mod_a["types"] == mod_b["types"],
+        "types_count_a": len(mod_a["types"]),
+        "types_count_b": len(mod_b["types"]),
         "func_types_equal": mod_a["func_type_indices"] == mod_b["func_type_indices"],
+        "func_type_indices_count_a": len(mod_a["func_type_indices"]),
+        "func_type_indices_count_b": len(mod_b["func_type_indices"]),
         "memories_equal": mod_a["memories"] == mod_b["memories"],
+        "memories_a": mod_a["memories"],
+        "memories_b": mod_b["memories"],
         "exports_equal": mod_a["exports"] == mod_b["exports"],
+        "exports_count_a": len(mod_a["exports"]),
+        "exports_count_b": len(mod_b["exports"]),
         "sections": section_summary,
         "function_count_a": n_funcs_a,
         "function_count_b": n_funcs_b,
         "counts": counts,
-        "all_explained": (
-            sec_ids_a == sec_ids_b
-            and mod_a["types"] == mod_b["types"]
-            and mod_a["func_type_indices"] == mod_b["func_type_indices"]
-            and mod_a["memories"] == mod_b["memories"]
-            and mod_a["exports"] == mod_b["exports"]
-            and n_funcs_a == n_funcs_b
-            and len(unexplained) == 0
-        ),
+        "structural_comparison_complete": structural_comparison_complete,
+        "matches_known_diff_profile": matches_known_diff_profile,
+        "semantic_equivalence_proven": semantic_equivalence_proven,
+        "unexplained_diff_increase": unexplained_diff_increase,
+        "constant_mismatches": constant_mismatches,
+        "operator_mismatches": operator_mismatches,
+        "instruction_count_mismatches": instruction_count_mismatches,
+        "unexplained_profile_diffs": unexplained_profile_diffs,
+        "function_diffs": function_diffs,
+        "all_explained": semantic_equivalence_proven,
         "unexplained": unexplained,
         "functions": functions,
     }

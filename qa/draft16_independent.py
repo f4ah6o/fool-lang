@@ -604,26 +604,94 @@ def group_replay(baseline: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Group: equivalence (M3: 203-fn G0 vs C1 structural analysis)
 # ---------------------------------------------------------------------------
+_KNOWN_G0_C1_DIFF_PROFILE: dict[str, Any] = {
+    "max_structurally_different": 111,
+    "allowed_diff_kinds": ["instruction_order_or_local_mismatch"],
+}
+
+
 def group_equivalence(baseline: Path) -> dict[str, Any]:
     g0_bytes = _load_saved_g0()
     c1_bytes = (baseline / "stage1" / "stage1.wasm").read_bytes()
-    rep = wasm_equivalence.compare_wasm_modules(g0_bytes, c1_bytes)
+    try:
+        rep = wasm_equivalence.compare_wasm_modules(
+            g0_bytes,
+            c1_bytes,
+            known_diff_profile=_KNOWN_G0_C1_DIFF_PROFILE,
+        )
+    except wasm_equivalence.WasmDecodeError as exc:
+        return {
+            "group": "equivalence",
+            "status": "FAIL",
+            "error": str(exc),
+            "non_code_sections_identical": False,
+            "non_code_sections_byte_identical": False,
+            "non_code_standard_sections_identical": False,
+            "differing_non_code_sections": [],
+            "differing_non_code_section_names": [],
+            "structural_comparison_complete": False,
+            "matches_known_diff_profile": False,
+            "semantic_equivalence_proven": False,
+        }
+
     counts = rep["counts"]
-    unsupported = counts.get("UNSUPPORTED", 0)
-    invalid = counts.get("INVALID", 0)
     total = sum(counts.values())
     ok = (
-        rep["exports_equal"]
+        rep["non_code_sections_byte_identical"]
+        and rep["types_equal"]
+        and rep["func_types_equal"]
+        and rep["memories_equal"]
+        and rep["exports_equal"]
+        and rep["function_count_a"] == 203
+        and rep["function_count_b"] == 203
         and total == 203
-        and unsupported == 0
-        and invalid == 0
+        and rep["structural_comparison_complete"]
+        and rep["matches_known_diff_profile"]
     )
+    function_diffs = [
+        {
+            "index": f["index"],
+            "name": f["name"],
+            "classification": f["classification"],
+            "diff_kind": f.get("diff_kind"),
+            "reason": f["reason"],
+        }
+        for f in rep["function_diffs"]
+    ]
     return {
         "group": "equivalence",
         "status": "PASS" if ok else "FAIL",
-        "non_code_sections_identical": rep["exports_equal"],
+        "non_code_sections_identical": rep["non_code_sections_byte_identical"],
+        "non_code_sections_byte_identical": rep["non_code_sections_byte_identical"],
+        "non_code_standard_sections_identical": rep["non_code_standard_sections_identical"],
+        "non_code_section_order_equal": rep["non_code_section_order_equal"],
+        "differing_non_code_sections": rep["differing_non_code_sections"],
+        "differing_non_code_section_names": rep["differing_non_code_section_names"],
+        "types_equal": rep["types_equal"],
+        "types_count_a": rep["types_count_a"],
+        "types_count_b": rep["types_count_b"],
+        "func_types_equal": rep["func_types_equal"],
+        "func_type_indices_count_a": rep["func_type_indices_count_a"],
+        "func_type_indices_count_b": rep["func_type_indices_count_b"],
+        "memories_equal": rep["memories_equal"],
+        "memories_a": rep["memories_a"],
+        "memories_b": rep["memories_b"],
+        "exports_equal": rep["exports_equal"],
+        "exports_count_a": rep["exports_count_a"],
+        "exports_count_b": rep["exports_count_b"],
+        "function_count_a": rep["function_count_a"],
+        "function_count_b": rep["function_count_b"],
         "total_functions": total,
         "counts": counts,
+        "structural_comparison_complete": rep["structural_comparison_complete"],
+        "matches_known_diff_profile": rep["matches_known_diff_profile"],
+        "semantic_equivalence_proven": rep["semantic_equivalence_proven"],
+        "unexplained_diff_increase": rep["unexplained_diff_increase"],
+        "constant_mismatch_count": len(rep["constant_mismatches"]),
+        "operator_mismatch_count": len(rep["operator_mismatches"]),
+        "instruction_count_mismatch_count": len(rep["instruction_count_mismatches"]),
+        "unexplained_profile_diff_count": len(rep["unexplained_profile_diffs"]),
+        "function_diffs": function_diffs,
     }
 
 
