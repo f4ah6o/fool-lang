@@ -112,13 +112,16 @@ def main(argv=None):
     run('draft14-qa-negative', [*unit, 'bootstrap/tests/test_draft14_qa_negative.py'], base, category='cpu')
     run('draft14-cpu-replay', [PY, 'qa/draft14_independent.py', '--group', 'model', '--group', 'struct', '--group', 'replay', '--json', str(log_dir / 'draft14-cpu-replay.json')], base, report='draft14-cpu-replay.json', category='replay')
     run('draft15-cpu-replay', [PY, 'qa/draft15_independent.py', '--group', 'model', '--group', 'struct', '--group', 'replay', '--group', 'mutation', '--json', str(log_dir / 'draft15-cpu-replay.json')], base, report='draft15-cpu-replay.json', category='replay')
+    run('draft16-cpu-replay', [PY, 'qa/draft16_independent.py', '--group', 'model', '--group', 'qa-negative', '--group', 'mutation', '--group', 'struct', '--group', 'replay', '--group', 'equivalence', '--group', 'differential', '--group', 'browser', '--json', str(log_dir / 'draft16-cpu-replay.json')], base, report='draft16-cpu-replay.json', category='replay')
+    run('draft16-qa-unit', [PY, 'bootstrap/tests/test_draft16_qa.py', '-v'], base, category='cpu')
     # Draft 12–15 live WebGPU QA
     run('draft14-gpu', [PY, 'qa/draft14_independent.py', '--group', 'gpu', '--json', str(log_dir / 'draft14-gpu.json')], (*base, 'adapter'), report='draft14-gpu.json', category='gpu')
     run('draft15-gpu', [PY, 'qa/draft15_independent.py', '--group', 'capacity', '--group', 'memory', '--group', 'gpu', '--group', 'bootstrap', '--group', 'fixedpoint', '--json', str(log_dir / 'draft15-gpu.json')], (*base, 'adapter'), report='draft15-gpu.json', category='gpu')
+    run('draft16-gpu', [PY, 'qa/draft16_independent.py', '--group', 'capacity', '--group', 'memory', '--group', 'gpu', '--group', 'bootstrap', '--group', 'fixedpoint', '--group', 'benchmark', '--json', str(log_dir / 'draft16-gpu.json')], (*base, 'adapter'), report='draft16-gpu.json', category='gpu')
     for pkg, needs, cat in [('frontend', base, 'cpu'), ('tooling', base, 'cpu'), ('gpu.compiler', (*base, 'adapter'), 'gpu')]:
         run(pkg, [PY, '-m', 'unittest', 'discover', '-v', '-s', pkg.replace('.', '/')+'/tests', '-t', '.'], needs, category=cat)
     run('targets', [PY, '-m', 'targets.test_targets'], base, category='cpu')
-    for path in ('Mul32', 'RedAt', 'GeneratedExamples', 'CapacityBounds', 'ReturnPaths'):
+    for path in ('Mul32', 'RedAt', 'GeneratedExamples', 'CapacityBounds', 'ReturnPaths', 'LocalRenaming'):
         run(path, ['lean', 'proofs/'+path+'.lean'], ['lean'], category='lean')
     run('FlatIRRoundTrip', ['bash', '-c', 'tmp=$(mktemp -d); trap \'rm -rf "$tmp"\' EXIT; lean -o "$tmp/GeneratedExamples.olean" proofs/GeneratedExamples.lean && LEAN_PATH="$tmp" lean -o "$tmp/IrSemantics.olean" proofs/IrSemantics.lean && LEAN_PATH="$tmp" lean proofs/FlatIRRoundTrip.lean'], ['lean'], category='lean')
     run('integration', [*unit, 'test_integration.Bootstrap', 'test_integration.Editor'], base, category='cpu')

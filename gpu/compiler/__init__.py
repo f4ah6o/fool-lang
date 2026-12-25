@@ -61,6 +61,16 @@ try:  # pragma: no cover - environment dependent
         wasm_module,
         wasm_plan,
     )
+    from .context import (
+        GPUDeviceLostError,
+        GPUHardwareRequiredError,
+        GPULimitError,
+        GpuCapabilities,
+        GpuCompilationResult,
+        GpuContext,
+        GpuExecutionEvidence,
+        classify_execution_mode,
+    )
     from .program_ir import program_ir, program_ir_engine
     from .program_wasm import (
         encode_program_gpu,
@@ -91,6 +101,18 @@ except Exception as _exc:  # pragma: no cover - only when wgpu/numpy is absent
     program_reference_module = _unavailable  # type: ignore[assignment]
     program_compile = _unavailable  # type: ignore[assignment]
     program_wasm = _unavailable  # type: ignore[assignment]
+    GpuContext = _unavailable  # type: ignore[assignment]
+    GpuCapabilities = _unavailable  # type: ignore[assignment]
+    GpuExecutionEvidence = _unavailable  # type: ignore[assignment]
+    GpuCompilationResult = _unavailable  # type: ignore[assignment]
+    class GPUDeviceLostError(RuntimeError):  # type: ignore[no-redef]
+        pass
+    class GPUHardwareRequiredError(GPUUnavailableError):  # type: ignore[no-redef]
+        pass
+    class GPULimitError(RuntimeError):  # type: ignore[no-redef]
+        pass
+    def classify_execution_mode(adapter_info):  # type: ignore[no-redef]
+        return "unknown"
 else:
     _ENGINE_IMPORT_ERROR = None
 
@@ -117,4 +139,12 @@ __all__ = [
     "reference_module_from_ir",
     "sleb32",
     "uleb32",
+    "GpuContext",
+    "GpuCapabilities",
+    "GpuExecutionEvidence",
+    "GpuCompilationResult",
+    "GPUDeviceLostError",
+    "GPUHardwareRequiredError",
+    "GPULimitError",
+    "classify_execution_mode",
 ]

@@ -152,3 +152,15 @@ GPU エンコーダは **正準の最小 ULEB/SLEB** でモジュールを書く
 
 - **決定**: `gpu/compiler/program_ir.py` の固定容量定数（`_MAX_LOCALS = 128` 等）を一律引き上げではなく、`_WGSL_CAP` + exclusive prefix sum による関数別可変容量 storage buffer へ置き換え、境界超過時は原因を識別できる `E0007` を返す。`ef` 演算子スタックは 24-bit トークン位置 + 8-bit 優先度へ拡張し、コール解析は並列トークン単位 `_WGSL_CALL_SCAN` + フラット `_WGSL_GRAPH` へ分離する。線形メモリプリミティブ（`mload8`, `mload32`, `mstore8`, `mstore32`, `memgrow`）は ADR §13 のプリミティブ優先規則に従って GPU IR および GPU/参照 Wasm エンコーダへ実装する。
 - **根拠**: `bootstrap/module.fool` の 128 超ローカル変数や `bootstrap/driver.fool` の線形メモリ操作を、ソース簡略化や CPU 委譲なしで GPU 経路に収容するため。排他的 prefix-sum の非重複性と境界安全性は `proofs/CapacityBounds.lean` で形式モデル化した。
+
+## 16-01　GPU デバイス所有権と実行証跡 `fool-gpu-evidence/1`（採用）
+
+アダプタ検査とコンパイル実行が別々に `request_adapter_sync` を行うと、報告されたアダプタ情報と実際の計算デバイスが乖離し得る（P1-02）。Draft 16 では `gpu/compiler/context.py` の `GpuContext` がアダプタ・デバイス・上限検査・パイプラインキャッシュ・カウンタを一元所有し、すべてのコンパイル結果に `fool-gpu-evidence/1` 証跡を添付する。`llvmpipe` / `SwiftShader` / `lavapipe` / `WARP` は必ず `webgpu_software` に分類し、`require_hardware=True` では暗黙フォールバックせず `GPUHardwareRequiredError`（QA 終了コード 77）で拒否する。
+
+## 16-02　`G0` vs `C1` 構造差異の誠実分類（採用）
+
+`qa/wasm_equivalence.py` による 203 関数解析で、`G0` と `C1` の 111 関数はローカル変数リネーミング差ではなく命令順序 lowering 差（`for` ヘッダ初期化順序および `arr[idx]` 境界検査の `local.get base` 配置）であることが判明した。機械的な意味保存証明が未整備な段階でこれらを `LOCAL_RENAMING_EQUIVALENT` に丸めず、`STRUCTURALLY_DIFFERENT` として誠実に報告し、意味保存証明は Draft 20 で扱う。
+
+## 16-03　CPU 専用環境での `wgpu` 任意インポート（採用）
+
+`gpu/compiler/context.py` の `ExecutionMode`・`classify_execution_mode`・`validate_evidence_dict` は `wgpu` 未導入の CPU CI 環境からも QA 単体テストで検証される必要があるため、`wgpu` は任意インポートとし、実デバイス生成時（`GpuContext.__init__`）にのみ不在エラーを送出する。

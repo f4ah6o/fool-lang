@@ -146,3 +146,17 @@ Draft 12 の正本は [DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR
 | M1 字句→パーサー入力 (`s,a,b,t`) | [draft14_runner.mjs](../qa/draft14_runner.mjs)、[draft14_independent.py](../qa/draft14_independent.py) | `token_end==0` のみスキップ（`kind==4` 一括削除禁止）、手書き逐バイト golden 8 件・`decimal(check=0/1)` 6 件・非ゼロ base/逆順/`memory.grow`/前後カナリア/連続実行すべて PASS |
 | M2・M3 同一インスタンス実ソース解析 | [draft14_runner.mjs](../qa/draft14_runner.mjs)、[test_draft14_qa.py](../bootstrap/tests/test_draft14_qa.py)、[ci.yml](../.github/workflows/ci.yml) | 全 65 ケース（`v1.fool` 8 宣言、`lexer.fool` 8 宣言、`parser.fool` 51 宣言、3 ファイル連結 67 宣言・未消費 0、構文/エラー行列、seed `20261224` 24 件）で GPU = CPU Stage2 = CPU Stage3 = golden 一致。35 種類の Wasm export を計 187,741 回実行。変異 6/6 KILLED。保存 Wasm 再生 (`replay`) と実 WebGPU 生成 (`gpu`) を分離 |
 | M4 次段コンパイラ (`compiler_source()`) | [DRAFT14-GPU-PARSER-EXEC.md](../docs/DRAFT14-GPU-PARSER-EXEC.md) | `v1+lexer+parser+wasm`（72 関数, 36,040 B）が 13,518 B 単一 Wasm へコンパイル成功。`+module.fool`（116 関数）および全文（203 関数）は byte 46,879 (`module.fool:421` `let f51: u32 = 0`) で `_MAX_LOCALS = 128` 超過 (`E0001`)、`driver.fool` は線形メモリプリミティブ未対応 |
+
+## 草案16で追加した要求と試験
+
+| 要求 | 実装 | 試験・検証結果 |
+|---|---|---|
+| P1-01 独立変異テスト（12 変異＋無効化対照） | [draft16_independent.py](../qa/draft16_independent.py) | `--group mutation` 12/12 KILLED（0 SURVIVED, 0 ERROR） |
+| P1-02 GPU デバイス所有権・証跡・ハードウェア分離 | [context.py](../gpu/compiler/context.py)、[engine.py](../gpu/compiler/engine.py)、[program_wasm.py](../gpu/compiler/program_wasm.py) | [test_gpu_context.py](../gpu/compiler/tests/test_gpu_context.py) 4/4 OK、`--require-hardware` で `llvmpipe` を exit 77 拒否 |
+| P1-03 `module.fool` 116 関数機能実行 | [draft15_runner.mjs](../qa/draft15_runner.mjs) (`--mode module116`) | 9 ケース全件で `G0 == Stage2` 一致 |
+| P1-04 `G1 == C2` 必須判定と負例テスト | [draft15_independent.py](../qa/draft15_independent.py)、[draft16_independent.py](../qa/draft16_independent.py) | `--group qa-negative` 4/4 PASS、[test_draft16_qa.py](../bootstrap/tests/test_draft16_qa.py) 4/4 OK |
+| P1-05 203 関数 `G0` vs `C1` Wasm 構造比較 | [wasm_equivalence.py](../qa/wasm_equivalence.py) | `--group equivalence` PASS（92 IDENTICAL / 0 LOCAL_RENAMING / 111 STRUCTURALLY_DIFFERENT / 0 UNSUPPORTED / 0 INVALID） |
+| M4 構造化差分テスト＋Shrinker | [differential.py](../qa/differential.py) | `smoke` 100 件 0 mismatch（8.812 s）、`standard` 1,000 件 0 mismatch（88.991 s） |
+| M6/M7 性能計測と安全なパイプラインキャッシュ | [draft16_benchmark.py](../qa/draft16_benchmark.py)、[context.py](../gpu/compiler/context.py) | `8_v1` cold 15,306 ms → warm 269 ms（56.9×、バイト一致）、`203_compiler` warm 24,253.6 ms（Frontend 99.5%） |
+| M8 Browser Dawn 8KB 監査 | [browser_smoke.mjs](../qa/browser_smoke.mjs) | 全 3 WGSL ファイルが 8KB 以内（28 B / 0 B / 2,632 B） |
+| M9 Lean 4 ローカル変数リネーミング証明 | [LocalRenaming.lean](../proofs/LocalRenaming.lean) | `sorry` / `admit` / 根拠のない `axiom` ゼロ、CI Lean 4.24 検証対象 |

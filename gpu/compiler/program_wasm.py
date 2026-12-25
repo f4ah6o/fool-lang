@@ -1442,42 +1442,105 @@ def program_reference_module(plan: dict) -> bytes:
 # ===========================================================================
 
 
-def _engine_for(rules: dict) -> Any:
+def _engine_for(rules: dict, *, context: Any = None, require_hardware: bool = False) -> Any:
     from . import engine as engine_module
 
-    return engine_module.get_engine(rules)
+    return engine_module.get_engine(rules, context=context, require_hardware=require_hardware)
 
 
-def _frontend(source: str, rules: dict) -> dict:
+def _frontend(
+    source: str,
+    rules: dict,
+    *,
+    profile: bool = False,
+    context: Any = None,
+    require_hardware: bool = False,
+) -> dict:
     from . import program_ir  # lazy: owned by the Draft 12 frontend
 
-    return program_ir(source, rules)
+    return program_ir(
+        source,
+        rules,
+        profile=profile,
+        context=context,
+        require_hardware=require_hardware,
+    )
 
 
-def program_compile(source: str, rules: dict, *, profile: bool = False) -> dict:
-    """GPU program frontend + GPU encoder: raw source -> full result dict."""
+def program_compile(
+    source: str,
+    rules: dict,
+    *,
+    profile: bool = False,
+    context: Any = None,
+    require_hardware: bool = False,
+) -> dict:
+    """GPU program frontend + GPU encoder: raw source -> GpuCompilationResult (dict subclass)."""
+    from .context import GpuCompilationResult
+
+    eng = _engine_for(rules, context=context, require_hardware=require_hardware)
+    eng.context.reset_counters()
+    raw_src = source if isinstance(source, bytes) else source.encode("utf-8")
+
     t0 = time.perf_counter_ns()
-    plan = _frontend(source, rules)
+    plan = _frontend(
+        source,
+        rules,
+        profile=True,
+        context=eng.context,
+        require_hardware=require_hardware,
+    )
     t1 = time.perf_counter_ns()
     if not isinstance(plan, dict) or plan.get("status", "ok") != "ok":
-        raise ValueError(f"program frontend rejected the source: status={plan.get('status')!r} diagnostics={plan.get('diagnostics')!r}")
-    eng = _engine_for(rules)
+        raise ValueError(
+            f"program frontend rejected the source: status={plan.get('status')!r} "
+            f"diagnostics={plan.get('diagnostics')!r}"
+        )
     result = encode_program_gpu(plan, engine=eng)
     t2 = time.perf_counter_ns()
-    result["timings_ms"] = {
-        "frontend": (t1 - t0) / 1e6,
-        "encoder": (t2 - t1) / 1e6,
-        "total": (t2 - t0) / 1e6,
+
+    frontend_stages = plan.get("timings_ms", {})
+    timings = {
+        "frontend": round((t1 - t0) / 1e6, 3),
+        "encoder": round((t2 - t1) / 1e6, 3),
+        "total": round((t2 - t0) / 1e6, 3),
+        "frontend_stages": frontend_stages,
     }
+    result["timings_ms"] = timings
+    result["adapter"] = dict(eng.adapter_info)
+    result["capabilities"] = eng.capabilities.to_dict()
+
+    n_funcs = len(plan.get("functions", []))
+    n_instrs = sum(int(fn.get("instruction_count", len(fn.get("instructions", [])))) for fn in plan.get("functions", []))
+    tok_count = plan.get("token_count")
+    ev = eng.context.build_evidence(
+        source_bytes=raw_src,
+        artifact_bytes=result.get("module"),
+        function_count=n_funcs,
+        token_count=int(tok_count) if tok_count is not None else None,
+        ir_count=n_instrs,
+        timings=timings,
+        status=str(result.get("status", "ok")),
+        reason=None if result.get("status") == "ok" else str(result.get("status")),
+    )
+    result["evidence"] = ev.to_dict()
+    result["counters"] = eng.context.snapshot_counters()
+
     entry = "program frontend: declaration table, name resolution, call graph, per-function parse/typecheck/lowering (gpu.compiler.program_ir)"
     if entry not in result["gpu_computed"]:
         result["gpu_computed"].append(entry)
-    return result
+    return GpuCompilationResult(result)
 
 
-def program_wasm(source: str, rules: dict) -> bytes:
+def program_wasm(
+    source: str,
+    rules: dict,
+    *,
+    context: Any = None,
+    require_hardware: bool = False,
+) -> bytes:
     """Return the GPU-generated Wasm module bytes for a Draft 12 source."""
-    result = program_compile(source, rules)
+    result = program_compile(source, rules, context=context, require_hardware=require_hardware)
     if result["status"] != "ok" or result["module"] is None:
         raise ValueError(f"no Wasm module for status {result['status']!r}")
     return result["module"]
