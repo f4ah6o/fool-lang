@@ -236,6 +236,7 @@ jobs:
           python -m bootstrap.stage --out "$baseline" --json > "$RUNNER_TEMP/draft16-stage.json"
           FOOL_D16_BASELINE="$baseline" python qa/draft16_independent.py --group model --group qa-negative --group mutation --group struct --group replay --group equivalence --group differential --group browser --group lean --json "$RUNNER_TEMP/draft16-cpu-replay.json"
           FOOL_D16_BASELINE="$baseline" python bootstrap/tests/test_draft16_qa.py -v
+          python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
   gpu-optional:
     name: Optional real GPU hardware
