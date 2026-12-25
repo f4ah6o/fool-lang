@@ -64,6 +64,154 @@ class TestGpuContextClassification(unittest.TestCase):
         self.assertEqual(classify_execution_mode({}), "unknown")
 
 
+class TestGpuContextCacheIsolation(unittest.TestCase):
+    """GPU-free tests for pipeline cache isolation across shader, layout, and device."""
+
+    def _make_fake_context(self, device_obj=None):
+        from gpu.compiler.context import GpuCapabilities, GpuContext
+
+        ctx = GpuContext.__new__(GpuContext)
+        ctx.context_id = "fake-ctx"
+        ctx.require_hardware = False
+        ctx._destroyed = False
+        ctx._lost_reason = None
+        ctx.init_retry_history = []
+        ctx.adapter = object()
+        ctx.device = device_obj if device_obj is not None else object()
+        ctx.adapter_info = {"adapter_type": "CPU", "device": "fake-llvmpipe"}
+        ctx.capabilities = GpuCapabilities(
+            adapter_info=ctx.adapter_info,
+            adapter_type="CPU",
+            backend_type="Vulkan",
+            execution_mode="webgpu_software",
+            device_limits={},
+            device_features=[],
+            supports_timestamp_query=False,
+        )
+        ctx.init_timings_ms = {"adapter_init_ms": 0.1, "device_init_ms": 0.1}
+        ctx._pipelines = {}
+        ctx._shader_modules = {}
+        ctx._counters = GpuContext._fresh_counters()
+        return ctx
+
+    def test_same_shader_layout_device_reuses_pipeline(self):
+        ctx = self._make_fake_context()
+        shader_calls = []
+        pipe_calls = []
+
+        def mk_shader(code, key):
+            tok = ("shader", len(shader_calls), key)
+            shader_calls.append((code, key))
+            return tok
+
+        def mk_pipe(mod, bindings, key):
+            tok = (("pipe", len(pipe_calls), mod, tuple(bindings)), ("bgl", len(pipe_calls)))
+            pipe_calls.append((mod, tuple(bindings), key))
+            return tok
+
+        p1, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["ro", "rw"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        c1 = ctx.snapshot_counters()
+        self.assertEqual(c1["pipeline_creations"], 1)
+        self.assertEqual(c1["pipeline_cache_hits"], 0)
+        self.assertEqual(c1["shader_compilations"], 1)
+
+        p2, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["ro", "rw"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        c2 = ctx.snapshot_counters()
+        self.assertIs(p1, p2)
+        self.assertEqual(c2["pipeline_creations"], 1)
+        self.assertEqual(c2["pipeline_cache_hits"], 1)
+        self.assertEqual(c2["shader_compilations"], 1)
+
+    def test_different_shader_does_not_reuse_pipeline(self):
+        ctx = self._make_fake_context()
+        seq = [0]
+
+        def mk_shader(code, key):
+            seq[0] += 1
+            return ("shader", seq[0], code)
+
+        def mk_pipe(mod, bindings, key):
+            seq[0] += 1
+            return (("pipe", seq[0], mod), ("bgl", seq[0]))
+
+        p1, _ = ctx.get_or_create_pipeline("k", "fn main() { /* v1 */ }", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        p2, _ = ctx.get_or_create_pipeline("k", "fn main() { /* v2 */ }", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        self.assertIsNot(p1, p2)
+        c = ctx.snapshot_counters()
+        self.assertEqual(c["pipeline_creations"], 2)
+        self.assertEqual(c["pipeline_cache_hits"], 0)
+        self.assertEqual(c["shader_compilations"], 2)
+
+    def test_different_layout_does_not_reuse_pipeline(self):
+        ctx = self._make_fake_context()
+        seq = [0]
+
+        def mk_shader(code, key):
+            seq[0] += 1
+            return ("shader", seq[0])
+
+        def mk_pipe(mod, bindings, key):
+            seq[0] += 1
+            return (("pipe", seq[0], tuple(bindings)), ("bgl", seq[0]))
+
+        p1, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["ro", "rw"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        p2, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["rw", "rw"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        self.assertIsNot(p1, p2)
+        c = ctx.snapshot_counters()
+        self.assertEqual(c["pipeline_creations"], 2)
+        self.assertEqual(c["pipeline_cache_hits"], 0)
+        # Same shader module on same device can be reused, but pipeline must be distinct
+        self.assertEqual(c["shader_compilations"], 1)
+        self.assertEqual(c["shader_cache_hits"], 1)
+
+    def test_different_device_does_not_reuse_pipeline(self):
+        dev_a = object()
+        dev_b = object()
+        ctx_a = self._make_fake_context(device_obj=dev_a)
+        ctx_b = self._make_fake_context(device_obj=dev_b)
+        seq = [0]
+
+        def mk_shader(code, key):
+            seq[0] += 1
+            return ("shader", seq[0])
+
+        def mk_pipe(mod, bindings, key):
+            seq[0] += 1
+            return (("pipe", seq[0]), ("bgl", seq[0]))
+
+        p_a, _ = ctx_a.get_or_create_pipeline("k", "fn main() {}", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        p_b, _ = ctx_b.get_or_create_pipeline("k", "fn main() {}", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        self.assertIsNot(p_a, p_b)
+        self.assertEqual(ctx_a.snapshot_counters()["pipeline_creations"], 1)
+        self.assertEqual(ctx_b.snapshot_counters()["pipeline_creations"], 1)
+
+        # Even if a context's device object changes, the cache key includes id(device)
+        ctx_a.device = dev_b
+        p_a2, _ = ctx_a.get_or_create_pipeline("k", "fn main() {}", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe)
+        self.assertIsNot(p_a, p_a2)
+        self.assertEqual(ctx_a.snapshot_counters()["pipeline_creations"], 2)
+        self.assertEqual(ctx_a.snapshot_counters()["pipeline_cache_hits"], 0)
+
+    def test_disabled_cache_recreates_every_time(self):
+        ctx = self._make_fake_context()
+        seq = [0]
+
+        def mk_shader(code, key):
+            seq[0] += 1
+            return ("shader", seq[0])
+
+        def mk_pipe(mod, bindings, key):
+            seq[0] += 1
+            return (("pipe", seq[0]), ("bgl", seq[0]))
+
+        p1, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe, enable_cache=False)
+        p2, _ = ctx.get_or_create_pipeline("k", "fn main() {}", ["ro"], create_shader_fn=mk_shader, create_pipeline_fn=mk_pipe, enable_cache=False)
+        self.assertIsNot(p1, p2)
+        c = ctx.snapshot_counters()
+        self.assertEqual(c["pipeline_creations"], 2)
+        self.assertEqual(c["pipeline_cache_hits"], 0)
+
+
 class TestGpuContextLive(unittest.TestCase):
     def setUp(self):
         (
@@ -75,6 +223,10 @@ class TestGpuContextLive(unittest.TestCase):
             self.classify_execution_mode,
             self.program_compile,
         ) = _try_import_gpu()
+        from gpu.compiler import context as ctx_mod
+
+        if ctx_mod.wgpu is None:
+            self.skipTest("wgpu is not installed in this Python environment")
         self.rules = load_rules()
         self.v1_src = (ROOT / "language" / "v1.fool").read_text(encoding="utf-8")
 
