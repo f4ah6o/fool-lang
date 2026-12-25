@@ -238,6 +238,12 @@ jobs:
           FOOL_D16_BASELINE="$baseline" python bootstrap/tests/test_draft16_qa.py -v
           python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
+      - name: Draft 17 native GPU contract & browser verification tests (CPU)
+        run: |
+          set -euo pipefail
+          python -m unittest -v bootstrap/tests/test_draft17_native_gpu.py bootstrap/tests/test_draft17_browser.py
+          python qa/draft17_native_gpu.py --group contract --json "$RUNNER_TEMP/draft17-native-contract.json"
+
   gpu-optional:
     name: Optional real GPU hardware
     if: >-
