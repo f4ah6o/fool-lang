@@ -63,7 +63,20 @@ Draft 15 の推測（単なるローカル変数リネーミング差）とは�
 
 ---
 
-## 5. 意味的同等性の位置づけと今後の課題
+## 5. 意味的同等性の位置づけと判定フィールドの分離
 
 - `G0` と `C1` はともに未加工 `compiler_source()` をコンパイルして **完全に同一の `G1 == C2`（85,233 B, SHA-256 `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72`）** を生成し、さらに `module116`（9 ケース）および構造化差分テスト 1,000 件で 0 mismatch を達成している。
-- 一方で、上記パターン A・B の機械的な意味保存証明は Draft 16 では未実装であり、`LOCAL_RENAMING_EQUIVALENT` に強引に丸めることはせず `STRUCTURALLY_DIFFERENT` として誠実に報告する。これら 2 パターンの Lean 4 意味保存証明は Draft 20 の対象としてロードマップ（`docs/ROADMAP.md`）へ位置づけた。
+- 一方で、上記パターン A・B の機械的な意味保存証明は Draft 16 では未実装であり、`LOCAL_RENAMING_EQUIVALENT`（改名同値）へ強引に丸めることはせず `STRUCTURALLY_DIFFERENT` として誠実に報告する。これら 2 パターンの Lean 4 意味保存証明は Draft 20 の対象としてロードマップ（`docs/ROADMAP.md`）へ位置づけた。
+- `qa/wasm_equivalence.py` および `qa/draft16_independent.py`（`group_equivalence`）では、以下の 3 概念を独立したフィールドとして分離している：
+  - `structural_comparison_complete`: 両モジュールの関数数が一致し、`UNSUPPORTED == 0` かつ `INVALID == 0` で全関数の構造比較が完了したこと。
+  - `matches_known_diff_profile`: 非 Code セクション完全一致かつ、既知の差分プロファイル（命令数・定数・演算子マルチセットが一致する `instruction_order_or_local_mismatch` のみ、かつ `STRUCTURALLY_DIFFERENT <= 111`）に収まり、未説明の差分増加・定数変異・演算子変異がないこと。
+  - `semantic_equivalence_proven`: 全非 Code セクション一致かつ `STRUCTURALLY_DIFFERENT == 0` の場合のみ `true`。111 関数が未証明の `G0` vs `C1` 比較では必ず `false` となる。
+
+---
+
+## 6. 非 Code セクション厳密検査と負例検証
+
+- `qa/wasm_equivalence.py` は Code セクション（ID 10）以外の **すべての非 Code セクション** について、順序・個数・セクション ID・payload バイト列の完全一致を検証し、差分箇所を `differing_non_code_sections` / `differing_non_code_section_names`（例: `["Memory"]`）として報告する。
+- Custom セクション（ID 0）を含む完全一致を `non_code_sections_byte_identical`（`non_code_sections_identical` の実体）、Custom セクションを除外した標準非 Code セクション一致を `non_code_standard_sections_identical` として明示的に区別する。
+- Type・Function（型参照）・Memory・Export・両側の関数数は個別に報告する。
+- `bootstrap/tests/test_draft16_equivalence.py` にて、Memory 初期ページ数変異（`1 -> 2`）、Type 変異、Function 型参照変異、Export 変異、セクション欠落、余分な Custom / 標準セクション、破損 Wasm、命令定数変異、演算子変異、および未説明差分増加の負例テストを常時検証する。
