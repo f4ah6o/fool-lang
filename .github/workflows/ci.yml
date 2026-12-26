@@ -239,8 +239,9 @@ jobs:
           python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
       - name: Draft 17/18 native GPU contract & browser static/unit tests (CPU)
-        run: |
-          set -euo pipefail
+        run: |\n          set -euo pipefail
+          python gpu/compiler/browser_bundle.py --check-determinism
+          python gpu/compiler/browser_bundle.py --out "$RUNNER_TEMP/wgsl_bundle.json" --check "$RUNNER_TEMP/wgsl_bundle.json"
           python -m unittest -v bootstrap/tests/test_draft17_native_gpu.py bootstrap/tests/test_draft17_browser.py
           python qa/draft17_native_gpu.py --group contract --json "$RUNNER_TEMP/draft17-native-contract.json"
           python qa/draft17_browser_verify.py --static-only --json "$RUNNER_TEMP/draft18-static-audit.json"
@@ -266,23 +267,44 @@ jobs:
         with:
           node-version: "26"
 
+      - name: Install WABT (wasm-validate) and MoonBit (for fresh Stage2/3 fixed-point baseline)
+        run: |\n          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wabt
+          wasm-validate --version
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.moon/bin:$PATH"
+          moon version --all
+
       - name: Install Playwright and Chromium
-        run: |
-          set -euo pipefail
+        run: |\n          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install playwright
           python -m playwright install --with-deps chromium
 
-      - name: Run Browser WebGPU verification (required modes explicit; missing job never passes)
-        run: |
-          set -euo pipefail
+      - name: Run Browser WebGPU full-compile, offline isolation, and G0 fixed-point verification
+        run: |\n          set -euo pipefail
           python qa/draft17_browser_verify.py \
             --require-mode static_audit \
             --require-mode browser_tokenize \
+            --require-mode browser_full_compile \
+            --require-mode browser_g0_self_exec \
+            --require-mode browser_g0_fixed_point \
+            --require-mode software_webgpu \
             --require-mode saved_replay \
             --require-mode server_reference \
             --json "$RUNNER_TEMP/draft18-browser-integration.json"
           python -m unittest -v bootstrap/tests/test_draft17_browser.py
+
+      - name: Upload Draft 18 browser integration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: draft18-browser-integration-report
+          path: ${{ runner.temp }}/draft18-browser-integration.json
+          if-no-files-found: ignore
+          retention-days: 14
 
   gpu-optional:
     name: Optional real GPU hardware
