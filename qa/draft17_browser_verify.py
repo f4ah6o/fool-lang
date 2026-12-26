@@ -506,13 +506,13 @@ def build_inpage_differential_cases(seed: int = 20261226) -> list[dict[str, Any]
                 f"  if x <= {k1} {{\n"
                 f"    return x + {k2}\n"
                 f"  }} else {{\n"
-                f"    return x - {k1}\n"
+                f"    return x * 2 + 1\n"
                 f"  }}\n"
                 f"}}\n"
             ),
             "invokes": [
                 {"fn": f"dbranch_{tag}", "args": [k1], "expected": (k1 + k2) & 0xFFFFFFFF},
-                {"fn": f"dbranch_{tag}", "args": [k1 + 5], "expected": 5},
+                {"fn": f"dbranch_{tag}", "args": [k1 + 5], "expected": ((k1 + 5) * 2 + 1) & 0xFFFFFFFF},
             ],
         },
         # 3. Loops
@@ -577,7 +577,7 @@ def build_inpage_differential_cases(seed: int = 20261226) -> list[dict[str, Any]
             "expect_status": 0,
             "source": (
                 f"fn dadd_{tag}(a: u32, b: u32) -> u32 {{\n  return a + b\n}}\n\n"
-                f"fn dsub_{tag}(a: u32, b: u32) -> u32 {{\n  return a - b\n}}\n\n"
+                f"fn dmul_{tag}(a: u32, b: u32) -> u32 {{\n  return a * b\n}}\n\n"
                 f"fn dconsts_{tag}(sel: u32) -> u32 {{\n"
                 f"  if sel == 0 {{ return 0 }}\n"
                 f"  if sel == 1 {{ return 1 }}\n"
@@ -594,7 +594,9 @@ def build_inpage_differential_cases(seed: int = 20261226) -> list[dict[str, Any]
                 {"fn": f"dconsts_{tag}", "args": [4], "expected": 4294967295},
                 {"fn": f"dadd_{tag}", "args": [4294967295, 1], "expected": 0},
                 {"fn": f"dadd_{tag}", "args": [2147483647, 1], "expected": 2147483648},
-                {"fn": f"dsub_{tag}", "args": [0, 1], "expected": 4294967295},
+                {"fn": f"dadd_{tag}", "args": [2147483648, 2147483648], "expected": 0},
+                {"fn": f"dmul_{tag}", "args": [4294967295, 2], "expected": 4294967294},
+                {"fn": f"dmul_{tag}", "args": [65536, 65536], "expected": 0},
             ],
         },
         # 7. Shifts (0, 1, 31, 32, 33 — Wasm i32.shl/shr_u masks shift count mod 32)

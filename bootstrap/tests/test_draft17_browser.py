@@ -1089,6 +1089,132 @@ class TestDraft18HarnessJsLogic(unittest.TestCase):
         self.assertEqual(res["emptyFail"]["status"], "FAIL")
 
 
+class TestDraft19InPageAndOptimization(unittest.TestCase):
+    """Draft 19 unit & negative tests for in-page G0 ABI v2, differential oracle, and GPU optimization."""
+
+    def test_inpage_runner_abi_and_differential_on_g0(self) -> None:
+        if shutil.which("node") is None:
+            self.skipTest("node not installed")
+        g0_bytes = _get_real_203_g0_bytes()
+        diff_cases = d17b.build_inpage_differential_cases(seed=20261226)
+        with tempfile.TemporaryDirectory(prefix="fool-d19-runner-") as td:
+            td_p = Path(td)
+            g0_p = td_p / "g0.wasm"
+            cases_p = td_p / "cases.json"
+            g0_p.write_bytes(g0_bytes)
+            cases_p.write_text(json.dumps(diff_cases), encoding="utf-8")
+            script = """
+import fs from 'node:fs';
+import {
+  runInPageAbiChecks,
+  runInPageDifferentialSuite,
+} from './qa/draft17_browser/inpage_g0_runner.mjs';
+const g0 = new Uint8Array(fs.readFileSync(process.argv[1]));
+const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const abi = await runInPageAbiChecks(g0, 'fn sample(x: u32) -> u32 {\\n  return x * 3 + 7\\n}\\n');
+const diff = await runInPageDifferentialSuite(g0, cases);
+console.log(JSON.stringify({ abi, diff }));
+"""
+            proc = subprocess.run(
+                ["node", "--input-type=module", "-e", script, str(g0_p), str(cases_p)],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["abi"]["execution_host"], "browser_inpage_webassembly")
+            self.assertEqual(out["abi"]["status"], "PASS", out["abi"])
+            for k in (
+                "over_limit_sentinel",
+                "empty_input",
+                "capacity_lt_32",
+                "capacity_ge_32_short",
+                "exact_capacity_retry",
+                "memory_grow_view_refresh",
+                "repeated_compile_reuse",
+            ):
+                self.assertEqual(out["abi"]["checks"][k]["status"], "PASS", k)
+            self.assertEqual(out["diff"]["execution_host"], "browser_inpage_webassembly")
+            self.assertEqual(out["diff"]["status"], "PASS", out["diff"])
+            self.assertEqual(out["diff"]["passed_cases"], len(diff_cases))
+            self.assertEqual(out["diff"]["failed_cases"], 0)
+
+    def test_validate_inpage_g0_exec_emits_minimal_failing_input_on_oracle_mismatch(self) -> None:
+        diff_cases = [{"id": "c1", "source": "fn f(x: u32) -> u32 {\n  return x + 1\n}\n"}]
+        offline_raw = {
+            "inpage_g0_abi": {
+                "execution_host": "browser_inpage_webassembly",
+                "status": "PASS",
+                "checks": {"over_limit_sentinel": {"status": "PASS"}},
+            },
+            "inpage_g0_differential": {
+                "execution_host": "browser_inpage_webassembly",
+                "status": "PASS",
+                "total_cases": 1,
+                "passed_cases": 1,
+                "failed_cases": 0,
+                "cases": [
+                    {
+                        "id": "c1",
+                        "compile_status": 0,
+                        "wasm_bytes": 64,
+                        "wasm_sha256": "a" * 64,
+                    }
+                ],
+            },
+        }
+        fake_oracle = {
+            "c1": {
+                "status": 0,
+                "result_error": 0,
+                "result_position": 0,
+                "wasm_bytes": 64,
+                "wasm_sha256": "b" * 64,
+            }
+        }
+        with mock.patch.object(
+            d17b, "_run_cpu_differential_oracle", return_value=(fake_oracle, None)
+        ):
+            res = d17b.validate_inpage_g0_exec(offline_raw, diff_cases, b"\x00asm\x01\x00\x00\x00")
+            self.assertEqual(res["status"], "FAIL")
+            self.assertEqual(res["execution_host"], "browser_inpage_webassembly")
+            self.assertIsNotNone(res["minimal_failing_input"])
+            self.assertEqual(res["minimal_failing_input"]["case_id"], "c1")
+            self.assertIn("return x + 1", res["minimal_failing_input"]["source"])
+
+    def test_validate_gpu_optimization_rejects_byte_mismatch_or_no_sync_reduction(self) -> None:
+        good = {
+            "gpu_optimization_benchmark": {
+                "optimization": "batched_pir_front_command_encoding",
+                "wgsl_modified": False,
+                "adapter_mode": "software_webgpu",
+                "status": "PASS",
+                "cases": [
+                    {
+                        "id": "ladder_16fn",
+                        "status": "PASS",
+                        "byte_identical": True,
+                        "baseline_sha256": "a" * 64,
+                        "optimized_sha256": "a" * 64,
+                        "baseline": {"counters": {"readbacks": 282, "queue_submits": 631}},
+                        "optimized": {"counters": {"readbacks": 29, "queue_submits": 35}},
+                    }
+                ],
+            }
+        }
+        self.assertEqual(d17b.validate_gpu_optimization(good)["status"], "PASS")
+
+        bad_sha = copy.deepcopy(good)
+        bad_sha["gpu_optimization_benchmark"]["cases"][0]["optimized_sha256"] = "b" * 64
+        self.assertEqual(d17b.validate_gpu_optimization(bad_sha)["status"], "FAIL")
+
+        bad_rb = copy.deepcopy(good)
+        bad_rb["gpu_optimization_benchmark"]["cases"][0]["optimized"]["counters"]["readbacks"] = 300
+        self.assertEqual(d17b.validate_gpu_optimization(bad_rb)["status"], "FAIL")
+
+
 class TestDraft17BrowserPlaywrightIntegration(unittest.TestCase):
     def test_end_to_end_browser_runner_if_available(self) -> None:
         try:
@@ -1130,8 +1256,11 @@ class TestDraft17BrowserPlaywrightIntegration(unittest.TestCase):
                     report["offline_full_compile"]["gpu_ir_corruption_negative"]["status"],
                     "PASS",
                 )
+                self.assertEqual(modes["browser_gpu_optimization"]["status"], "PASS")
                 if shutil.which("moonc") or shutil.which("moon"):
                     self.assertEqual(modes["browser_g0_fixed_point"]["status"], "PASS")
+                    self.assertEqual(modes["browser_g0_inpage_exec"]["status"], "PASS")
+                    self.assertEqual(modes["browser_g0_inpage_fixed_point"]["status"], "PASS")
 
 
 if __name__ == "__main__":

@@ -886,8 +886,8 @@ export class BrowserWebGpuCompiler {
         ? T <= 128
           ? 4
           : T <= 2048
-            ? 16
-            : 64
+            ? 8
+            : 32
         : Math.max(1, Math.floor(Number(batchOpt) || 1));
 
     // Populate pools once and dispatch kind 0 (init)

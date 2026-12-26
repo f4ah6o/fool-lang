@@ -296,19 +296,28 @@ export async function runInPageAbiChecks(g0Bytes, sampleSource) {
     compiler_grew_memory: capGe32.compiler_grew_memory,
   };
 
-  // 5. Exact-capacity retry using reported required_bytes
+  // 5. Exact-capacity retry using HEADER_BYTES + reported required output bytes
   const exactCap =
-    capGe32.result_len && capGe32.result_len > 32 ? capGe32.result_len : 1024;
+    capGe32.result_len && capGe32.result_len > 0
+      ? HEADER_BYTES + capGe32.result_len
+      : 1024;
+  const exactMinus1 = inst.compile(sampleSource, {
+    capacityOverride: exactCap - 1,
+  });
   const exactRes = inst.compile(sampleSource, { capacityOverride: exactCap });
   const exactValid = Boolean(
-    exactRes.status === 0 &&
+    exactMinus1.status === 1 &&
+      exactRes.status === 0 &&
       exactRes.wasmBytes &&
       WebAssembly.validate(exactRes.wasmBytes)
   );
   const exactSha = exactValid ? await sha256Hex(exactRes.wasmBytes) : null;
   checks.exact_capacity_retry = {
     status:
-      exactValid && !exactRes.compiler_grew_memory ? 'PASS' : 'FAIL',
+      exactValid && !exactRes.compiler_grew_memory && !exactMinus1.compiler_grew_memory
+        ? 'PASS'
+        : 'FAIL',
+    capacity_minus_1_status: exactMinus1.status,
     capacity: exactCap,
     compile_status: exactRes.status,
     wasm_bytes: exactRes.wasmBytes ? exactRes.wasmBytes.length : 0,
