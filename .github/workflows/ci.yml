@@ -238,11 +238,50 @@ jobs:
           FOOL_D16_BASELINE="$baseline" python bootstrap/tests/test_draft16_qa.py -v
           python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
-      - name: Draft 17 native GPU contract & browser verification tests (CPU)
-        run: |
-          set -euo pipefail
+      - name: Draft 17/18 native GPU contract & browser static/unit tests (CPU)
+        run: |\n          set -euo pipefail
           python -m unittest -v bootstrap/tests/test_draft17_native_gpu.py bootstrap/tests/test_draft17_browser.py
           python qa/draft17_native_gpu.py --group contract --json "$RUNNER_TEMP/draft17-native-contract.json"
+          python qa/draft17_browser_verify.py --static-only --json "$RUNNER_TEMP/draft18-static-audit.json"
+
+  browser-integration:
+    name: Browser WebGPU integration (Playwright SwiftShader)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+
+      - name: Install Playwright and Chromium
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Run Browser WebGPU verification (required modes explicit; missing job never passes)
+        run: |
+          set -euo pipefail
+          python qa/draft17_browser_verify.py \
+            --require-mode static_audit \
+            --require-mode browser_tokenize \
+            --require-mode saved_replay \
+            --require-mode server_reference \
+            --json "$RUNNER_TEMP/draft18-browser-integration.json"
+          python -m unittest -v bootstrap/tests/test_draft17_browser.py
 
   gpu-optional:
     name: Optional real GPU hardware
