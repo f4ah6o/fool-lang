@@ -51,6 +51,7 @@ import hashlib
 import http.server
 import json
 import lzma
+import random
 import re
 import secrets
 import shutil
@@ -82,6 +83,9 @@ ALL_MODES = (
     "browser_full_compile",
     "browser_g0_self_exec",
     "browser_g0_fixed_point",
+    "browser_g0_inpage_exec",
+    "browser_g0_inpage_fixed_point",
+    "browser_gpu_optimization",
     "physical_gpu",
     "software_webgpu",
     "saved_replay",
@@ -101,6 +105,7 @@ OFFLINE_LOAD_ALLOWLIST = (
     "/index.html",
     "/harness.mjs",
     "/compiler_gpu.mjs",
+    "/inpage_g0_runner.mjs",
     "/wgsl_bundle.json",
     "/favicon.ico",
 )
@@ -470,6 +475,204 @@ def build_test_cases() -> dict[str, Any]:
     return {"case_count": len(cases), "cases": cases}
 
 
+def build_inpage_differential_cases(seed: int = 20261226) -> list[dict[str, Any]]:
+    """Build fixed-seed + runtime-tagged differential test cases for in-page G0."""
+    rng = random.Random(seed)
+    tag = secrets.token_hex(3)
+    k1 = rng.randint(5, 37)
+    k2 = rng.randint(11, 79)
+    rt_a = 3 + secrets.randbelow(41)
+    rt_b = 7 + secrets.randbelow(83)
+
+    cases: list[dict[str, Any]] = [
+        # 1. Constants & arithmetic (fixed seed + runtime constant)
+        {
+            "id": "diff_const_arith",
+            "category": "constants",
+            "expect_status": 0,
+            "source": f"fn dconst_{tag}(x: u32) -> u32 {{\n  return (x + {k1}) * {rt_a} + {rt_b}\n}}\n",
+            "invokes": [
+                {"fn": f"dconst_{tag}", "args": [0], "expected": ((0 + k1) * rt_a + rt_b) & 0xFFFFFFFF},
+                {"fn": f"dconst_{tag}", "args": [k2], "expected": ((k2 + k1) * rt_a + rt_b) & 0xFFFFFFFF},
+            ],
+        },
+        # 2. Branches
+        {
+            "id": "diff_branch",
+            "category": "branches",
+            "expect_status": 0,
+            "source": (
+                f"fn dbranch_{tag}(x: u32) -> u32 {{\n"
+                f"  if x <= {k1} {{\n"
+                f"    return x + {k2}\n"
+                f"  }} else {{\n"
+                f"    return x - {k1}\n"
+                f"  }}\n"
+                f"}}\n"
+            ),
+            "invokes": [
+                {"fn": f"dbranch_{tag}", "args": [k1], "expected": (k1 + k2) & 0xFFFFFFFF},
+                {"fn": f"dbranch_{tag}", "args": [k1 + 5], "expected": 5},
+            ],
+        },
+        # 3. Loops
+        {
+            "id": "diff_loop",
+            "category": "loops",
+            "expect_status": 0,
+            "source": (
+                f"fn dloop_{tag}(n: u32) -> u32 {{\n"
+                f"  let s: u32 = {rt_a}\n"
+                f"  for i in 0..n {{\n"
+                f"    s = s + i * 3 + 1\n"
+                f"  }}\n"
+                f"  return s\n"
+                f"}}\n"
+            ),
+            "invokes": [
+                {"fn": f"dloop_{tag}", "args": [0], "expected": rt_a & 0xFFFFFFFF},
+                {"fn": f"dloop_{tag}", "args": [6], "expected": (rt_a + sum(i * 3 + 1 for i in range(6))) & 0xFFFFFFFF},
+            ],
+        },
+        # 4. Arrays ([u32] + len)
+        {
+            "id": "diff_array",
+            "category": "arrays",
+            "expect_status": 0,
+            "source": (
+                f"fn darr_{tag}(a: [u32], idx: u32) -> u32 {{\n"
+                f"  return a[idx] + len(a) * {k1}\n"
+                f"}}\n"
+            ),
+            "invokes": [
+                {
+                    "fn": f"darr_{tag}",
+                    "args": [0, 3, 2],
+                    "mem_u32": {"offset": 0, "values": [10, 20, 30]},
+                    "expected": (30 + 3 * k1) & 0xFFFFFFFF,
+                }
+            ],
+        },
+        # 5. Calls
+        {
+            "id": "diff_calls",
+            "category": "calls",
+            "expect_status": 0,
+            "source": (
+                f"fn dleaf_{tag}(v: u32) -> u32 {{\n"
+                f"  return v * 2 + {k1}\n"
+                f"}}\n\n"
+                f"fn dcaller_{tag}(x: u32) -> u32 {{\n"
+                f"  return dleaf_{tag}(x + 1) + dleaf_{tag}(x)\n"
+                f"}}\n"
+            ),
+            "invokes": [
+                {"fn": f"dcaller_{tag}", "args": [9], "expected": ((10 * 2 + k1) + (9 * 2 + k1)) & 0xFFFFFFFF},
+            ],
+        },
+        # 6. Integer boundaries & wraparound (0, 1, 2147483647, 2147483648, 4294967295)
+        {
+            "id": "diff_int_boundaries",
+            "category": "integer_boundaries",
+            "expect_status": 0,
+            "source": (
+                f"fn dadd_{tag}(a: u32, b: u32) -> u32 {{\n  return a + b\n}}\n\n"
+                f"fn dsub_{tag}(a: u32, b: u32) -> u32 {{\n  return a - b\n}}\n\n"
+                f"fn dconsts_{tag}(sel: u32) -> u32 {{\n"
+                f"  if sel == 0 {{ return 0 }}\n"
+                f"  if sel == 1 {{ return 1 }}\n"
+                f"  if sel == 2 {{ return 2147483647 }}\n"
+                f"  if sel == 3 {{ return 2147483648 }}\n"
+                f"  return 4294967295\n"
+                f"}}\n"
+            ),
+            "invokes": [
+                {"fn": f"dconsts_{tag}", "args": [0], "expected": 0},
+                {"fn": f"dconsts_{tag}", "args": [1], "expected": 1},
+                {"fn": f"dconsts_{tag}", "args": [2], "expected": 2147483647},
+                {"fn": f"dconsts_{tag}", "args": [3], "expected": 2147483648},
+                {"fn": f"dconsts_{tag}", "args": [4], "expected": 4294967295},
+                {"fn": f"dadd_{tag}", "args": [4294967295, 1], "expected": 0},
+                {"fn": f"dadd_{tag}", "args": [2147483647, 1], "expected": 2147483648},
+                {"fn": f"dsub_{tag}", "args": [0, 1], "expected": 4294967295},
+            ],
+        },
+        # 7. Shifts (0, 1, 31, 32, 33 — Wasm i32.shl/shr_u masks shift count mod 32)
+        {
+            "id": "diff_shifts",
+            "category": "integer_shifts",
+            "expect_status": 0,
+            "source": (
+                f"fn dshl_{tag}(x: u32, s: u32) -> u32 {{\n  return x << s\n}}\n\n"
+                f"fn dshr_{tag}(x: u32, s: u32) -> u32 {{\n  return x >> s\n}}\n"
+            ),
+            "invokes": [
+                {"fn": f"dshl_{tag}", "args": [1, 0], "expected": 1},
+                {"fn": f"dshl_{tag}", "args": [1, 1], "expected": 2},
+                {"fn": f"dshl_{tag}", "args": [1, 31], "expected": 2147483648},
+                {"fn": f"dshl_{tag}", "args": [1, 32], "expected": 1},
+                {"fn": f"dshl_{tag}", "args": [1, 33], "expected": 2},
+                {"fn": f"dshr_{tag}", "args": [2147483648, 0], "expected": 2147483648},
+                {"fn": f"dshr_{tag}", "args": [2147483648, 1], "expected": 1073741824},
+                {"fn": f"dshr_{tag}", "args": [2147483648, 31], "expected": 1},
+                {"fn": f"dshr_{tag}", "args": [2147483648, 32], "expected": 2147483648},
+                {"fn": f"dshr_{tag}", "args": [2147483648, 33], "expected": 1073741824},
+            ],
+        },
+        # 8..14. Diagnostics 1..7
+        {
+            "id": "diff_diag_1_syntax",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 1,
+            "source": f"fn dsyn_{tag}(x: u32) -> u32 {{\n  return x +\n}}\n",
+        },
+        {
+            "id": "diff_diag_2_type",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 2,
+            "source": f"fn dtype_{tag}(x: u32) -> u32 {{\n  return x < 1\n}}\n",
+        },
+        {
+            "id": "diff_diag_3_name",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 3,
+            "source": f"fn dname_{tag}(x: u32) -> u32 {{\n  return unknown_{tag}\n}}\n",
+        },
+        {
+            "id": "diff_diag_4_integer_range",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 4,
+            "source": f"fn dint_{tag}(x: u32) -> u32 {{\n  return 4294967296\n}}\n",
+        },
+        {
+            "id": "diff_diag_5_duplicate",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 5,
+            "source": f"fn ddup_{tag}(x: u32) -> u32 {{\n  return x\n}}\nfn ddup_{tag}(x: u32) -> u32 {{\n  return x + 1\n}}\n",
+        },
+        {
+            "id": "diff_diag_6_control_flow",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 6,
+            "source": f"fn dcf_{tag}(x: u32) -> u32 {{\n  if x > 0 {{\n    return 1\n  }}\n}}\n",
+        },
+        {
+            "id": "diff_diag_7_read_only",
+            "category": "diagnostics",
+            "expect_status": 2,
+            "expected_error": 7,
+            "source": f"fn dro_{tag}(x: u32) -> u32 {{\n  x = 1\n  return x\n}}\n",
+        },
+    ]
+    return cases
+
+
 def build_offline_full_compile_payload() -> dict[str, Any]:
     """Build fresh dynamic unseen inputs and the full 1..203 scaling ladder.
 
@@ -667,6 +870,8 @@ def build_offline_full_compile_payload() -> dict[str, Any]:
         "corruptionCase": corrupt_case,
         "irCorruptionCase": corrupt_case,
         "ladderCases": ladder_cases,
+        "inpageSampleSource": f"fn inpage_abi_{tag}(x: u32) -> u32 {{\n  return x * {a} + {b}\n}}\n",
+        "inpageDiffCases": build_inpage_differential_cases(seed=20261226),
     }
 
 
@@ -743,6 +948,12 @@ def make_handler(
                     200,
                     "application/javascript; charset=utf-8",
                     (BROWSER_DIR / "compiler_gpu.mjs").read_bytes(),
+                )
+            elif path == "/inpage_g0_runner.mjs":
+                self._send_bytes(
+                    200,
+                    "application/javascript; charset=utf-8",
+                    (BROWSER_DIR / "inpage_g0_runner.mjs").read_bytes(),
                 )
             elif path == "/wgsl_bundle.json":
                 self._send_bytes(
@@ -966,6 +1177,7 @@ def run_browser_g0_self_exec(g0_bytes: bytes) -> dict[str, Any]:
         ok = actual == expected
         return {
             "status": "PASS" if ok else "FAIL",
+            "execution_host": "node_host10",
             "detail": (
                 f"Browser-generated 203-fn G0 compiled unseen {fn_name}({arg_x}) -> {actual} (expected {expected})"
                 if ok
@@ -1079,6 +1291,7 @@ def run_browser_g0_fixed_point(g0_bytes: bytes) -> dict[str, Any]:
         fp = evaluate_fixedpoint(g0_bytes, g1_bytes, g2_bytes, g3_bytes, c2_bytes, c3_bytes)
         return {
             **fp,
+            "execution_host": "node_host10",
             "g0_sha256": _sha256(g0_bytes),
             "detail": (
                 f"Raw-byte fixed point PASS: G1==G2==G3==C2==C3 ({fp['sizes']['g1']} bytes, sha256={fp['sha256']['g1']}); browser G0={fp['sizes']['g0']} bytes"
@@ -1808,6 +2021,295 @@ def compute_overall_verdict(
     return "PASS", 0
 
 
+def _build_fresh_cpu_stage_baseline(td_p: Path) -> tuple[bytes | None, bytes | None, float, str | None]:
+    """Build fresh CPU Stage2 and Stage3 Wasm binaries if MoonBit is available."""
+    if not shutil.which("moonc") and not shutil.which("moon"):
+        return None, None, 0.0, "MoonBit toolchain (moon/moonc) not installed"
+    baseline_dir = td_p / "cpu-baseline"
+    t0 = time.perf_counter()
+    sp = subprocess.run(
+        [sys.executable, "-m", "bootstrap.stage", "--out", str(baseline_dir), "--json"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+    if sp.returncode != 0:
+        return None, None, elapsed_ms, f"Fresh CPU bootstrap.stage failed (rc={sp.returncode}): {sp.stderr.strip()}"
+    c2 = (baseline_dir / "stage2" / "stage2.wasm").read_bytes()
+    c3 = (baseline_dir / "stage3" / "stage3.wasm").read_bytes()
+    return c2, c3, elapsed_ms, None
+
+
+def _run_cpu_differential_oracle(
+    stage2_wasm: bytes,
+    diff_cases: list[dict[str, Any]],
+) -> tuple[dict[str, dict[str, Any]] | None, str | None]:
+    """Compile all differential cases with fresh CPU Stage2 via host10 ABI v2."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return None, "node executable not found on PATH"
+    with tempfile.TemporaryDirectory(prefix="fool-d19-diff-oracle-") as td:
+        td_p = Path(td)
+        c2_p = td_p / "stage2.wasm"
+        cases_p = td_p / "cases.json"
+        c2_p.write_bytes(stage2_wasm)
+        cases_p.write_text(
+            json.dumps([{"id": c["id"], "source": c["source"]} for c in diff_cases]),
+            encoding="utf-8",
+        )
+        oracle_script = """
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+const wasmBytes = fs.readFileSync(process.argv[1]);
+const cases = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+const ex = instance.exports;
+const align8 = (n) => (n + 7) & ~7;
+const out = {};
+for (const tc of cases) {
+  const src = Buffer.from(tc.source, 'utf8');
+  const L = src.length;
+  const wsReq = ex.workspace_required(L) >>> 0;
+  const scrReq = ex.scratch_required(L) >>> 0;
+  const wsPtr = align8(L);
+  const scrPtr = align8(wsPtr + wsReq);
+  const total = scrPtr + scrReq;
+  if (total > ex.memory.buffer.byteLength) {
+    ex.memory.grow(Math.ceil((total - ex.memory.buffer.byteLength) / 65536));
+  }
+  new Uint8Array(ex.memory.buffer).set(src, 0);
+  const status = ex.compile_v2(0, L, wsPtr, wsReq, scrPtr, scrReq) >>> 0;
+  const rlen = ex.result_len(wsPtr) >>> 0;
+  const rerr = ex.result_error(wsPtr) >>> 0;
+  const rpos = ex.result_position(wsPtr) >>> 0;
+  let sha = null;
+  let bytesLen = 0;
+  if (status === 0) {
+    const view = new Uint8Array(ex.memory.buffer);
+    const mod = view.slice(wsPtr + 32, wsPtr + 32 + rlen);
+    bytesLen = mod.length;
+    sha = crypto.createHash('sha256').update(mod).digest('hex');
+  }
+  out[tc.id] = { status, result_error: rerr, result_position: rpos, wasm_bytes: bytesLen, wasm_sha256: sha };
+}
+console.log(JSON.stringify(out));
+"""
+        proc = subprocess.run(
+            [node_bin, "--input-type=module", "-e", oracle_script, str(c2_p), str(cases_p)],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return None, f"CPU Stage2 differential oracle failed: {proc.stderr.strip()}"
+        return json.loads(proc.stdout), None
+
+
+def validate_inpage_g0_exec(
+    offline_raw: Any,
+    diff_cases: list[dict[str, Any]] | None,
+    c2_bytes: bytes | None,
+    cpu_err: str | None = None,
+) -> dict[str, Any]:
+    """Validate Draft 19 in-page WebAssembly.instantiate ABI & differential suite."""
+    if not isinstance(offline_raw, dict):
+        return {"status": "UNAVAILABLE", "execution_host": "browser_inpage_webassembly", "detail": "offline report unavailable"}
+    abi = offline_raw.get("inpage_g0_abi")
+    diff = offline_raw.get("inpage_g0_differential")
+    if not isinstance(abi, dict) or not isinstance(diff, dict):
+        return {
+            "status": "UNAVAILABLE",
+            "execution_host": "browser_inpage_webassembly",
+            "detail": "In-page G0 execution report not present in offline_full_compile",
+        }
+    errors: list[str] = []
+    minimal_failing_input: dict[str, Any] | None = None
+
+    if abi.get("execution_host") != "browser_inpage_webassembly":
+        errors.append("inpage_g0_abi missing execution_host='browser_inpage_webassembly'")
+    if abi.get("status") != "PASS":
+        errors.append(f"inpage_g0_abi failed: {abi.get('checks')}")
+    if diff.get("execution_host") != "browser_inpage_webassembly":
+        errors.append("inpage_g0_differential missing execution_host='browser_inpage_webassembly'")
+    if diff.get("status") != "PASS":
+        errors.append(f"inpage_g0_differential failed ({diff.get('failed_cases')} failing cases)")
+
+    oracle_compared = False
+    oracle_mismatches: list[dict[str, Any]] = []
+    if c2_bytes is not None and isinstance(diff_cases, list) and len(diff_cases) > 0:
+        oracle_map, o_err = _run_cpu_differential_oracle(c2_bytes, diff_cases)
+        if o_err or oracle_map is None:
+            errors.append(f"CPU Stage2 differential oracle error: {o_err}")
+        else:
+            oracle_compared = True
+            case_src_by_id = {c["id"]: c["source"] for c in diff_cases}
+            seen_diag_codes: set[int] = set()
+            for item in diff.get("cases", []):
+                cid = item.get("id")
+                exp = oracle_map.get(cid)
+                if exp is None:
+                    errors.append(f"differential case {cid!r} missing from CPU Stage2 oracle")
+                    continue
+                if item.get("compile_status") != exp["status"]:
+                    oracle_mismatches.append({"id": cid, "reason": "status_mismatch", "browser": item.get("compile_status"), "cpu_stage2": exp["status"]})
+                elif exp["status"] == 0:
+                    if item.get("wasm_sha256") != exp["wasm_sha256"] or item.get("wasm_bytes") != exp["wasm_bytes"]:
+                        oracle_mismatches.append({"id": cid, "reason": "wasm_bytes_mismatch", "browser_sha256": item.get("wasm_sha256"), "cpu_stage2_sha256": exp["wasm_sha256"]})
+                elif exp["status"] == 2:
+                    if item.get("result_error") != exp["result_error"] or item.get("result_position") != exp["result_position"]:
+                        oracle_mismatches.append({"id": cid, "reason": "diagnostic_mismatch", "browser": [item.get("result_error"), item.get("result_position")], "cpu_stage2": [exp["result_error"], exp["result_position"]]})
+                    if isinstance(exp["result_error"], int):
+                        seen_diag_codes.add(exp["result_error"])
+            if oracle_mismatches:
+                first_id = oracle_mismatches[0]["id"]
+                minimal_failing_input = {
+                    "case_id": first_id,
+                    "mismatch": oracle_mismatches[0],
+                    "source": case_src_by_id.get(first_id),
+                }
+                errors.append(f"differential mismatch vs fresh CPU Stage2 on {len(oracle_mismatches)} case(s): {first_id}")
+            missing_diags = sorted(set(range(1, 8)) - seen_diag_codes)
+            if missing_diags:
+                errors.append(f"differential suite missing diagnostic codes {missing_diags}")
+    elif cpu_err:
+        return {
+            "status": "UNAVAILABLE",
+            "execution_host": "browser_inpage_webassembly",
+            "detail": f"In-page G0 ran, but CPU Stage2 differential oracle unavailable: {cpu_err}",
+            "abi_status": abi.get("status"),
+            "differential_cases": diff.get("total_cases"),
+        }
+
+    status = "PASS" if len(errors) == 0 else "FAIL"
+    return {
+        "status": status,
+        "execution_host": "browser_inpage_webassembly",
+        "abi_status": abi.get("status"),
+        "abi_checks_passed": sum(1 for c in (abi.get("checks") or {}).values() if isinstance(c, dict) and c.get("status") == "PASS"),
+        "abi_checks_total": len(abi.get("checks") or {}),
+        "abi_high_water_memory_bytes": abi.get("high_water_memory_bytes"),
+        "abi_memory_grow_count": abi.get("memory_grow_count"),
+        "differential_total_cases": diff.get("total_cases"),
+        "differential_passed_cases": diff.get("passed_cases"),
+        "differential_high_water_memory_bytes": diff.get("high_water_memory_bytes"),
+        "cpu_stage2_oracle_compared": oracle_compared,
+        "oracle_mismatches": oracle_mismatches,
+        "minimal_failing_input": minimal_failing_input,
+        "detail": (
+            f"In-page WebAssembly.instantiate G0 PASS: ABI v2 ({len(abi.get('checks') or {})} checks incl. memory.grow/reuse) + "
+            f"{diff.get('passed_cases')}/{diff.get('total_cases')} differential cases matched fresh CPU Stage2"
+            if status == "PASS"
+            else "; ".join(errors)
+        ),
+    }
+
+
+def validate_inpage_g0_fixed_point(
+    offline_raw: Any,
+    g0_bytes: bytes,
+    c2_bytes: bytes | None,
+    c3_bytes: bytes | None,
+    cpu_err: str | None = None,
+) -> dict[str, Any]:
+    """Validate Draft 19 in-page G0->G1->G2->G3 raw bytes against fresh CPU Stage2/Stage3."""
+    if not isinstance(offline_raw, dict):
+        return {"status": "UNAVAILABLE", "execution_host": "browser_inpage_webassembly", "detail": "offline report unavailable"}
+    fp_raw = offline_raw.get("inpage_g0_fixed_point")
+    if not isinstance(fp_raw, dict):
+        return {
+            "status": "UNAVAILABLE",
+            "execution_host": "browser_inpage_webassembly",
+            "detail": "inpage_g0_fixed_point not present in offline_full_compile",
+        }
+    if fp_raw.get("status") != "PASS":
+        return {
+            "status": "FAIL",
+            "execution_host": "browser_inpage_webassembly",
+            "last_completed_generation": fp_raw.get("last_completed_generation"),
+            "halted_at": fp_raw.get("halted_at"),
+            "error": fp_raw.get("error"),
+            "generations": fp_raw.get("generations"),
+            "detail": f"In-page G0->G1->G2->G3 halted at {fp_raw.get('halted_at')}: {fp_raw.get('error')}",
+        }
+    try:
+        g1_bytes = base64.b64decode(fp_raw["g1_base64"], validate=True)
+        g2_bytes = base64.b64decode(fp_raw["g2_base64"], validate=True)
+        g3_bytes = base64.b64decode(fp_raw["g3_base64"], validate=True)
+    except Exception as exc:
+        return {
+            "status": "FAIL",
+            "execution_host": "browser_inpage_webassembly",
+            "detail": f"Failed to decode in-page G1/G2/G3 base64: {exc}",
+        }
+
+    if c2_bytes is None or c3_bytes is None:
+        return {
+            "status": "UNAVAILABLE",
+            "execution_host": "browser_inpage_webassembly",
+            "detail": f"In-page G1==G2==G3={g1_bytes == g2_bytes == g3_bytes} ({len(g1_bytes)}B), but CPU Stage2/3 unavailable: {cpu_err}",
+            "generations": fp_raw.get("generations"),
+        }
+
+    fp = evaluate_fixedpoint(g0_bytes, g1_bytes, g2_bytes, g3_bytes, c2_bytes, c3_bytes)
+    return {
+        **fp,
+        "execution_host": "browser_inpage_webassembly",
+        "g0_sha256": _sha256(g0_bytes),
+        "last_completed_generation": fp_raw.get("last_completed_generation"),
+        "generations": fp_raw.get("generations"),
+        "detail": (
+            f"In-page WebAssembly.instantiate raw-byte fixed point PASS: G1==G2==G3==C2==C3 "
+            f"({fp['sizes']['g1']} bytes, sha256={fp['sha256']['g1']})"
+            if fp["status"] == "PASS"
+            else "In-page fixed-point byte mismatch against fresh CPU Stage2/Stage3"
+        ),
+    }
+
+
+def validate_gpu_optimization(offline_raw: Any) -> dict[str, Any]:
+    """Validate Draft 19 same-machine before/after GPU optimization benchmark."""
+    if not isinstance(offline_raw, dict):
+        return {"status": "UNAVAILABLE", "detail": "offline report unavailable"}
+    opt = offline_raw.get("gpu_optimization_benchmark")
+    if not isinstance(opt, dict):
+        return {"status": "UNAVAILABLE", "detail": "gpu_optimization_benchmark not present"}
+    cases = opt.get("cases")
+    if not isinstance(cases, list) or len(cases) == 0:
+        return {"status": "FAIL", "detail": "gpu_optimization_benchmark.cases missing or empty"}
+    errors: list[str] = []
+    for c in cases:
+        cid = c.get("id", "?")
+        if c.get("status") != "PASS":
+            errors.append(f"{cid}: status={c.get('status')!r}")
+        if c.get("byte_identical") is not True:
+            errors.append(f"{cid}: byte_identical is not True")
+        if not _is_hex64(c.get("baseline_sha256")) or c.get("baseline_sha256") != c.get("optimized_sha256"):
+            errors.append(f"{cid}: baseline_sha256 != optimized_sha256")
+        base_c = (c.get("baseline") or {}).get("counters") or {}
+        opt_c = (c.get("optimized") or {}).get("counters") or {}
+        if not (opt_c.get("readbacks", 999999) < base_c.get("readbacks", 0)):
+            errors.append(f"{cid}: readbacks did not decrease")
+        if not (opt_c.get("queue_submits", 999999) < base_c.get("queue_submits", 0)):
+            errors.append(f"{cid}: queue_submits did not decrease")
+    status = "PASS" if len(errors) == 0 and opt.get("status") == "PASS" else "FAIL"
+    return {
+        "status": status,
+        "optimization": opt.get("optimization"),
+        "wgsl_modified": opt.get("wgsl_modified"),
+        "adapter_mode": opt.get("adapter_mode"),
+        "cases": cases,
+        "detail": (
+            f"GPU optimization '{opt.get('optimization')}' PASS across {len(cases)} ladder rung(s) "
+            f"(byte-for-byte SHA-256 identical, readbacks and queue_submits reduced)"
+            if status == "PASS"
+            else "; ".join(errors)
+        ),
+    }
+
+
 def _build_modes_from_playwright(
     pw: dict[str, Any],
     static_audit: dict[str, Any],
@@ -1815,6 +2317,7 @@ def _build_modes_from_playwright(
     require_hardware: bool,
     expected_dynamic_ids: list[str] | None = None,
     run_g0_downstream: bool = True,
+    inpage_diff_cases: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any], Any, list[str]]:
     validation_errors: list[str] = []
     dyn_ids = expected_dynamic_ids or [
@@ -1837,8 +2340,11 @@ def _build_modes_from_playwright(
                 "full_browser_compile_implemented": True,
                 "detail": "Browser runtime unavailable",
             },
-            "browser_g0_self_exec": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
-            "browser_g0_fixed_point": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
+            "browser_g0_self_exec": {"status": "UNAVAILABLE", "execution_host": "node_host10", "detail": "Browser runtime unavailable"},
+            "browser_g0_fixed_point": {"status": "UNAVAILABLE", "execution_host": "node_host10", "detail": "Browser runtime unavailable"},
+            "browser_g0_inpage_exec": {"status": "UNAVAILABLE", "execution_host": "browser_inpage_webassembly", "detail": "Browser runtime unavailable"},
+            "browser_g0_inpage_fixed_point": {"status": "UNAVAILABLE", "execution_host": "browser_inpage_webassembly", "detail": "Browser runtime unavailable"},
+            "browser_gpu_optimization": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
             "physical_gpu": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
             "software_webgpu": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
             "saved_replay": {"status": "UNAVAILABLE", "detail": "Browser runtime unavailable"},
@@ -1882,8 +2388,11 @@ def _build_modes_from_playwright(
                 "full_browser_compile_implemented": True,
                 "detail": err_detail,
             },
-            "browser_g0_self_exec": {"status": "FAIL", "detail": err_detail},
-            "browser_g0_fixed_point": {"status": "FAIL", "detail": err_detail},
+            "browser_g0_self_exec": {"status": "FAIL", "execution_host": "node_host10", "detail": err_detail},
+            "browser_g0_fixed_point": {"status": "FAIL", "execution_host": "node_host10", "detail": err_detail},
+            "browser_g0_inpage_exec": {"status": "FAIL", "execution_host": "browser_inpage_webassembly", "detail": err_detail},
+            "browser_g0_inpage_fixed_point": {"status": "FAIL", "execution_host": "browser_inpage_webassembly", "detail": err_detail},
+            "browser_gpu_optimization": {"status": "FAIL", "detail": err_detail},
             "physical_gpu": {
                 "status": "FAIL" if require_hardware else "UNAVAILABLE",
                 "detail": err_detail,
@@ -1962,6 +2471,23 @@ def _build_modes_from_playwright(
     if full_compile_entry["status"] == "PASS" and g0_bytes is not None and run_g0_downstream:
         g0_self_exec = run_browser_g0_self_exec(g0_bytes)
         g0_fixed_point = run_browser_g0_fixed_point(g0_bytes)
+        has_inpage_work = isinstance(offline_raw, dict) and (
+            isinstance(offline_raw.get("inpage_g0_abi"), dict)
+            or isinstance(offline_raw.get("inpage_g0_fixed_point"), dict)
+        )
+        c2_bytes: bytes | None = None
+        c3_bytes: bytes | None = None
+        cpu_err: str | None = None
+        if has_inpage_work:
+            with tempfile.TemporaryDirectory(prefix="fool-d19-cpu-base-") as td_cpu:
+                c2_bytes, c3_bytes, _t_cpu, cpu_err = _build_fresh_cpu_stage_baseline(Path(td_cpu))
+        g0_inpage_exec = validate_inpage_g0_exec(
+            offline_raw, inpage_diff_cases, c2_bytes, cpu_err=cpu_err
+        )
+        g0_inpage_fixed_point = validate_inpage_g0_fixed_point(
+            offline_raw, g0_bytes, c2_bytes, c3_bytes, cpu_err=cpu_err
+        )
+        gpu_optimization = validate_gpu_optimization(offline_raw)
     else:
         if full_compile_entry["status"] == "UNAVAILABLE":
             downstream_status = "UNAVAILABLE"
@@ -1969,8 +2495,11 @@ def _build_modes_from_playwright(
         else:
             downstream_status = "FAIL"
             reason_g0 = "Blocked: upstream browser_full_compile failed"
-        g0_self_exec = {"status": downstream_status, "detail": reason_g0}
-        g0_fixed_point = {"status": downstream_status, "detail": reason_g0}
+        g0_self_exec = {"status": downstream_status, "execution_host": "node_host10", "detail": reason_g0}
+        g0_fixed_point = {"status": downstream_status, "execution_host": "node_host10", "detail": reason_g0}
+        g0_inpage_exec = {"status": downstream_status, "execution_host": "browser_inpage_webassembly", "detail": reason_g0}
+        g0_inpage_fixed_point = {"status": downstream_status, "execution_host": "browser_inpage_webassembly", "detail": reason_g0}
+        gpu_optimization = {"status": downstream_status, "detail": reason_g0}
 
     # Separate per-stage dispatched device evidence (tokenize vs offline_full_compile)
     tok_adapter_mode, tok_ev_errs = (
@@ -2138,6 +2667,9 @@ def _build_modes_from_playwright(
         "browser_full_compile": full_compile_entry,
         "browser_g0_self_exec": g0_self_exec,
         "browser_g0_fixed_point": g0_fixed_point,
+        "browser_g0_inpage_exec": g0_inpage_exec,
+        "browser_g0_inpage_fixed_point": g0_inpage_fixed_point,
+        "browser_gpu_optimization": gpu_optimization,
         "physical_gpu": {
             "status": physical_status,
             "adapter_mode": full_adapter_mode if full_compile_ran else tok_adapter_mode,
@@ -2164,7 +2696,7 @@ def _build_modes_from_playwright(
         },
     }
 
-    # Strip large base64 blob from the returned JSON report while keeping metadata
+    # Strip large base64 blobs from the returned JSON report while keeping metadata
     offline_summary = None
     if isinstance(offline_raw, dict):
         offline_summary = dict(offline_raw)
@@ -2172,6 +2704,12 @@ def _build_modes_from_playwright(
             g0_meta = dict(offline_summary["compiler_203_g0"])
             g0_meta.pop("wasm_base64", None)
             offline_summary["compiler_203_g0"] = g0_meta
+        if isinstance(offline_summary.get("inpage_g0_fixed_point"), dict):
+            fp_meta = dict(offline_summary["inpage_g0_fixed_point"])
+            fp_meta.pop("g1_base64", None)
+            fp_meta.pop("g2_base64", None)
+            fp_meta.pop("g3_base64", None)
+            offline_summary["inpage_g0_fixed_point"] = fp_meta
 
     diagnostics = {
         "last_success_input": webgpu.get("last_success_input"),
@@ -2248,6 +2786,7 @@ def run_verification(
         expected_case_ids=expected_case_ids,
         require_hardware=effective_require_hw,
         expected_dynamic_ids=expected_dynamic_ids,
+        inpage_diff_cases=offline_payload.get("inpageDiffCases"),
     )
     overall_status, exit_code = compute_overall_verdict(modes, req)
 

@@ -145,10 +145,16 @@ export class BrowserWebGpuCompiler {
       readbacks: 0,
       readback_bytes: 0,
       upload_bytes: 0,
+      queue_submits: 0,
       pipeline_creations: 0,
       pipeline_cache_hits: 0,
       shader_compilations: 0,
     };
+  }
+
+  _submit(commandBuffers) {
+    this.device.queue.submit(commandBuffers);
+    this.counters.queue_submits += 1;
   }
 
   _createPermanentU32(arr, label) {
@@ -200,7 +206,7 @@ export class BrowserWebGpuCompiler {
     try {
       const cmd = this.device.createCommandEncoder({ label: 'readback' });
       cmd.copyBufferToBuffer(buf, byteOffset, staging, 0, alignedLen);
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
       await staging.mapAsync(GPUMapMode.READ);
       const copy = new Uint32Array(staging.getMappedRange().slice(0, len));
       staging.unmap();
@@ -520,7 +526,7 @@ export class BrowserWebGpuCompiler {
     );
     cp.end();
 
-    this.device.queue.submit([cmd.finish()]);
+    this._submit([cmd.finish()]);
 
     const metaVals = await this._readU32(metaBuf, 0, 32);
     const T = metaVals[0];
@@ -635,7 +641,7 @@ export class BrowserWebGpuCompiler {
         ],
         F
       );
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
     }
     const capCounts = await this._readU32(capCountsBuf, 0, F * 4 * 4);
 
@@ -766,7 +772,7 @@ export class BrowserWebGpuCompiler {
       await runClosureInPass(cp, 12);
       cp.end();
 
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
     }
 
     // 2c. Persistent storage pools for iterative pir_front loop
@@ -843,7 +849,7 @@ export class BrowserWebGpuCompiler {
       const cmd = this.device.createCommandEncoder({ label: 'pir_front.read_status' });
       cmd.copyBufferToBuffer(frontPool.rwPool, resByteOff, statusStaging, 0, resBytes);
       cmd.copyBufferToBuffer(frontPool.rwPool, fstateByteOff, statusStaging, resBytes, fstateBytes);
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
       await statusStaging.mapAsync(GPUMapMode.READ);
       const raw = new Uint32Array(statusStaging.getMappedRange().slice(0));
       statusStaging.unmap();
@@ -865,9 +871,24 @@ export class BrowserWebGpuCompiler {
       cp.setBindGroup(0, frontBg);
       cp.dispatchWorkgroups(wgCount(F));
       cp.end();
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
       this.counters.dispatches += 1;
     };
+
+    // Draft 19 optimization: batch multiple (kind=2, kind=1) pir_front steps
+    // into a single GPUCommandEncoder + single status readback.
+    // Verified bit-identical to unbatched execution because pir_front guards
+    // finished/errored functions and no-ops mismatched pending states on GPU.
+    const batchOpt =
+      options.batchFrontSteps !== undefined ? options.batchFrontSteps : 'auto';
+    const batchSize =
+      batchOpt === 'auto'
+        ? T <= 128
+          ? 4
+          : T <= 2048
+            ? 16
+            : 64
+        : Math.max(1, Math.floor(Number(batchOpt) || 1));
 
     // Populate pools once and dispatch kind 0 (init)
     {
@@ -878,7 +899,7 @@ export class BrowserWebGpuCompiler {
       cp.setBindGroup(0, frontBg);
       cp.dispatchWorkgroups(wgCount(F));
       cp.end();
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
       this.counters.dispatches += 1;
     }
 
@@ -888,51 +909,106 @@ export class BrowserWebGpuCompiler {
     const mask1 = new Uint32Array(F);
     let lastStatus = null;
 
-    while (true) {
-      const { resNow, fsNow } = await readFrontStatus();
-      lastStatus = { resNow, fsNow };
+    if (batchSize <= 1) {
+      while (true) {
+        const { resNow, fsNow } = await readFrontStatus();
+        lastStatus = { resNow, fsNow };
 
-      let allDone = true;
-      let any2 = false;
-      let any1 = false;
-      for (let f = 0; f < F; f++) {
-        const alive = resNow[f * RES_FIELDS + 6] === STATE_OK;
-        const fin = fsNow[f * 24 + 21] === 1;
-        if (alive && !fin) {
-          allDone = false;
-          const pend = fsNow[f * 24 + 16];
-          if (pend > 0 && pend < 16) {
-            mask2[f] = 1;
-            mask1[f] = 0;
-            any2 = true;
+        let allDone = true;
+        let any2 = false;
+        let any1 = false;
+        for (let f = 0; f < F; f++) {
+          const alive = resNow[f * RES_FIELDS + 6] === STATE_OK;
+          const fin = fsNow[f * 24 + 21] === 1;
+          if (alive && !fin) {
+            allDone = false;
+            const pend = fsNow[f * 24 + 16];
+            if (pend > 0 && pend < 16) {
+              mask2[f] = 1;
+              mask1[f] = 0;
+              any2 = true;
+            } else {
+              mask2[f] = 0;
+              mask1[f] = 1;
+              any1 = true;
+            }
           } else {
             mask2[f] = 0;
-            mask1[f] = 1;
-            any1 = true;
+            mask1[f] = 0;
           }
-        } else {
-          mask2[f] = 0;
-          mask1[f] = 0;
+        }
+
+        if (allDone) break;
+        if (steps > stepLimit) {
+          throw new Error('program_ir: frontend did not converge within dispatch limit');
+        }
+        if (!any2 && !any1) {
+          throw new Error('program_ir: frontend stalled (no runnable function state)');
+        }
+        if (any2) {
+          dispatchFrontKind(2, mask2);
+          steps += 1;
+        }
+        if (any1) {
+          dispatchFrontKind(1, mask1);
+          steps += 1;
+        }
+        if (steps > stepLimit) {
+          throw new Error('program_ir: frontend did not converge within dispatch limit');
         }
       }
+    } else {
+      const kindConstsBuf = this._uploadU32([1, 2], 'pir.kind_consts');
+      const batchedStepLimit = stepLimit + 2 * batchSize;
+      while (true) {
+        const cmd = this.device.createCommandEncoder({
+          label: `pir_front.batch_${batchSize}`,
+        });
+        for (let b = 0; b < batchSize; b++) {
+          // kind = 2 (parse_expr for functions with raw_pending in 1..15)
+          cmd.copyBufferToBuffer(kindConstsBuf, 4, frontPool.roPool, gmetaKindByteOff, 4);
+          let cp = cmd.beginComputePass({ label: 'pir_front.k2' });
+          cp.setPipeline(frontPipe.pipeline);
+          cp.setBindGroup(0, frontBg);
+          cp.dispatchWorkgroups(wgCount(F));
+          cp.end();
+          // kind = 1 (stmt_step / resume_stmt for functions with raw_pending == 0 or >= 16)
+          cmd.copyBufferToBuffer(kindConstsBuf, 0, frontPool.roPool, gmetaKindByteOff, 4);
+          cp = cmd.beginComputePass({ label: 'pir_front.k1' });
+          cp.setPipeline(frontPipe.pipeline);
+          cp.setBindGroup(0, frontBg);
+          cp.dispatchWorkgroups(wgCount(F));
+          cp.end();
+        }
+        cmd.copyBufferToBuffer(frontPool.rwPool, resByteOff, statusStaging, 0, resBytes);
+        cmd.copyBufferToBuffer(frontPool.rwPool, fstateByteOff, statusStaging, resBytes, fstateBytes);
+        this._submit([cmd.finish()]);
+        this.counters.dispatches += 2 * batchSize;
+        steps += 2 * batchSize;
 
-      if (allDone) break;
-      if (steps > stepLimit) {
-        throw new Error('program_ir: frontend did not converge within dispatch limit');
-      }
-      if (!any2 && !any1) {
-        throw new Error('program_ir: frontend stalled (no runnable function state)');
-      }
-      if (any2) {
-        dispatchFrontKind(2, mask2);
-        steps += 1;
-      }
-      if (any1) {
-        dispatchFrontKind(1, mask1);
-        steps += 1;
-      }
-      if (steps > stepLimit) {
-        throw new Error('program_ir: frontend did not converge within dispatch limit');
+        await statusStaging.mapAsync(GPUMapMode.READ);
+        const raw = new Uint32Array(statusStaging.getMappedRange().slice(0));
+        statusStaging.unmap();
+        this.counters.readbacks += 1;
+        this.counters.readback_bytes += resBytes + fstateBytes;
+
+        const resNow = raw.subarray(0, F * RES_FIELDS);
+        const fsNow = raw.subarray(F * RES_FIELDS, F * RES_FIELDS + F * 24);
+        lastStatus = { resNow, fsNow };
+
+        let allDone = true;
+        for (let f = 0; f < F; f++) {
+          const alive = resNow[f * RES_FIELDS + 6] === STATE_OK;
+          const fin = fsNow[f * 24 + 21] === 1;
+          if (alive && !fin) {
+            allDone = false;
+            break;
+          }
+        }
+        if (allDone) break;
+        if (steps > batchedStepLimit) {
+          throw new Error('program_ir: frontend did not converge within batched dispatch limit');
+        }
       }
     }
 
@@ -950,7 +1026,7 @@ export class BrowserWebGpuCompiler {
       await this._encodeDirect(cp, 'pir_fixup', [callsBuf, edgesBuf, gmetaBuf], totalCallCap);
       cloFinalBuf = await runClosureInPass(cp, 12);
       cp.end();
-      this.device.queue.submit([cmd.finish()]);
+      this._submit([cmd.finish()]);
     }
 
     // Optional negative test hook: corrupt first GPU-emitted IR opcode in planBuf
@@ -1078,6 +1154,7 @@ export class BrowserWebGpuCompiler {
       functions,
       token_count: T,
       front_steps: steps,
+      batch_front_steps: batchSize,
     };
   }
 
@@ -1185,7 +1262,7 @@ export class BrowserWebGpuCompiler {
     );
     await this._encodeDirect(cp, 'program_frame_layout', [funcsBuf, infoBuf, moduleBuf], 1);
     cp.end();
-    this.device.queue.submit([cmd.finish()]);
+    this._submit([cmd.finish()]);
 
     // Optional negative test hook: corrupt GPU module_buf magic byte on GPU before readback
     if (options.corruptGpuOutput === true) {
@@ -1304,6 +1381,7 @@ export class BrowserWebGpuCompiler {
         token_count: plan.token_count,
         instruction_count: enc.n_instrs,
         front_steps: plan.front_steps,
+        batch_front_steps: plan.batch_front_steps,
         timings_ms: {
           phase1: Number(p1Ms.toFixed(3)),
           phase2: Number(p2Ms.toFixed(3)),
