@@ -1,0 +1,56 @@
+// Pure fool-lang fixed-width u32 state-transition kernels for batch offload.
+// Uses only unmodified fool-lang syntax (u32 wrapping +, *, &, <<, logical >>,
+// let, assignment, bounded for, and helper calls).
+//
+// Exact 32-bit XOR identity over Z / 2^32 Z:
+//   a + b == (a ^ b) + 2 * (a & b) (mod 2^32)
+//   => a ^ b == (a + b) + 4294967294 * (a & b) (mod 2^32)
+// where 4294967294 == 0xFFFFFFFE == (-2 mod 2^32).
+
+fn xor32(a: u32, b: u32) -> u32 {
+  return (a + b) + 4294967294 * (a & b)
+}
+
+// Primary state transition: xorshift32(state ^ input) with logical right shift.
+fn step_xorshift32(state: u32, input: u32) -> u32 {
+  let x: u32 = xor32(state, input)
+  x = xor32(x, x << 13)
+  x = xor32(x, x >> 17)
+  x = xor32(x, x << 5)
+  return x
+}
+
+// Parameterized heavy workload: applies `iters` sequential xorshift32 rounds.
+// When iters == 1, matches step_xorshift32(state, input) identically.
+fn step_xorshift32_heavy(state: u32, input: u32, iters: u32) -> u32 {
+  let x: u32 = step_xorshift32(state, input)
+  for i in 1..iters {
+    x = step_xorshift32(x, i)
+  }
+  return x
+}
+
+// Alternate pure state-transition function (LCG + xorshift mix) to verify
+// function dispatch and prove swapping functions changes outputs.
+fn step_mix_alt(state: u32, input: u32) -> u32 {
+  let x: u32 = state * 1664525 + input + 1013904223
+  x = xor32(x, x >> 16)
+  return x * 2246822519
+}
+
+// Single-operator mutants for P5 differential / mutation detection experiments.
+fn step_xorshift32_mutant_shl12(state: u32, input: u32) -> u32 {
+  let x: u32 = xor32(state, input)
+  x = xor32(x, x << 12)
+  x = xor32(x, x >> 17)
+  x = xor32(x, x << 5)
+  return x
+}
+
+fn step_xorshift32_mutant_shr16(state: u32, input: u32) -> u32 {
+  let x: u32 = xor32(state, input)
+  x = xor32(x, x << 13)
+  x = xor32(x, x >> 16)
+  x = xor32(x, x << 5)
+  return x
+}
