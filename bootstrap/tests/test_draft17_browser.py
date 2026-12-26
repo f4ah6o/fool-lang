@@ -239,9 +239,9 @@ class TestDraft18BrowserBundle(unittest.TestCase):
             )
             if spec["packed"]:
                 self.assertEqual(spec["binding_count"], 3, name)
-                self.assertIn("__ro_pool", spec["code"])
-                self.assertIn("__rw_pool", spec["code"])
-                self.assertIn("__pool_meta", spec["code"])
+                self.assertIn("fool_ro_pool", spec["code"])
+                self.assertIn("fool_rw_pool", spec["code"])
+                self.assertIn("fool_pool_meta", spec["code"])
         for must_be_packed in (
             "scatter_tokens",
             "pir_cap",

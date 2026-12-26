@@ -479,7 +479,18 @@ def make_handler(
                 source = req["source"]
                 compiler_backend = "seed_c0"
                 try:
-                    wasm_bytes = bootstrap.compile_source(source)
+                    compiled = bootstrap.compile_source(source)
+                    if isinstance(compiled, dict):
+                        if compiled.get("status") != 0 or not isinstance(
+                            compiled.get("binary"), (bytes, bytearray)
+                        ):
+                            raise ValueError(
+                                f"bootstrap.compile_source failed: status={compiled.get('status')} "
+                                f"error={compiled.get('error_name')} pos={compiled.get('position')}"
+                            )
+                        wasm_bytes = bytes(compiled["binary"])
+                    else:
+                        wasm_bytes = bytes(compiled)
                 except RuntimeError as seed_err:
                     if saved_g0 is None:
                         raise seed_err

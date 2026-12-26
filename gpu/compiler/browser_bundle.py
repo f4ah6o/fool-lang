@@ -11,12 +11,12 @@ No shader is hand-copied or manually rewritten. For shaders whose storage buffer
 count exceeds WebGPU's baseline ``maxStorageBuffersPerShaderStage = 8`` (such as
 Chromium/Dawn SwiftShader), this module applies a mechanical, deterministic
 3-binding storage-pool transform:
-  - @group(0) @binding(0) var<storage, read>       __ro_pool: array<u32>;
-  - @group(0) @binding(1) var<storage, read_write> __rw_pool: array<u32>;
-  - @group(0) @binding(2) var<storage, read>       __pool_meta: array<u32>;
+  - @group(0) @binding(0) var<storage, read>       fool_ro_pool: array<u32>;
+  - @group(0) @binding(1) var<storage, read_write> fool_rw_pool: array<u32>;
+  - @group(0) @binding(2) var<storage, read>       fool_pool_meta: array<u32>;
 
-where ``__pool_meta[slot * 2u]`` is the u32 word offset into its pool and
-``__pool_meta[slot * 2u + 1u]`` is the u32 word length for original binding
+where ``fool_pool_meta[slot * 2u]`` is the u32 word offset into its pool and
+``fool_pool_meta[slot * 2u + 1u]`` is the u32 word length for original binding
 index ``slot``.
 
 This bundle contains ONLY input-independent compiler shaders, binding metadata,
@@ -63,9 +63,9 @@ _IDENT_CHARS = frozenset(
 )
 
 _POOL_HEADER = (
-    "@group(0) @binding(0) var<storage, read> __ro_pool: array<u32>;\n"
-    "@group(0) @binding(1) var<storage, read_write> __rw_pool: array<u32>;\n"
-    "@group(0) @binding(2) var<storage, read> __pool_meta: array<u32>;"
+    "@group(0) @binding(0) var<storage, read> fool_ro_pool: array<u32>;\n"
+    "@group(0) @binding(1) var<storage, read_write> fool_rw_pool: array<u32>;\n"
+    "@group(0) @binding(2) var<storage, read> fool_pool_meta: array<u32>;"
 )
 
 
@@ -82,7 +82,7 @@ class StorageBinding:
 
     @property
     def pool_name(self) -> str:
-        return "__ro_pool" if self.access == "read" else "__rw_pool"
+        return "fool_ro_pool" if self.access == "read" else "fool_rw_pool"
 
 
 def _is_ident_char(ch: str) -> bool:
@@ -114,8 +114,8 @@ def _rewrite_wgsl_body(body: str, by_name: dict[str, StorageBinding]) -> str:
     """Mechanically rewrite storage buffer accesses to pool accesses.
 
     Preserves // line comments verbatim, rewrites ``arrayLength(&name)`` to
-    ``__pool_meta[slot*2+1]``, and recursively rewrites ``name[expr]`` to
-    ``__ro_pool[__pool_meta[slot*2] + (expr)]`` or ``__rw_pool[...]``.
+    ``fool_pool_meta[slot*2+1]``, and recursively rewrites ``name[expr]`` to
+    ``fool_ro_pool[fool_pool_meta[slot*2] + (expr)]`` or ``fool_rw_pool[...]``.
     """
     out: list[str] = []
     i = 0
@@ -154,7 +154,7 @@ def _rewrite_wgsl_body(body: str, by_name: dict[str, StorageBinding]) -> str:
                         p += 1
                     if target in by_name and p < n and body[p] == ")":
                         b = by_name[target]
-                        out.append(f"__pool_meta[{b.slot * 2 + 1}u]")
+                        out.append(f"fool_pool_meta[{b.slot * 2 + 1}u]")
                         i = p + 1
                         continue
 
@@ -164,7 +164,7 @@ def _rewrite_wgsl_body(body: str, by_name: dict[str, StorageBinding]) -> str:
                 close_pos = _find_matching_bracket(body, j)
                 inner_raw = body[j + 1 : close_pos]
                 inner_rw = _rewrite_wgsl_body(inner_raw, by_name)
-                access_expr = f"{b.pool_name}[__pool_meta[{b.slot * 2}u] + ({inner_rw})]"
+                access_expr = f"{b.pool_name}[fool_pool_meta[{b.slot * 2}u] + ({inner_rw})]"
 
                 if b.elem_type == "i32":
                     # Check if this is a direct assignment `name[idx] = rhs;`
