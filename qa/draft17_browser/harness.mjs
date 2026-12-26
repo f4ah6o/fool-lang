@@ -4,20 +4,25 @@
  * Responsibilities:
  * - Exercises real browser WebGPU APIs (`navigator.gpu`, `requestAdapter`,
  *   `requestDevice`, `createShaderModule` + `getCompilationInfo()`,
- *   `createComputePipelineAsync`, `dispatchWorkgroups`, `mapAsync` readback)
- *   using the repository's real WGSL shaders served from `/api/wgsl`.
- * - Separates adapter classification into `physical_gpu`, `software_webgpu`,
- *   and `unknown` (insufficient/empty info or contradictory signals are
- *   `unknown`, never software and never physical_gpu; absent fallback flag is
- *   never treated as proof of `false`).
- * - When `requireHardware` is true, forbids `forceFallbackAdapter: true` retry
- *   and judges hardware status solely from the actually dispatched GPUDevice.
- * - Separates tokenize dispatch success (`dispatch_ok`) from tokenize
- *   correctness (`tokenize_correctness`: kind, span, and boundary comparison
- *   against an independent reference model, plus 3 negative mutation checks).
- * - Explicitly labels `/api/compile` and its input-mutation test as
- *   `server_reference`, and `/api/saved-g0` as `saved_replay`.
+ *   `createComputePipelineAsync`, `dispatchWorkgroups`, `mapAsync` readback).
+ * - PR 1: Tokenize-only verification (`runFullBrowserVerification`) with
+ *   3-way adapter classification (`physical_gpu`, `software_webgpu`, `unknown`),
+ *   independent tokenize correctness + 3 mutation checks, and explicitly
+ *   separated `server_reference` (`/api/compile`) and `saved_replay` (`/api/saved-g0`).
+ * - PR 2: Full in-browser WebGPU compilation (`runOfflineFullCompileVerification`)
+ *   running `BrowserWebGpuCompiler` from `/compiler_gpu.mjs` using the static
+ *   SSOT WGSL bundle (`/wgsl_bundle.json`) completely offline (zero network
+ *   requests), covering dynamic unseen inputs (constants, branches, loops,
+ *   calls, arrays, syntax error), input-edit mutation, 2x determinism,
+ *   GPU-output-corruption negative test, full scaling ladder
+ *   `1 -> 8 -> 16 -> 67 -> 72 -> 116 -> 203` (`bootstrap.compiler_source()`),
+ *   and cold vs warm metrics.
  */
+
+import {
+  BrowserWebGpuCompiler,
+  GPU_HOST_RESPONSIBILITIES,
+} from './compiler_gpu.mjs';
 
 const WORKGROUP_SIZE = 64;
 const DEFAULT_RULE_OPS = [43, 45, 42, 47];
@@ -43,6 +48,15 @@ function base64ToUint8Array(b64) {
     out[i] = bin.charCodeAt(i);
   }
   return out;
+}
+
+function uint8ArrayToBase64(bytes) {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
 }
 
 function median(values) {
@@ -88,16 +102,6 @@ const HARDWARE_KEYWORDS = [
 
 /**
  * Classify a WebGPU adapter into `physical_gpu`, `software_webgpu`, or `unknown`.
- *
- * Rules (Draft 18 PR 1):
- * - Empty or insufficient info is `unknown` (NEVER coerced to `software_webgpu`
- *   and NEVER promoted to `physical_gpu`).
- * - A missing `isFallbackAdapter` flag is recorded as `null` (`fallback_flag_present: false`)
- *   and NEVER treated as proof that `isFallbackAdapter === false`.
- * - Contradictory signals (e.g., known hardware vendor/device paired with a
- *   software renderer keyword or `isFallbackAdapter === true`, or a software
- *   renderer keyword paired with `isFallbackAdapter === false`) are classified
- *   as `unknown` (`contradictory: true`).
  */
 export function classifyAdapter(adapter) {
   const rawInfo = adapter && adapter.info ? adapter.info : {};
@@ -201,7 +205,6 @@ export function classifyAdapter(adapter) {
 
 /**
  * Independent reference tokenizer matching `gpu/compiler/wgsl.py:tokenize_shader()`.
- * Returns an array of `[kind, start, end]` tuples over UTF-8 byte offsets.
  */
 export function referenceTokenize(sourceText, ruleOps = DEFAULT_RULE_OPS) {
   const bytes = new TextEncoder().encode(sourceText);
@@ -286,10 +289,6 @@ export function referenceTokenize(sourceText, ruleOps = DEFAULT_RULE_OPS) {
   return tokens;
 }
 
-/**
- * Compare GPU-emitted `[kind, start, end]` tokens against the independent
- * reference tokenizer (kind, span, count, and boundary conditions).
- */
 export function verifyTokenizeOutput(
   sourceText,
   actualTokens,
@@ -351,12 +350,6 @@ export function verifyTokenizeOutput(
   };
 }
 
-/**
- * Negative self-checks proving the tokenizer verifier detects:
- * 1. all-zero output
- * 2. trailing-missing token
- * 3. same-count shifted-span mutation
- */
 export function runTokenizeMutationChecks(
   sourceText,
   ruleOps = DEFAULT_RULE_OPS
@@ -364,7 +357,6 @@ export function runTokenizeMutationChecks(
   const baseline = referenceTokenize(sourceText, ruleOps);
   const checks = [];
 
-  // 1. All-zero mutation
   const allZeroRes = verifyTokenizeOutput(sourceText, [], ruleOps);
   checks.push({
     mutation: 'all_zero',
@@ -373,7 +365,6 @@ export function runTokenizeMutationChecks(
     reason: allZeroRes.first_mismatch?.reason || null,
   });
 
-  // 2. Trailing-missing mutation
   const trailingMissing = baseline.slice(0, Math.max(0, baseline.length - 1));
   const trailingRes = verifyTokenizeOutput(sourceText, trailingMissing, ruleOps);
   checks.push({
@@ -383,7 +374,6 @@ export function runTokenizeMutationChecks(
     reason: trailingRes.first_mismatch?.reason || null,
   });
 
-  // 3. Same-count shifted-span mutation
   const shifted = baseline.map((t) => [...t]);
   if (shifted.length > 0) {
     shifted[0][1] += 1;
@@ -405,10 +395,6 @@ export function runTokenizeMutationChecks(
   };
 }
 
-/**
- * Dispatch the real `tokenize_shader()` from `gpu/compiler/wgsl.py` on the
- * given ASCII source string and read back `scan_a`, `byte_kind`, and `byte_len`.
- */
 async function dispatchTokenize(device, pipeline, sourceText) {
   const encoder = new TextEncoder();
   const rawBytes = encoder.encode(sourceText);
@@ -449,7 +435,6 @@ async function dispatchTokenize(device, pipeline, sourceText) {
     size: gmetaU32.byteLength,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  // Packed readback buffer: [scan_a | byte_kind | byte_len]
   const readbackSize = byteSize * 3;
   const readbackBuf = device.createBuffer({
     size: readbackSize,
@@ -536,6 +521,456 @@ async function dispatchTokenize(device, pipeline, sourceText) {
   };
 }
 
+async function acquireWebGpuDevice(requireHardware, label = 'fool-draft18-device') {
+  if (typeof navigator === 'undefined' || !navigator.gpu) {
+    return {
+      ok: false,
+      fallbackRetryAttempted: false,
+      error: 'navigator.gpu is not exposed in this browser context',
+    };
+  }
+
+  let fallbackRetryAttempted = false;
+  let adapter = await navigator.gpu.requestAdapter(
+    requireHardware ? { powerPreference: 'high-performance' } : undefined
+  );
+  if (!adapter && !requireHardware) {
+    fallbackRetryAttempted = true;
+    adapter = await navigator.gpu.requestAdapter({ forceFallbackAdapter: true });
+  }
+  if (!adapter) {
+    return {
+      ok: false,
+      fallbackRetryAttempted,
+      error: requireHardware
+        ? 'navigator.gpu.requestAdapter({powerPreference:"high-performance"}) returned null (fallback retry forbidden in requireHardware mode)'
+        : 'navigator.gpu.requestAdapter() returned null (both default and fallback)',
+    };
+  }
+
+  const classification = classifyAdapter(adapter);
+  let device;
+  try {
+    device = await adapter.requestDevice({ label });
+  } catch (err) {
+    return {
+      ok: false,
+      fallbackRetryAttempted,
+      classification,
+      error: `adapter.requestDevice() failed: ${String(err)}`,
+    };
+  }
+
+  const actualLimits = {
+    maxStorageBufferBindingSize: device.limits.maxStorageBufferBindingSize,
+    maxBufferSize: device.limits.maxBufferSize,
+    maxComputeWorkgroupStorageSize: device.limits.maxComputeWorkgroupStorageSize,
+    maxComputeWorkgroupsPerDimension: device.limits.maxComputeWorkgroupsPerDimension,
+    maxBindGroups: device.limits.maxBindGroups,
+    maxStorageBuffersPerShaderStage: device.limits.maxStorageBuffersPerShaderStage,
+  };
+
+  return {
+    ok: true,
+    fallbackRetryAttempted,
+    adapter,
+    device,
+    classification,
+    actualLimits,
+  };
+}
+
+async function executeWasmInvokes(wasmBytes, invokes) {
+  if (!Array.isArray(invokes) || invokes.length === 0) {
+    return { exec_ok: true, results: [] };
+  }
+  const { instance } = await WebAssembly.instantiate(wasmBytes, {});
+  const results = [];
+  let allOk = true;
+  for (const inv of invokes) {
+    const fn = instance.exports[inv.fn];
+    if (typeof fn !== 'function') {
+      allOk = false;
+      results.push({
+        fn: inv.fn,
+        args: inv.args,
+        expected: inv.expected,
+        actual: null,
+        ok: false,
+        error: `missing export ${inv.fn}`,
+      });
+      continue;
+    }
+    if (inv.mem_u32 && instance.exports.memory) {
+      const { offset = 0, values = [] } = inv.mem_u32;
+      const view = new Uint32Array(
+        instance.exports.memory.buffer,
+        offset,
+        values.length
+      );
+      for (let i = 0; i < values.length; i++) {
+        view[i] = values[i] >>> 0;
+      }
+    }
+    const rawVal = fn(...inv.args);
+    const actual = rawVal >>> 0;
+    const expected = inv.expected >>> 0;
+    const ok = actual === expected;
+    if (!ok) allOk = false;
+    results.push({
+      fn: inv.fn,
+      args: inv.args,
+      expected,
+      actual,
+      ok,
+    });
+  }
+  return { exec_ok: allOk, results };
+}
+
+/**
+ * Draft 18 PR 2: Full in-browser WebGPU compilation verification.
+ * Designed to execute completely OFFLINE (with all network routes aborted and
+ * Service Workers disabled) using only the preloaded `/wgsl_bundle.json`.
+ */
+export async function runOfflineFullCompileVerification(payload = {}) {
+  const requireHardware = Boolean(payload.requireHardware);
+  const bundle =
+    payload.bundle ||
+    (typeof window !== 'undefined' ? window.__WGSL_BUNDLE__ : null);
+
+  const report = {
+    schemaVersion: 'fool-draft18-offline-full-compile/1',
+    available: false,
+    require_hardware: requireHardware,
+    fallback_retry_attempted: false,
+    adapter_classification: null,
+    dispatched_device_evidence: null,
+    actual_limits: null,
+    bundle_info: bundle
+      ? {
+          schemaVersion: bundle.schemaVersion,
+          shader_count: bundle.shader_count,
+          packed_shader_count: bundle.packed_shader_count,
+          packed_shaders: bundle.packed_shaders,
+        }
+      : null,
+    gpu_host_responsibilities: GPU_HOST_RESPONSIBILITIES,
+    shader_validation: null,
+    dynamic_cases: [],
+    input_mutation: null,
+    determinism: null,
+    gpu_corruption_negative: null,
+    ladder_cases: [],
+    cold_warm_metrics: null,
+    compiler_203_g0: null,
+    device_lost: null,
+    uncaptured_errors: [],
+    error: null,
+  };
+
+  if (!bundle || !bundle.shaders) {
+    report.error = 'Preloaded /wgsl_bundle.json is missing';
+    return report;
+  }
+
+  const acq = await acquireWebGpuDevice(
+    requireHardware,
+    'fool-draft18-full-compiler'
+  );
+  report.fallback_retry_attempted = acq.fallbackRetryAttempted;
+  if (acq.classification) report.adapter_classification = acq.classification;
+  if (!acq.ok) {
+    report.error = acq.error;
+    return report;
+  }
+
+  const { device, classification, actualLimits } = acq;
+  report.available = true;
+  report.actual_limits = actualLimits;
+
+  let deviceLostObserved = null;
+  if (device.lost && typeof device.lost.then === 'function') {
+    device.lost.then((info) => {
+      if (info && info.reason !== 'destroyed') {
+        deviceLostObserved = {
+          reason: info.reason || 'unknown',
+          message: info.message || '',
+        };
+        report.device_lost = deviceLostObserved;
+      }
+    });
+  }
+  if (typeof device.addEventListener === 'function') {
+    device.addEventListener('uncapturederror', (ev) => {
+      const msg =
+        ev && ev.error ? ev.error.message || String(ev.error) : String(ev);
+      report.uncaptured_errors.push(msg);
+    });
+  }
+
+  let totalDispatches = 0;
+  let totalReadbacks = 0;
+  const compiler = new BrowserWebGpuCompiler(device, bundle);
+
+  const compileOne = async (tc, extraOpts = {}) => {
+    const rawSrc = new TextEncoder().encode(tc.source);
+    const inputSha = await sha256Hex(rawSrc);
+    const res = await compiler.compile(tc.source, extraOpts);
+    totalDispatches += res.counters.dispatches;
+    totalReadbacks += res.counters.readbacks;
+
+    if (tc.expect_rejected) {
+      const rejectedOk =
+        res.status === 'rejected' &&
+        res.wasmBytes === null &&
+        Array.isArray(res.diagnostics) &&
+        res.diagnostics.length > 0;
+      return {
+        id: tc.id,
+        category: tc.category || 'syntax_error',
+        expect_rejected: true,
+        input_bytes: rawSrc.length,
+        input_sha256: inputSha,
+        compile_status: res.status,
+        diagnostics: res.diagnostics,
+        wasm_bytes: 0,
+        wasm_valid: false,
+        timings_ms: res.timings_ms,
+        counters: res.counters,
+        status: rejectedOk ? 'PASS' : 'FAIL',
+      };
+    }
+
+    if (res.status !== 'ok' || !res.wasmBytes) {
+      return {
+        id: tc.id,
+        category: tc.category || 'compile',
+        input_bytes: rawSrc.length,
+        input_sha256: inputSha,
+        compile_status: res.status,
+        diagnostics: res.diagnostics,
+        bad_ops: res.bad_ops || [],
+        wasm_bytes: 0,
+        wasm_valid: false,
+        timings_ms: res.timings_ms,
+        counters: res.counters,
+        status: 'FAIL',
+      };
+    }
+
+    const wasmBytes = res.wasmBytes;
+    const wasmValid = WebAssembly.validate(wasmBytes);
+    const wasmSha = await sha256Hex(wasmBytes);
+    let exportNames = [];
+    if (wasmValid) {
+      const mod = new WebAssembly.Module(wasmBytes);
+      exportNames = WebAssembly.Module.exports(mod).map((e) => e.name);
+    }
+
+    const invokes = tc.invokes || (tc.invoke ? [tc.invoke] : []);
+    const execInfo = wasmValid
+      ? await executeWasmInvokes(wasmBytes, invokes)
+      : { exec_ok: false, results: [] };
+
+    const ok = wasmValid && execInfo.exec_ok;
+    return {
+      id: tc.id,
+      category: tc.category || 'compile',
+      function_count: res.function_count,
+      token_count: res.token_count,
+      instruction_count: res.instruction_count,
+      front_steps: res.front_steps,
+      input_bytes: rawSrc.length,
+      input_sha256: inputSha,
+      wasm_bytes: wasmBytes.length,
+      wasm_sha256: wasmSha,
+      wasm_valid: wasmValid,
+      export_count: exportNames.length,
+      exports_sample: exportNames.slice(0, 10),
+      exec_ok: execInfo.exec_ok,
+      exec_results: execInfo.results,
+      timings_ms: res.timings_ms,
+      counters: res.counters,
+      status: ok ? 'PASS' : 'FAIL',
+      _wasmBytes: wasmBytes,
+    };
+  };
+
+  try {
+    // 1. Validate all core shaders (Phase 1 + 2 + 3)
+    report.shader_validation = await compiler.validateAllCoreShaders();
+
+    // 2. Dynamic unseen cases (constants, branches, loops, calls, arrays, syntax error)
+    for (const tc of payload.dynamicCases || []) {
+      const entry = await compileOne(tc);
+      delete entry._wasmBytes;
+      report.dynamic_cases.push(entry);
+    }
+
+    // 3. Offline WebGPU input-edit mutation test
+    if (payload.mutationPair) {
+      const base = await compileOne(payload.mutationPair.base);
+      const mutated = await compileOne(payload.mutationPair.mutated);
+      delete base._wasmBytes;
+      delete mutated._wasmBytes;
+      const wasmChanged =
+        Boolean(base.wasm_sha256) &&
+        Boolean(mutated.wasm_sha256) &&
+        base.wasm_sha256 !== mutated.wasm_sha256;
+      const baseVal = base.exec_results?.[0]?.actual;
+      const mutVal = mutated.exec_results?.[0]?.actual;
+      const resultChanged =
+        baseVal !== undefined && mutVal !== undefined && baseVal !== mutVal;
+      const ok =
+        base.status === 'PASS' &&
+        mutated.status === 'PASS' &&
+        wasmChanged &&
+        resultChanged;
+      report.input_mutation = {
+        mode: 'browser_full_compile',
+        status: ok ? 'PASS' : 'FAIL',
+        base,
+        mutated,
+        wasm_changed: wasmChanged,
+        result_changed: resultChanged,
+      };
+    }
+
+    // 4. 2x identical input byte-for-byte determinism check
+    if (payload.determinismCase) {
+      const r1 = await compileOne(payload.determinismCase);
+      const r2 = await compileOne(payload.determinismCase);
+      delete r1._wasmBytes;
+      delete r2._wasmBytes;
+      const byteIdentical =
+        r1.status === 'PASS' &&
+        r2.status === 'PASS' &&
+        r1.wasm_bytes === r2.wasm_bytes &&
+        r1.wasm_sha256 === r2.wasm_sha256;
+      report.determinism = {
+        status: byteIdentical ? 'PASS' : 'FAIL',
+        byte_identical: byteIdentical,
+        wasm_bytes: r1.wasm_bytes,
+        run1_sha256: r1.wasm_sha256,
+        run2_sha256: r2.wasm_sha256,
+      };
+    }
+
+    // 5. GPU-output-corruption negative test (mutates GPU moduleBuf[0] -> 0xFF before readback)
+    if (payload.corruptionCase) {
+      const corrupt = await compileOne(payload.corruptionCase, {
+        corruptGpuOutput: true,
+      });
+      delete corrupt._wasmBytes;
+      const detected = corrupt.wasm_valid === false && corrupt.status === 'FAIL';
+      report.gpu_corruption_negative = {
+        status: detected ? 'PASS' : 'FAIL',
+        detected,
+        wasm_valid_on_corrupted: corrupt.wasm_valid,
+        wasm_bytes: corrupt.wasm_bytes,
+        wasm_sha256: corrupt.wasm_sha256,
+      };
+    }
+
+    // 6. Scaling ladder: 1 -> 8 -> 16 -> 67 -> 72 -> 116 -> 203 (unmodified)
+    for (const rung of payload.ladderCases || []) {
+      const entry = await compileOne(rung);
+      const rawWasm = entry._wasmBytes;
+      delete entry._wasmBytes;
+      entry.rung = rung.rung;
+      report.ladder_cases.push(entry);
+
+      if (rung.rung === 203 && entry.status === 'PASS' && rawWasm) {
+        report.compiler_203_g0 = {
+          input_bytes: entry.input_bytes,
+          input_sha256: entry.input_sha256,
+          function_count: entry.function_count,
+          wasm_bytes: entry.wasm_bytes,
+          wasm_sha256: entry.wasm_sha256,
+          wasm_valid: entry.wasm_valid,
+          export_count: entry.export_count,
+          timings_ms: entry.timings_ms,
+          counters: entry.counters,
+          wasm_base64: uint8ArrayToBase64(rawWasm),
+        };
+      }
+      if (entry.status !== 'PASS') {
+        break;
+      }
+    }
+
+    // 7. Cold vs Warm benchmark on rung 1 (fresh compiler instance)
+    const benchRung = (payload.ladderCases || [])[0];
+    if (benchRung) {
+      const coldCompiler = new BrowserWebGpuCompiler(device, bundle);
+      try {
+        const coldRes = await coldCompiler.compile(benchRung.source);
+        totalDispatches += coldRes.counters.dispatches;
+        totalReadbacks += coldRes.counters.readbacks;
+        const warmSamples = [];
+        let warmPipelineCreations = 0;
+        let warmDispatches = 0;
+        let warmReadbacks = 0;
+        let warmReadbackBytes = 0;
+        let warmUploadBytes = 0;
+        for (let i = 0; i < 3; i++) {
+          const w = await coldCompiler.compile(benchRung.source);
+          warmSamples.push(w.timings_ms.total);
+          warmPipelineCreations += w.counters.pipeline_creations;
+          warmDispatches = w.counters.dispatches;
+          warmReadbacks = w.counters.readbacks;
+          warmReadbackBytes = w.counters.readback_bytes;
+          warmUploadBytes = w.counters.upload_bytes;
+          totalDispatches += w.counters.dispatches;
+          totalReadbacks += w.counters.readbacks;
+        }
+        report.cold_warm_metrics = {
+          case_id: benchRung.id,
+          source_bytes: new TextEncoder().encode(benchRung.source).length,
+          cold_ms: coldRes.timings_ms.total,
+          cold_pipeline_creations: coldRes.counters.pipeline_creations,
+          cold_dispatches: coldRes.counters.dispatches,
+          cold_readbacks: coldRes.counters.readbacks,
+          cold_readback_bytes: coldRes.counters.readback_bytes,
+          cold_upload_bytes: coldRes.counters.upload_bytes,
+          warm_samples_ms: warmSamples,
+          warm_median_ms: Number(median(warmSamples).toFixed(3)),
+          warm_pipeline_creations: warmPipelineCreations,
+          warm_dispatches: warmDispatches,
+          warm_readbacks: warmReadbacks,
+          warm_readback_bytes: warmReadbackBytes,
+          warm_upload_bytes: warmUploadBytes,
+        };
+      } finally {
+        coldCompiler.destroy();
+      }
+    }
+
+    if (device.queue && typeof device.queue.onSubmittedWorkDone === 'function') {
+      await device.queue.onSubmittedWorkDone();
+    }
+    await Promise.resolve();
+
+    report.dispatched_device_evidence = {
+      device_label: device.label || 'fool-draft18-full-compiler',
+      adapter_classification: classification,
+      actual_limits: actualLimits,
+      dispatches_executed: totalDispatches,
+      readbacks_executed: totalReadbacks,
+      device_lost: deviceLostObserved,
+      uncaptured_error_count: report.uncaptured_errors.length,
+    };
+  } catch (err) {
+    report.error = `${err && err.name ? err.name : 'Error'}: ${err && err.message ? err.message : String(err)}`;
+  } finally {
+    compiler.destroy();
+    device.destroy();
+  }
+
+  return report;
+}
+
 export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
   const requireHardware = Boolean(options.requireHardware);
   const result = {
@@ -561,36 +996,15 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     error: null,
   };
 
-  if (typeof navigator === 'undefined' || !navigator.gpu) {
-    result.error = 'navigator.gpu is not exposed in this browser context';
+  const acq = await acquireWebGpuDevice(requireHardware, 'fool-draft18-device');
+  result.fallback_retry_attempted = acq.fallbackRetryAttempted;
+  if (acq.classification) result.adapter_classification = acq.classification;
+  if (!acq.ok) {
+    result.error = acq.error;
     return result;
   }
 
-  let adapter = await navigator.gpu.requestAdapter(
-    requireHardware ? { powerPreference: 'high-performance' } : undefined
-  );
-  if (!adapter && !requireHardware) {
-    result.fallback_retry_attempted = true;
-    adapter = await navigator.gpu.requestAdapter({ forceFallbackAdapter: true });
-  }
-  if (!adapter) {
-    result.error = requireHardware
-      ? 'navigator.gpu.requestAdapter({powerPreference:"high-performance"}) returned null (fallback retry forbidden in requireHardware mode)'
-      : 'navigator.gpu.requestAdapter() returned null (both default and fallback)';
-    return result;
-  }
-
-  const cls = classifyAdapter(adapter);
-  result.adapter_classification = cls;
-
-  let device;
-  try {
-    device = await adapter.requestDevice({ label: 'fool-draft18-device' });
-  } catch (err) {
-    result.error = `adapter.requestDevice() failed: ${String(err)}`;
-    return result;
-  }
-
+  const { device, classification: cls, actualLimits } = acq;
   let deviceLostObserved = null;
   if (device.lost && typeof device.lost.then === 'function') {
     device.lost.then((info) => {
@@ -605,24 +1019,15 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
   }
   if (typeof device.addEventListener === 'function') {
     device.addEventListener('uncapturederror', (ev) => {
-      const msg = ev && ev.error ? ev.error.message || String(ev.error) : String(ev);
+      const msg =
+        ev && ev.error ? ev.error.message || String(ev.error) : String(ev);
       result.uncaptured_errors.push(msg);
     });
   }
 
   result.available = true;
-  result.actual_limits = {
-    maxStorageBufferBindingSize: device.limits.maxStorageBufferBindingSize,
-    maxBufferSize: device.limits.maxBufferSize,
-    maxComputeWorkgroupStorageSize: device.limits.maxComputeWorkgroupStorageSize,
-    maxComputeWorkgroupsPerDimension:
-      device.limits.maxComputeWorkgroupsPerDimension,
-    maxBindGroups: device.limits.maxBindGroups,
-    maxStorageBuffersPerShaderStage:
-      device.limits.maxStorageBuffersPerShaderStage,
-  };
+  result.actual_limits = actualLimits;
 
-  // 1. Compile real WGSL shaders served from gpu/compiler/wgsl.py
   const modules = {};
   for (const [name, entry] of Object.entries(wgslPayload.shaders)) {
     const mod = device.createShaderModule({ label: name, code: entry.code });
@@ -658,7 +1063,6 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     return result;
   }
 
-  // 2. Create compute pipeline for real `tokenize_shader()`
   const pipeline = await device.createComputePipelineAsync({
     label: 'fool-tokenize-pipeline',
     layout: 'auto',
@@ -667,7 +1071,6 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
   result.pipeline_created = true;
   result.pipeline_creations = 1;
 
-  // 3. Dispatch real tokenize compute shader across scaling cases (small -> 203-fn)
   let totalDispatches = 0;
   let totalReadbacks = 0;
   let totalReadbackBytes = 0;
@@ -702,7 +1105,6 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     }
   }
 
-  // 4. Tokenize verifier negative mutation self-checks
   const sampleSrc =
     casesPayload.cases && casesPayload.cases[0]
       ? casesPayload.cases[0].source
@@ -712,7 +1114,6 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     DEFAULT_RULE_OPS
   );
 
-  // 5. Cold vs Warm measurement on the smallest case (1 cold + 5 warm)
   const benchCase = casesPayload.cases[0];
   if (benchCase) {
     const coldPipeline = await device.createComputePipelineAsync({
@@ -751,13 +1152,11 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     };
   }
 
-  // Settle submitted GPU work and microtasks before snapshotting device health.
   if (device.queue && typeof device.queue.onSubmittedWorkDone === 'function') {
     await device.queue.onSubmittedWorkDone();
   }
   await Promise.resolve();
 
-  // Record evidence strictly from the device that actually executed dispatches.
   result.dispatched_device_evidence = {
     device_label: device.label || 'fool-draft18-device',
     adapter_classification: cls,
@@ -954,7 +1353,7 @@ export async function runFullBrowserVerification(options = {}) {
   const serverRefOk = serverRefCasesOk && inputMutation.status === 'PASS';
 
   const report = {
-    schemaVersion: 'fool-draft18-browser-harness/1',
+    schemaVersion: 'fool-draft18-browser-harness/2',
     origin: typeof window !== 'undefined' ? window.location.origin : '',
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     require_hardware: requireHardware,
@@ -979,9 +1378,9 @@ export async function runFullBrowserVerification(options = {}) {
       },
       browser_full_compile: {
         status: 'UNAVAILABLE',
-        full_browser_compile_implemented: false,
+        full_browser_compile_implemented: true,
         detail:
-          'In-browser full WebGPU Wasm compilation is not yet implemented in PR 1 (scheduled for PR 2)',
+          'Run runOfflineFullCompileVerification() after blocking network routes to verify full offline browser WebGPU compilation',
       },
       physical_gpu: {
         status: isHardware ? (tokenizeOk ? 'PASS' : 'FAIL') : 'UNAVAILABLE',
@@ -1024,7 +1423,7 @@ export async function runFullBrowserVerification(options = {}) {
 function renderReport(report) {
   if (typeof document === 'undefined') return;
   const tbody = document.getElementById('modes-table-body');
-  if (tbody) {
+  if (tbody && report.modes) {
     tbody.innerHTML = Object.entries(report.modes)
       .map(
         ([mode, info]) =>
@@ -1038,8 +1437,20 @@ function renderReport(report) {
   }
 }
 
+if (typeof window !== 'undefined' && typeof fetch === 'function') {
+  window.__WGSL_BUNDLE__ = null;
+  window.__WGSL_BUNDLE_READY__ = fetch('/wgsl_bundle.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((b) => {
+      window.__WGSL_BUNDLE__ = b;
+      return b;
+    })
+    .catch(() => null);
+}
+
 if (typeof document !== 'undefined') {
   const btnRunAll = document.getElementById('btn-run-all');
+  const btnCompileGpu = document.getElementById('btn-compile-gpu');
   const btnCompileOne = document.getElementById('btn-compile-one');
   const btnMutate = document.getElementById('btn-mutate');
   const sourceInput = document.getElementById('source-input');
@@ -1050,6 +1461,41 @@ if (typeof document !== 'undefined') {
       runFullBrowserVerification().catch((e) => {
         if (interactiveStatus) interactiveStatus.textContent = `Error: ${e}`;
       });
+    });
+  }
+
+  if (btnCompileGpu && sourceInput) {
+    btnCompileGpu.addEventListener('click', async () => {
+      try {
+        const bundle = await window.__WGSL_BUNDLE_READY__;
+        const acq = await acquireWebGpuDevice(false, 'fool-interactive-gpu');
+        if (!acq.ok) {
+          if (interactiveStatus) {
+            interactiveStatus.textContent = `[browser_full_compile] UNAVAILABLE: ${acq.error}`;
+          }
+          return;
+        }
+        const compiler = new BrowserWebGpuCompiler(acq.device, bundle);
+        try {
+          const res = await compiler.compile(sourceInput.value);
+          if (res.status !== 'ok' || !res.wasmBytes) {
+            if (interactiveStatus) {
+              interactiveStatus.textContent = `[browser_full_compile] status=${res.status}, diagnostics=${JSON.stringify(res.diagnostics)}`;
+            }
+            return;
+          }
+          const valid = WebAssembly.validate(res.wasmBytes);
+          const sha = await sha256Hex(res.wasmBytes);
+          if (interactiveStatus) {
+            interactiveStatus.textContent = `[browser_full_compile] (${acq.classification.mode}) Wasm valid=${valid}, bytes=${res.wasmBytes.length}, sha256=${sha}, dispatches=${res.counters.dispatches}, total_ms=${res.timings_ms.total}`;
+          }
+        } finally {
+          compiler.destroy();
+          acq.device.destroy();
+        }
+      } catch (e) {
+        if (interactiveStatus) interactiveStatus.textContent = `Error: ${e}`;
+      }
     });
   }
 
@@ -1078,6 +1524,7 @@ if (typeof document !== 'undefined') {
 
 if (typeof window !== 'undefined') {
   window.runFullBrowserVerification = runFullBrowserVerification;
+  window.runOfflineFullCompileVerification = runOfflineFullCompileVerification;
   window.classifyAdapter = classifyAdapter;
   window.referenceTokenize = referenceTokenize;
   window.verifyTokenizeOutput = verifyTokenizeOutput;
