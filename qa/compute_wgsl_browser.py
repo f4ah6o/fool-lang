@@ -6,9 +6,11 @@ emit machine-readable adapter + dispatch + readback evidence.
 from __future__ import annotations
 
 import argparse
+import http.server
 import json
 import random
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,20 +149,41 @@ async ({ wgsl, states, inputs, heavyIters }) => {
 }
 """
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--enable-unsafe-webgpu", "--use-gl=angle", "--use-angle=swiftshader"],
-        )
-        try:
-            page = browser.new_page()
-            page.goto("about:blank")
-            res = page.evaluate(
-                js_runner,
-                {"wgsl": wgsl, "states": states, "inputs": inputs, "heavyIters": heavy_iters},
+    class _MinimalHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"<!doctype html><html><body>compute-wgsl</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MinimalHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--enable-unsafe-webgpu", "--use-gl=angle", "--use-angle=swiftshader"],
             )
-        finally:
-            browser.close()
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/", wait_until="load")
+                res = page.evaluate(
+                    js_runner,
+                    {"wgsl": wgsl, "states": states, "inputs": inputs, "heavyIters": heavy_iters},
+                )
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
 
     if not res.get("ok"):
         return {
