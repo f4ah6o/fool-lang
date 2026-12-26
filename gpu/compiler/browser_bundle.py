@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib
 import json
 import re
 import sys
@@ -39,7 +40,8 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from gpu.compiler import program_wasm, wgsl
+program_wasm = importlib.import_module("gpu.compiler.program_wasm")
+wgsl = importlib.import_module("gpu.compiler.wgsl")
 
 SCHEMA_VERSION = "fool-draft18-wgsl-bundle/1"
 MAX_SCAN_LOG2 = 20  # offsets 1 .. 524288 (covers up to 1,048,576 elements)
