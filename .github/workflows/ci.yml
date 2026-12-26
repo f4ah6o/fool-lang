@@ -247,6 +247,21 @@ jobs:
           python qa/draft17_native_gpu.py --group contract --json "$RUNNER_TEMP/draft17-native-contract.json"
           python qa/draft17_browser_verify.py --static-only --json "$RUNNER_TEMP/draft18-static-audit.json"
 
+      - name: Compute batch Wasm/WGSL tests & provenance export (kernel.mbt integration)
+        run: |
+          set -euo pipefail
+          python -m unittest -v targets.tests.test_compute_wgsl
+          python tools/export_compute_artifact.py --out "$RUNNER_TEMP/fool-compute-artifact" --verify
+          ls -la "$RUNNER_TEMP/fool-compute-artifact"
+
+      - name: Upload compute batch artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fool-compute-artifact
+          path: ${{ runner.temp }}/fool-compute-artifact
+          if-no-files-found: error
+          retention-days: 30
+
   browser-integration:
     name: Browser WebGPU integration (Playwright SwiftShader)
     runs-on: ubuntu-latest
@@ -310,6 +325,20 @@ jobs:
         with:
           name: draft19-browser-integration-report
           path: ${{ runner.temp }}/draft19-browser-integration.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Run Compute WGSL browser WebGPU verification (Playwright SwiftShader)
+        run: |
+          set -euo pipefail
+          python qa/compute_wgsl_browser.py --json "$RUNNER_TEMP/compute-wgsl-browser.json"
+
+      - name: Upload Compute WGSL browser verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compute-wgsl-browser-report
+          path: ${{ runner.temp }}/compute-wgsl-browser.json
           if-no-files-found: ignore
           retention-days: 14
 
