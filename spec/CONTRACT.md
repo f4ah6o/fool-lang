@@ -170,11 +170,15 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 - **実行主体の明示的分離（modes）**:
   - `static_audit`: `node qa/browser_smoke.mjs` による静的 WGSL 8,192 B `var<private>` 予算監査。
   - `browser_tokenize`: ブラウザ内 `navigator.gpu` で実 WGSL をコンパイルし、`tokenize` シェーダを dispatch / readback して、独立参照モデルと `kind`・`span` (`[start, end)`)・境界条件を照合する判定。dispatch 成功（`dispatch_ok`）と字句解析正しさ（`tokenize_correctness`）を別観測項目とする。
-  - `browser_full_compile`: 静的資産読込後にネットワークを遮断したページ（Service Worker 無効）で、ブラウザ内 WebGPU の解析・生成経路を通して Wasm を生成・検証・実行し、入力編集による結果差と同一入力のバイト決定性を確認する判定。未実装または未実行のまま `PASS` にしない。
-  - `physical_gpu`: 実際に dispatch した `GPUDevice` の証跡から物理 GPU と判定できた場合のみの合否。任意モード時の物理 GPU 不在はソフトウェア試験を落とさない。
-  - `software_webgpu`: 実際に dispatch した `GPUDevice` が SwiftShader / llvmpipe 等のソフトウェアアダプタである場合の合否。
+  - `browser_full_compile`: `server_reference` / `saved_replay` とは別コンテキストの隔離ページ（Service Worker 無効・静的資産 allowlist のみ読込・`context.route("**/*", ...)` でコンテキスト全体遮断・注入プローブ `/api/offline-probe` で `blocked=true` かつ `recorded=true` を実証）で、ブラウザ内 WebGPU の解析・生成経路を通して Wasm を生成・検証・実行し、SSOT コアシェーダ一致・入力編集による結果差・同一入力の 2 回バイト決定性・GPU 出力破損負例・GPU IR 破損負例・未改変 `1→8→16→67→72→116→203` ラダー・独立 Wasm 1.0 / ABI v2 検査を確認する判定。`offline_network_requests=None` を `[]` に丸めず、空バイト・破損・ABI 違反・すり替え出力・未実装・未実行をすべて `FAIL` または `UNAVAILABLE` とし、上流 `browser_full_compile=FAIL` 時は下流 `browser_g0_self_exec` / `browser_g0_fixed_point` を `PASS` にしない。
+  - `browser_g0_self_exec`: ブラウザ内 WebGPU が生成した 203 関数 `G0` を別プロセスの Node `bootstrap/host10.mjs` 上で実行し、未見子プログラムをコンパイル・`WebAssembly.validate`・実行して期待値と照合する判定（`G0` の SHA-256 を上流と結び付ける）。
+  - `browser_g0_fixed_point`: ブラウザ内 WebGPU が生成した 203 関数 `G0` から別プロセスの Node `bootstrap/host10.mjs` で `G0 → G1 → G2 → G3` を連鎖生成し、fresh CPU `Stage2/Stage3` と生バイト一致（`G1 == G2 == G3 == C2 == C3`）を確認する判定。
+  - `physical_gpu`: `browser_tokenize` と `browser_full_compile` の双方で実際に dispatch した `GPUDevice` 証跡（`dispatched_device_evidence`）が `physical_gpu` と一致し PASS した場合のみ `PASS`。段階間でデバイス種別が不一致（例: 片方が `physical_gpu`、他方が `software_webgpu`/`unknown`）または `device.lost` 時は `FAIL`、任意モード時の物理 GPU 不在やフルコンパイル未実行は `UNAVAILABLE`。
+  - `software_webgpu`: `browser_tokenize` と `browser_full_compile` の双方で実際に dispatch した `GPUDevice` 証跡がソフトウェアアダプタで一致し PASS した場合の合否。
   - `saved_replay`: 保存済み `G0` アーティファクト（`/api/saved-g0`）の検証・SHA-256 照合。ブラウザ内生成の成功に数えない。
   - `server_reference`: `/api/compile`（Python ホスト側の `bootstrap.compile_source` または保存 G0 + Node）による参照コンパイルおよび入力変更試験。ブラウザ GPU 生成の証拠にしない。
+- **SSOT 静的 WGSL バンドルと 8 バインディング上限対応**:
+  - `gpu/compiler/browser_bundle.py` はリポジトリの WGSL 正本と `language/v1.fool` 規則表のみから入力非依存の `wgsl_bundle.json` を決定的に出力し、入力ごとのトークン・IR・Wasm・期待値を埋め込まない。`maxStorageBuffersPerShaderStage = 8` を超えるシェーダは 3 バインディング（`fool_ro_pool` / `fool_rw_pool` / `fool_pool_meta`）へ機械的にパックする。詳細は [docs/DRAFT18-BROWSER.md](../docs/DRAFT18-BROWSER.md)。
 - **必須モード選択と終了コード**:
   - CLI は `--require-mode <mode>`（複数指定可）、`--require-hardware`、`--static-only` で必須モードを明示する。
   - 終了コードは、必須モードに 1 件でも `FAIL` があれば `1`（`FAIL` は `UNAVAILABLE` より優先）、`FAIL` がなく必須モードに 1 件でも `UNAVAILABLE` があれば `77`、全必須モードが明示的に `PASS` のときのみ `0` とする。`status != "FAIL"` だけで `PASS` にしてはならない。
