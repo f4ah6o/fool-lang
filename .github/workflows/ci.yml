@@ -239,7 +239,8 @@ jobs:
           python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
       - name: Draft 17/18 native GPU contract & browser static/unit tests (CPU)
-        run: |\n          set -euo pipefail
+        run: |
+          set -euo pipefail
           python -m unittest -v bootstrap/tests/test_draft17_native_gpu.py bootstrap/tests/test_draft17_browser.py
           python qa/draft17_native_gpu.py --group contract --json "$RUNNER_TEMP/draft17-native-contract.json"
           python qa/draft17_browser_verify.py --static-only --json "$RUNNER_TEMP/draft18-static-audit.json"
