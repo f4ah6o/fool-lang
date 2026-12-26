@@ -286,7 +286,7 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
 
-      - name: Run Browser WebGPU full-compile, offline isolation, and G0 fixed-point verification
+      - name: Run Browser WebGPU full-compile, offline isolation, in-page G0 exec, fixed-point, and GPU optimization verification
         run: |
           set -euo pipefail
           python qa/draft17_browser_verify.py \
@@ -295,18 +295,21 @@ jobs:
             --require-mode browser_full_compile \
             --require-mode browser_g0_self_exec \
             --require-mode browser_g0_fixed_point \
+            --require-mode browser_g0_inpage_exec \
+            --require-mode browser_g0_inpage_fixed_point \
+            --require-mode browser_gpu_optimization \
             --require-mode software_webgpu \
             --require-mode saved_replay \
             --require-mode server_reference \
-            --json "$RUNNER_TEMP/draft18-browser-integration.json"
+            --json "$RUNNER_TEMP/draft19-browser-integration.json"
           python -m unittest -v bootstrap/tests/test_draft17_browser.py
 
-      - name: Upload Draft 18 browser integration report
+      - name: Upload Draft 19 browser integration report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: draft18-browser-integration-report
-          path: ${{ runner.temp }}/draft18-browser-integration.json
+          name: draft19-browser-integration-report
+          path: ${{ runner.temp }}/draft19-browser-integration.json
           if-no-files-found: ignore
           retention-days: 14
 

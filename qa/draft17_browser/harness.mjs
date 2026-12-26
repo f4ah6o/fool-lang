@@ -23,6 +23,11 @@ import {
   BrowserWebGpuCompiler,
   GPU_HOST_RESPONSIBILITIES,
 } from './compiler_gpu.mjs';
+import {
+  runInPageAbiChecks,
+  runInPageDifferentialSuite,
+  runInPageFixedPointChain,
+} from './inpage_g0_runner.mjs';
 
 const WORKGROUP_SIZE = 64;
 const DEFAULT_RULE_OPS = [43, 45, 42, 47];
@@ -665,6 +670,10 @@ export async function runOfflineFullCompileVerification(payload = {}) {
     ladder_cases: [],
     cold_warm_metrics: null,
     compiler_203_g0: null,
+    gpu_optimization_benchmark: null,
+    inpage_g0_abi: null,
+    inpage_g0_differential: null,
+    inpage_g0_fixed_point: null,
     device_lost: null,
     uncaptured_errors: [],
     error: null,
@@ -902,6 +911,8 @@ export async function runOfflineFullCompileVerification(payload = {}) {
     }
 
     // 6. Scaling ladder: 1 -> 8 -> 16 -> 67 -> 72 -> 116 -> 203 (unmodified)
+    let rawG0Bytes = null;
+    let compilerSourceForInpage = null;
     for (const rung of payload.ladderCases || []) {
       const entry = await compileOne(rung);
       const rawWasm = entry._wasmBytes;
@@ -910,6 +921,8 @@ export async function runOfflineFullCompileVerification(payload = {}) {
       report.ladder_cases.push(entry);
 
       if (rung.rung === 203 && entry.status === 'PASS' && rawWasm) {
+        rawG0Bytes = rawWasm;
+        compilerSourceForInpage = rung.source;
         report.compiler_203_g0 = {
           input_bytes: entry.input_bytes,
           input_sha256: entry.input_sha256,
@@ -942,6 +955,7 @@ export async function runOfflineFullCompileVerification(payload = {}) {
         let warmReadbacks = 0;
         let warmReadbackBytes = 0;
         let warmUploadBytes = 0;
+        let warmQueueSubmits = 0;
         for (let i = 0; i < 3; i++) {
           const w = await coldCompiler.compile(benchRung.source);
           warmSamples.push(w.timings_ms.total);
@@ -950,6 +964,7 @@ export async function runOfflineFullCompileVerification(payload = {}) {
           warmReadbacks = w.counters.readbacks;
           warmReadbackBytes = w.counters.readback_bytes;
           warmUploadBytes = w.counters.upload_bytes;
+          warmQueueSubmits = w.counters.queue_submits;
           totalDispatches += w.counters.dispatches;
           totalReadbacks += w.counters.readbacks;
         }
@@ -962,6 +977,7 @@ export async function runOfflineFullCompileVerification(payload = {}) {
           cold_readbacks: coldRes.counters.readbacks,
           cold_readback_bytes: coldRes.counters.readback_bytes,
           cold_upload_bytes: coldRes.counters.upload_bytes,
+          cold_queue_submits: coldRes.counters.queue_submits,
           warm_samples_ms: warmSamples,
           warm_median_ms: Number(median(warmSamples).toFixed(3)),
           warm_pipeline_creations: warmPipelineCreations,
@@ -969,9 +985,118 @@ export async function runOfflineFullCompileVerification(payload = {}) {
           warm_readbacks: warmReadbacks,
           warm_readback_bytes: warmReadbackBytes,
           warm_upload_bytes: warmUploadBytes,
+          warm_queue_submits: warmQueueSubmits,
         };
       } finally {
         coldCompiler.destroy();
+      }
+    }
+
+    // 8. Draft 19 same-machine before/after GPU optimization benchmark
+    // Compares unbatched pir_front (batchFrontSteps=1) vs batched pir_front ('auto')
+    // on identical inputs and warm pipelines, asserting byte-for-byte SHA-256 identity.
+    const optTargets = (payload.ladderCases || []).filter(
+      (r) => r.rung === 16 || r.rung === 67
+    );
+    if (optTargets.length > 0) {
+      const optCases = [];
+      let allOptOk = true;
+      for (const target of optTargets) {
+        const baseRes = await compiler.compile(target.source, {
+          batchFrontSteps: 1,
+        });
+        totalDispatches += baseRes.counters.dispatches;
+        totalReadbacks += baseRes.counters.readbacks;
+        const optRes = await compiler.compile(target.source, {
+          batchFrontSteps: 'auto',
+        });
+        totalDispatches += optRes.counters.dispatches;
+        totalReadbacks += optRes.counters.readbacks;
+
+        const baseSha =
+          baseRes.status === 'ok' && baseRes.wasmBytes
+            ? await sha256Hex(baseRes.wasmBytes)
+            : null;
+        const optSha =
+          optRes.status === 'ok' && optRes.wasmBytes
+            ? await sha256Hex(optRes.wasmBytes)
+            : null;
+        const byteIdentical = Boolean(
+          baseSha &&
+            optSha &&
+            baseSha === optSha &&
+            baseRes.wasm_bytes === optRes.wasm_bytes
+        );
+        const readbacksReduced =
+          optRes.counters.readbacks < baseRes.counters.readbacks;
+        const submitsReduced =
+          optRes.counters.queue_submits < baseRes.counters.queue_submits;
+        const ok = byteIdentical && readbacksReduced && submitsReduced;
+        if (!ok) allOptOk = false;
+
+        optCases.push({
+          id: target.id,
+          rung: target.rung,
+          source_bytes: new TextEncoder().encode(target.source).length,
+          byte_identical: byteIdentical,
+          wasm_bytes: optRes.wasm_bytes || 0,
+          baseline_sha256: baseSha,
+          optimized_sha256: optSha,
+          baseline: {
+            batch_front_steps: baseRes.batch_front_steps,
+            timings_ms: baseRes.timings_ms,
+            counters: baseRes.counters,
+          },
+          optimized: {
+            batch_front_steps: optRes.batch_front_steps,
+            timings_ms: optRes.timings_ms,
+            counters: optRes.counters,
+          },
+          speedup_total:
+            optRes.timings_ms.total > 0
+              ? Number((baseRes.timings_ms.total / optRes.timings_ms.total).toFixed(3))
+              : null,
+          speedup_phase2:
+            optRes.timings_ms.phase2 > 0
+              ? Number((baseRes.timings_ms.phase2 / optRes.timings_ms.phase2).toFixed(3))
+              : null,
+          readback_reduction_ratio:
+            optRes.counters.readbacks > 0
+              ? Number((baseRes.counters.readbacks / optRes.counters.readbacks).toFixed(2))
+              : null,
+          queue_submit_reduction_ratio:
+            optRes.counters.queue_submits > 0
+              ? Number((baseRes.counters.queue_submits / optRes.counters.queue_submits).toFixed(2))
+              : null,
+          status: ok ? 'PASS' : 'FAIL',
+        });
+      }
+      report.gpu_optimization_benchmark = {
+        optimization: 'batched_pir_front_command_encoding',
+        wgsl_modified: false,
+        adapter_mode: classification.mode,
+        status: allOptOk ? 'PASS' : 'FAIL',
+        cases: optCases,
+      };
+    }
+
+    // 9. Draft 19 in-page WebAssembly.instantiate execution of browser-generated G0
+    if (rawG0Bytes) {
+      const sampleSrc =
+        payload.inpageSampleSource ||
+        'fn id_sample(x: u32) -> u32 {\n  return x + 1\n}\n';
+      report.inpage_g0_abi = await runInPageAbiChecks(rawG0Bytes, sampleSrc);
+      if (Array.isArray(payload.inpageDiffCases) && payload.inpageDiffCases.length > 0) {
+        report.inpage_g0_differential = await runInPageDifferentialSuite(
+          rawG0Bytes,
+          payload.inpageDiffCases
+        );
+      }
+      if (compilerSourceForInpage) {
+        report.inpage_g0_fixed_point = await runInPageFixedPointChain(
+          rawG0Bytes,
+          compilerSourceForInpage
+        );
       }
     }
 
