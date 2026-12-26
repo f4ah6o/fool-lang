@@ -190,3 +190,13 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 - **CI の分離**:
   - 静的監査・単体試験（`cpu-required`）とブラウザ統合実行（`browser-integration`）を別ジョブに分離し、ブラウザ実行ジョブの欠落や未実行をブラウザ成功として扱わない。
 
+## Draft 19 追記（2026-12-26）
+
+### ページ内 `WebAssembly.instantiate` 実行と Node `host10.mjs` の明示的分離
+
+- **`execution_host` フィールド**: ブラウザ生成 `G0` の検証結果は、Node.js 別プロセス（`bootstrap/host10.mjs`）実行を `execution_host: "node_host10"`、隔離ブラウザページ内 `WebAssembly.instantiate` 直接実行を `execution_host: "browser_inpage_webassembly"` として必ず分離記録する。
+- **`browser_g0_inpage_exec`**: 隔離ページ内 `WebAssembly.instantiate` でブラウザ生成 203 関数 `G0` を実行し、ABI v2 の 7 契約（`MAX_SOURCE_BYTES=4,194,304` 番兵 `0xffffffff`、空入力 `status=2`、`capacity<32`・`capacity>=32` 容量不足、`HEADER_BYTES+result_len` 境界リトライ、`memory.grow` 後の TypedArray ビュー再取得、5 回連続再利用・`compiler_grew_memory=false`）および固定シード（`20261226`）＋実行時生成入力による差分テスト（定数・分岐・ループ・配列・呼出・整数境界・シフト `0/1/31/32/33`・診断 `1..7`）が fresh CPU `Stage2` と一致することを検証する。不一致時は `minimal_failing_input` を出力して `FAIL` とする。
+- **`browser_g0_inpage_fixed_point`**: 隔離ページ内 `WebAssembly.instantiate` のみで `G0(S) → G1 → G2 → G3` を連続生成し、生バイト列が fresh CPU `Stage2 / Stage3` と一致（`G1 == G2 == G3 == C2 == C3`）することを検証する。途中で停止した場合は `last_completed_generation`・`halted_at`・メモリ高水位・エラー内容を記録して `FAIL` とする。
+- **`browser_gpu_optimization`**: 同一マシン・同一入力・ウォームパイプライン上で、最適化前（`batchFrontSteps=1`）と最適化後（`batched_pir_front_command_encoding`, `wgsl_modified=false`）の出力 SHA-256 バイト一致および `readbacks` / `queue_submits` 削減を検証する。詳細は [docs/DRAFT19-INPAGE-EXEC.md](../docs/DRAFT19-INPAGE-EXEC.md)。
+
+

@@ -1,10 +1,10 @@
-# fool-lang ｜ 草案18（ブラウザ内 WebGPU フルコンパイル・オフライン隔離・203 関数固定点）
+# fool-lang ｜ 草案19（ブラウザ内 WebGPU フルコンパイル・ページ内 Wasm 固定点・GPU 同期最適化）
 
 ## 1. 概要
 
 **fool-lang** は、前版の言語規則から次版の解析・コード生成・WebAssembly 実行・WebGPU コンピュートシェーダコンパイル（ネイティブおよびブラウザ内 `navigator.gpu`）・Lean 4 形式検証・自己コンパイル固定点までを縦断検証する言語処理系である。
 
-Draft 15/16 で未改変の `bootstrap.compiler_source()`（203 関数, 324,257 B）をネイティブ WebGPU 上で単一 Wasm `G0`（56,423 B）へコンパイルして自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）と独立 QA・実行証跡・構造比較・差分テスト・Lean 4 検証を確立した。**Draft 18** はこれをブラウザ内 WebGPU（`navigator.gpu`）へ拡張し、SSOT 静的 WGSL バンドル（67 シェーダ、8 バインディング超過 6 本の機械的 3 バインディング・プール化）とオフライン隔離（Service Worker 無効＋全通信遮断・0 リクエスト）のもと、未改変 `1 → 8 → 16 → 67 → 72 → 116 → 203` 全段のブラウザ内コンパイル、ブラウザ生成 `G0`（56,423 B）による未見子プログラム実行、および自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）までを Playwright Chromium（`software_webgpu` / `SwiftShader`）の CI 統合ジョブで検証した（物理 GPU 実測は未搭載のため `physical_gpu=UNAVAILABLE` / exit `77` として明確に分離）。詳細は [docs/DRAFT18-BROWSER.md](docs/DRAFT18-BROWSER.md)。
+Draft 15/16 で未改変の `bootstrap.compiler_source()`（203 関数, 324,257 B）をネイティブ WebGPU 上で単一 Wasm `G0`（56,423 B）へコンパイルして自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）と独立 QA・実行証跡・構造比較・差分テスト・Lean 4 検証を確立した。Draft 18 はこれをブラウザ内 WebGPU（`navigator.gpu`）へ拡張し、SSOT 静的 WGSL バンドル（67 シェーダ、8 バインディング超過 6 本の機械的 3 バインディング・プール化）とオフライン隔離（Service Worker 無効＋全通信遮断・0 リクエスト）のもと、未改変 `1 → 8 → 16 → 67 → 72 → 116 → 203` 全段のブラウザ内コンパイルと `G0`（56,423 B）生成を検証した（[docs/DRAFT18-BROWSER.md](docs/DRAFT18-BROWSER.md)）。さらに **Draft 19** は、Node `host10.mjs`（`node_host10`）とは別に隔離ページ内の `WebAssembly.instantiate`（`browser_inpage_webassembly`）でブラウザ生成 `G0` を直接実行し、ABI v2 境界・`memory.grow`・再利用・14 ケース差分テスト（0 mismatch vs fresh CPU `Stage2`）・ページ内自己コンパイル固定点 `G0 → G1 → G2 → G3 == C2 == C3`（85,233 B）および WGSL 無改変の `pir_front` バッチ同期最適化までを Playwright Chromium（`software_webgpu` / `SwiftShader`）の CI 統合ジョブで検証した（物理 GPU 実測は未搭載のため `physical_gpu=UNAVAILABLE` / exit `77` として明確に分離）。詳細は [docs/DRAFT19-INPAGE-EXEC.md](docs/DRAFT19-INPAGE-EXEC.md)。
 
 ## 2. アーキテクチャと実行主体の分離
 
@@ -140,6 +140,7 @@ GitHub Actions（`.github/workflows/ci.yml`）は `CPU required (no GPU)`（必�
 
 ## 12. 関連文書
 
+- [docs/DRAFT19-INPAGE-EXEC.md](docs/DRAFT19-INPAGE-EXEC.md) — Draft 19 ページ内 `WebAssembly.instantiate` 実行・差分試験・ページ内固定点・GPU 同期最適化記録
 - [docs/DRAFT18-BROWSER.md](docs/DRAFT18-BROWSER.md) — Draft 18 ブラウザ内 WebGPU フルコンパイル・オフライン隔離・203 関数固定点記録
 - [docs/DRAFT17-BROWSER.md](docs/DRAFT17-BROWSER.md) — Draft 17 ブラウザ WebGPU 基盤
 - [docs/DRAFT17-NATIVE-GPU.md](docs/DRAFT17-NATIVE-GPU.md) — Draft 17 ネイティブ GPU 検証契約

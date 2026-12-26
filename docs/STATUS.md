@@ -1,3 +1,14 @@
+# 統合記録 ｜ 草案19（2026-12-26、ページ内 `WebAssembly.instantiate` 実行・差分試験・ページ内固定点・GPU 同期最適化）
+
+Draft 19（PR [#18](https://github.com/f4ah6o/fool-lang/pull/18)）は、Draft 18 で確立したオフライン隔離ブラウザ内 WebGPU フルコンパイル（203 関数 `G0`, `56,423` B）に対し、Node.js 別プロセス実行（`execution_host: "node_host10"`）と隔離ページ内 `WebAssembly.instantiate` 直接実行（`execution_host: "browser_inpage_webassembly"`）を明示的に分離し、ページ内 ABI v2 検証・差分テスト・ページ内固定点および GPU 同期最適化を実装・検証した。詳細は [docs/DRAFT19-INPAGE-EXEC.md](DRAFT19-INPAGE-EXEC.md)。
+
+- **ページ内 `WebAssembly.instantiate` 実行と ABI v2 検査（[`qa/draft17_browser/inpage_g0_runner.mjs`](../qa/draft17_browser/inpage_g0_runner.mjs)）**: ブラウザ生成 `G0`（56,423 B, SHA-256 `a571188fa28a12b2f8e22bf9494f752acba4bd08c11fdeacc9e4c2285835a05e`）を隔離ページ内で直接 `WebAssembly.instantiate` し、全 7 項目（`MAX_SOURCE_BYTES=4,194,304` 番兵 `0xffffffff`、空入力 `status=2`、`capacity<32`・`capacity>=32` 容量不足、`HEADER_BYTES+result_len` 境界リトライ、`memory.grow` 後 TypedArray ビュー再取得、5 回連続再利用、高水位メモリ `20,447,232` B）を PASS した。
+- **ページ内差分テストスイート（vs fresh CPU `Stage2`）**: 固定シード（`20261226`）＋実行時生成入力 14 ケース（定数・分岐・ループ・配列・呼出・整数境界 `0/1/2147483647/2147483648/4294967295`・シフト `0/1/31/32/33`・診断 `1..7`）で **14/14 PASS / 0 mismatch**（`minimal_failing_input=null`）。オラクル不一致時の `minimal_failing_input` 出力は単体負例テストで確認済み。
+- **ページ内自己コンパイル固定点（`G0 → G1 → G2 → G3`）**: 隔離ページ内で `G0(S)→G1`（`11,875.9 ms`）・`G1(S)→G2`（`11,906.6 ms`）・`G2(S)→G3`（`11,880.9 ms`、各 `high_water_memory_bytes=133,300,224`, `compiler_grew_memory=false`）を完走し、fresh CPU `Stage2/Stage3` と生バイト一致（**`G1 == G2 == G3 == C2 == C3`**, **`85,233` B**, SHA-256 `50af645869a30e7889c4150e2ac51bb45999c30e8b34d1d930905ca92122dc72`）を確認。既存の Node `host10.mjs` 固定点検査も維持。
+- **GPU 同期ボトルネック最適化（[`qa/draft17_browser/compiler_gpu.mjs`](../qa/draft17_browser/compiler_gpu.mjs)）**: WGSL 無改変のまま `pir_front` の複数 `(kind=2, kind=1)` ステップを 1 つの `GPUCommandEncoder`・1 回の状態 `readback` に統合（`batched_pir_front_command_encoding`）。同一マシン `SwiftShader` 実測で、`ladder_16fn`（`batch=1→8`）は SHA-256 一致・`readbacks` `282→41`（6.88×）・`queue_submits` `631→47`（13.43×）・壁時計 `4,068.8→4,376.9 ms`（0.930×）、`ladder_67fn`（`batch=1→32`）は SHA-256 一致・`readbacks` `398→26`（15.31×）・`queue_submits` `1,016→32`（31.75×）・壁時計 `8,069.2→7,207.0 ms`（1.120×）。`physical_gpu` は物理 GPU 不在のため引き続き `UNAVAILABLE`（exit `77`）。
+
+---
+
 # 統合記録 ｜ 草案18（2026-12-26、ブラウザ内 WebGPU フルコンパイル・オフライン隔離・203 関数 `G0` 生成および固定点一致）
 
 Draft 18 は、PR 1（[#16](https://github.com/f4ah6o/fool-lang/pull/16)）で Draft 17 のブラウザ検証判定欠陥（`static_audit=PASS` + Playwright 不在での誤 PASS、`FAIL` 優先の終了コード `0/1/77`、3 値アダプタ分類、`tokenize` 正しさ照合＋3 変異、`/api/compile` の `server_reference` 明記、CI 分離）を修正したうえで、PR 2（[#17](https://github.com/f4ah6o/fool-lang/pull/17)）で **ブラウザ内 `navigator.gpu` のみによるフルコンパイル（Phase 1 `tokenize`/配置 → Phase 2 `program_ir` → Phase 3 `program_wasm`）** を実装・検証した。詳細は [docs/DRAFT18-BROWSER.md](DRAFT18-BROWSER.md)。
