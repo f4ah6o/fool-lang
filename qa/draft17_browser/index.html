@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>fool-lang Draft 17 — Browser WebGPU Verification</title>
+  <title>fool-lang Draft 18 — Browser WebGPU Verification</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -94,12 +94,13 @@
   </style>
 </head>
 <body>
-  <h1>fool-lang Draft 17 — Browser WebGPU Verification</h1>
+  <h1>fool-lang Draft 18 — Browser WebGPU Verification</h1>
   <p style="color: var(--muted);">
-    Exercises real <code>navigator.gpu</code> (adapter, device, WGSL shader compilation from
-    <code>gpu/compiler/wgsl.py</code>, compute pipeline, dispatch, readback), host-assisted
-    Wasm validation/execution from small inputs up to 203 functions, input-mutation verification,
-    and explicitly separated <code>saved_replay</code>.
+    Exercises real <code>navigator.gpu</code> (adapter classification into <code>physical_gpu</code> /
+    <code>software_webgpu</code> / <code>unknown</code>, WGSL shader compilation from
+    <code>gpu/compiler/wgsl.py</code>, compute pipeline, dispatch, and independent tokenize correctness
+    verification), explicitly separated <code>server_reference</code> (<code>/api/compile</code>) and
+    <code>saved_replay</code> (<code>/api/saved-g0</code>).
   </p>
 
   <div class="grid">
