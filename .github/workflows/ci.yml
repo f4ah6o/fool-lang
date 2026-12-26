@@ -239,7 +239,8 @@ jobs:
           python -m unittest -v bootstrap/tests/test_draft16_equivalence.py bootstrap/tests/test_draft16_gpu_qa.py gpu/compiler/tests/test_gpu_context.py
 
       - name: Draft 17/18 native GPU contract & browser static/unit tests (CPU)
-        run: |\n          set -euo pipefail
+        run: |
+          set -euo pipefail
           python gpu/compiler/browser_bundle.py --check-determinism
           python gpu/compiler/browser_bundle.py --out "$RUNNER_TEMP/wgsl_bundle.json" --check "$RUNNER_TEMP/wgsl_bundle.json"
           python -m unittest -v bootstrap/tests/test_draft17_native_gpu.py bootstrap/tests/test_draft17_browser.py
@@ -268,7 +269,8 @@ jobs:
           node-version: "26"
 
       - name: Install WABT (wasm-validate) and MoonBit (for fresh Stage2/3 fixed-point baseline)
-        run: |\n          set -euo pipefail
+        run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y wabt
           wasm-validate --version
@@ -278,13 +280,15 @@ jobs:
           moon version --all
 
       - name: Install Playwright and Chromium
-        run: |\n          set -euo pipefail
+        run: |
+          set -euo pipefail
           python -m pip install --upgrade pip
           python -m pip install playwright
           python -m playwright install --with-deps chromium
 
       - name: Run Browser WebGPU full-compile, offline isolation, and G0 fixed-point verification
-        run: |\n          set -euo pipefail
+        run: |
+          set -euo pipefail
           python qa/draft17_browser_verify.py \
             --require-mode static_audit \
             --require-mode browser_tokenize \
