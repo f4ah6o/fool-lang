@@ -47,8 +47,9 @@ Draft 18 は、ブラウザ内 WebGPU（`navigator.gpu`）のみで fool ソー�
 - **実行環境**: GitHub Actions `ubuntu-latest` / Chromium `HeadlessChrome/159.0.0.0` (`/usr/bin/google-chrome`)、起動フラグ `--enable-unsafe-webgpu --use-gl=angle --use-angle=swiftshader`。
 - **アダプタ証跡**: `vendor="google"`, `architecture="swiftshader"`, `isFallbackAdapter=true`, `mode="software_webgpu"`。
 - **実測デバイス上限**: `maxStorageBuffersPerShaderStage=8`, `maxStorageBufferBindingSize=134,217,728` (128 MiB), `maxBufferSize=268,435,456` (256 MiB), `maxComputeWorkgroupStorageSize=16,384`, `maxComputeWorkgroupsPerDimension=65,535`, `maxBindGroups=4`。
-- **オフライン隔離証跡**: `service_workers="blocked"`、静的資産（`/`, `/harness.mjs`, `/compiler_gpu.mjs`, `/wgsl_bundle.json`）読込後に `page.route("**/*", route => route.abort())` で全通信を遮断。コンパイル中の `offline_network_requests=[]`（0 件）、`console_errors=[]`、`page_errors=[]`、`device_lost=null`、`uncaptured_errors=[]`。
-- **シェーダ検証**: コア 29 シェーダすべてエラー 0 でコンパイル成功（`first_shader_error=null`）。
+- **オフライン隔離証跡**: `service_workers="blocked"` に加え、`server_reference` / `saved_replay` とは別の隔離済み `BrowserContext`（Context 2）で静的資産 allowlist（`/`, `/index.html`, `/harness.mjs`, `/compiler_gpu.mjs`, `/wgsl_bundle.json`, `/favicon.ico`）のみを許可して読み込み、その後 `context.route("**/*", ...)` でコンテキスト全体（page / popup / worker / subresource）を遮断。隔離直後の注入プローブ `/api/offline-probe` が `blocked=true` かつ `recorded=true` であることを確認した上でコンパイルを実行し、`offline_network_requests=[]`（`None` は `[]` へ丸めず `FAIL`）、`disallowed_load_requests=[]`、`console_errors=[]`、`page_errors=[]`、`device_lost=null`、`uncaptured_errors=[]` を検証する。
+- **独立 Wasm 1.0 / ABI v2 検証と段階別デバイス証跡**: `validate_offline_full_compile` はブラウザ申告値を盲信せず、デコード済み `G0` 生バイト列に対して独立の Wasm 1.0 パーサ（magic/version、0 import、`memory` export、203 関数 export、ABI v2 署名 `compile_v2`/`scratch_required`/`workspace_required`/`result_len`/`result_error`/`result_position`、および `wasm-validate`）を実行し、`bootstrap.compiler_source()` の入力 SHA-256 と `ladder_203fn == compiler_203_g0 == browser_g0_self_exec == browser_g0_fixed_point` の暗号学的結び付けを検査する。さらに `tokenize` と `offline_full_compile` の `dispatched_device_evidence` を段階別に照合し、上流 `browser_full_compile=FAIL` 時は下流の `browser_g0_self_exec`/`browser_g0_fixed_point` を `PASS` にしない。
+- **シェーダ検証**: SSOT `browser_bundle.build_browser_bundle()` の必須コアシェーダ全本について、名前・`ok=true`・`error_count=0`・`sha256`・`bytes` の一致を検証する（`first_shader_error=null`）。
 
 ### 3.1 モード別合否
 
@@ -76,6 +77,7 @@ Draft 18 は、ブラウザ内 WebGPU（`navigator.gpu`）のみで fool ソー�
 - **オフライン入力編集変異**: `mut_e3ca99(24)` の定数を変更し、`wasm_changed=true`（63 B: `cf4c9879...` → `072728f3...`）、`result_changed=true`（`50` → `63`）。
 - **2 回同一入力決定性**: `byte_identical=true`（71 B, SHA-256 `ad0c77a0d02113699537f7295fd6bc5e015167f18052bef4f7736fa00ff81a53`）。
 - **GPU 出力破損負例（`corruptGpuOutput: true`）**: GPU 側 `module_buf[0]` に `0xFF` を注入し、`WebAssembly.validate` 失敗（`wasm_valid_on_corrupted=false`, `detected=true`）を確認。
+- **GPU IR 破損負例（`corruptGpuIr: true`）**: Phase 2 終了後の GPU 側 `planBuf[0]` に不正 opcode `0xFE` を注入し、Phase 3 `program_ops` が `compile_status="unsupported"`・`bad_ops_count >= 1`・`wasm_bytes=0` で拒否（`detected=true`）することを確認。
 
 ### 3.3 未改変スケーリングラダー（`1 → 8 → 16 → 67 → 72 → 116 → 203`）
 
