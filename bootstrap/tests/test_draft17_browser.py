@@ -36,7 +36,58 @@ EXPECTED_DYNAMIC_IDS = [
     "dyn_array",
     "dyn_syntax_error",
 ]
-FAKE_G0 = b"\x00asm\x01\x00\x00\x00"
+_VALID_203_G0_CACHE: bytes | None = None
+
+
+def _get_real_203_g0_bytes() -> bytes:
+    global _VALID_203_G0_CACHE
+    if _VALID_203_G0_CACHE is None:
+        saved = d17b.load_saved_g0()
+        assert saved is not None
+        _VALID_203_G0_CACHE = base64.b64decode(saved["wasm_base64"], validate=True)
+    return _VALID_203_G0_CACHE
+
+
+def _make_minimal_valid_wasm_1fn(export_name: str = "foo") -> bytes:
+    """Build a valid 1-function Wasm 1.0 module (0 imports, 1 export, no ABI v2)."""
+    name_b = export_name.encode("utf-8")
+    type_sec = bytes([1, 5, 1, 0x60, 1, 0x7F, 1, 0x7F])  # (i32)->i32
+    func_sec = bytes([3, 2, 1, 0])
+    mem_sec = bytes([5, 3, 1, 0, 1])
+    exp_payload = bytes([2, len(name_b)]) + name_b + bytes([0, 0, 6]) + b"memory" + bytes([2, 0])
+    exp_sec = bytes([7, len(exp_payload)]) + exp_payload
+    body = bytes([0, 0x20, 0, 0x0B])  # local.get 0; end
+    code_payload = bytes([1, len(body)]) + body
+    code_sec = bytes([10, len(code_payload)]) + code_payload
+    return b"\x00asm\x01\x00\x00\x00" + type_sec + func_sec + mem_sec + exp_sec + code_sec
+
+
+def _make_passing_offline_isolation() -> dict:
+    return {
+        "service_workers": "blocked",
+        "context_isolated": True,
+        "route_abort_installed": True,
+        "scope": "context_wide",
+        "monitored_scopes": ["page", "popups_and_tabs", "workers", "subresources"],
+        "unmonitored_scopes": ["browser_internal_gpu_process_ipc"],
+        "load_allowlist": list(d17b.OFFLINE_LOAD_ALLOWLIST),
+        "load_phase_requests": [
+            {"url": "http://127.0.0.1:8000/", "method": "GET", "resource_type": "document"},
+            {"url": "http://127.0.0.1:8000/wgsl_bundle.json", "method": "GET", "resource_type": "fetch"},
+        ],
+        "disallowed_load_requests": [],
+        "monitoring_window": {
+            "started_before_compile": True,
+            "ended_after_compile": True,
+        },
+        "injected_probe": {
+            "url": "http://127.0.0.1:8000/api/offline-probe",
+            "blocked": True,
+            "recorded": True,
+            "error": "TypeError: Failed to fetch",
+        },
+        "compile_network_requests": [],
+    }
 
 
 def _make_passing_offline_report(adapter_mode: str = "software_webgpu") -> dict:
@@ -57,8 +108,97 @@ def _make_passing_offline_report(adapter_mode: str = "software_webgpu") -> dict:
         "contradictory": False,
         "mode": adapter_mode,
     }
-    g0_sha = hashlib.sha256(FAKE_G0).hexdigest()
-    g0_b64 = base64.b64encode(FAKE_G0).decode("ascii")
+    g0_bytes = _get_real_203_g0_bytes()
+    g0_sha = hashlib.sha256(g0_bytes).hexdigest()
+    g0_b64 = base64.b64encode(g0_bytes).decode("ascii")
+    compiler_src_bytes = d17b._get_compiler_source_bytes()
+    compiler_src_sha = hashlib.sha256(compiler_src_bytes).hexdigest()
+
+    ssot_bundle = browser_bundle.build_browser_bundle()
+    core_shaders = [
+        {
+            "name": name,
+            "packed": bool(spec["packed"]),
+            "sha256": spec["sha256"],
+            "bytes": spec["bytes"],
+            "ok": True,
+            "error_count": 0,
+            "warning_count": 0,
+            "errors": [],
+        }
+        for name, spec in ssot_bundle["shaders"].items()
+        if (not name.startswith("scan_u32_") and not name.startswith("scan_i32_"))
+        or name in ("scan_u32_1", "scan_i32_1")
+    ]
+
+    dynamic_cases = []
+    for idx, cid in enumerate(EXPECTED_DYNAMIC_IDS):
+        if cid == "dyn_syntax_error":
+            dynamic_cases.append(
+                {
+                    "id": cid,
+                    "category": "syntax_error",
+                    "expect_rejected": True,
+                    "input_bytes": 40,
+                    "input_sha256": hashlib.sha256(f"in-{cid}".encode()).hexdigest(),
+                    "compile_status": "rejected",
+                    "diagnostics": [{"code": "E0001", "severity": "error", "start": 25, "end": 26, "args": []}],
+                    "wasm_bytes": 0,
+                    "wasm_valid": False,
+                    "status": "PASS",
+                }
+            )
+        else:
+            dynamic_cases.append(
+                {
+                    "id": cid,
+                    "category": cid.replace("dyn_", ""),
+                    "input_bytes": 60 + idx,
+                    "input_sha256": hashlib.sha256(f"in-{cid}".encode()).hexdigest(),
+                    "compile_status": "ok",
+                    "function_count": 2 if cid == "dyn_call" else 1,
+                    "wasm_bytes": 80 + idx,
+                    "wasm_sha256": hashlib.sha256(f"out-{cid}".encode()).hexdigest(),
+                    "wasm_valid": True,
+                    "export_count": 2 if cid == "dyn_call" else 1,
+                    "exec_ok": True,
+                    "status": "PASS",
+                }
+            )
+
+    ladder_cases = []
+    for r in d17b.LADDER_RUNGS_FULL:
+        if r == 203:
+            ladder_cases.append(
+                {
+                    "id": "ladder_203fn",
+                    "rung": 203,
+                    "function_count": 203,
+                    "input_bytes": len(compiler_src_bytes),
+                    "input_sha256": compiler_src_sha,
+                    "wasm_bytes": len(g0_bytes),
+                    "wasm_sha256": g0_sha,
+                    "wasm_valid": True,
+                    "export_count": 204,
+                    "status": "PASS",
+                }
+            )
+        else:
+            ladder_cases.append(
+                {
+                    "id": f"ladder_{r}fn",
+                    "rung": r,
+                    "function_count": r,
+                    "input_bytes": 50 * r,
+                    "input_sha256": hashlib.sha256(f"lad-in-{r}".encode()).hexdigest(),
+                    "wasm_bytes": 60 + 20 * r,
+                    "wasm_sha256": hashlib.sha256(f"lad-out-{r}".encode()).hexdigest(),
+                    "wasm_valid": True,
+                    "export_count": r + 1,
+                    "status": "PASS",
+                }
+            )
+
     return {
         "schemaVersion": "fool-draft18-offline-full-compile/1",
         "available": True,
@@ -72,16 +212,16 @@ def _make_passing_offline_report(adapter_mode: str = "software_webgpu") -> dict:
             "uncaptured_error_count": 0,
         },
         "shader_validation": {
-            "validated_count": 29,
+            "validated_count": len(core_shaders),
             "first_shader_error": None,
-            "shader_compilation": [{"name": f"s{i}", "ok": True} for i in range(29)],
+            "shader_compilation": core_shaders,
         },
-        "dynamic_cases": [
-            {"id": cid, "status": "PASS"} for cid in EXPECTED_DYNAMIC_IDS
-        ],
+        "dynamic_cases": dynamic_cases,
         "input_mutation": {
             "mode": "browser_full_compile",
             "status": "PASS",
+            "base": {"status": "PASS", "wasm_sha256": "1" * 64},
+            "mutated": {"status": "PASS", "wasm_sha256": "2" * 64},
             "wasm_changed": True,
             "result_changed": True,
         },
@@ -97,15 +237,22 @@ def _make_passing_offline_report(adapter_mode: str = "software_webgpu") -> dict:
             "detected": True,
             "wasm_valid_on_corrupted": False,
         },
-        "ladder_cases": [
-            {"id": f"ladder_{r}fn", "rung": r, "status": "PASS"}
-            for r in d17b.LADDER_RUNGS_FULL
-        ],
+        "gpu_ir_corruption_negative": {
+            "status": "PASS",
+            "detected": True,
+            "compile_status": "unsupported",
+            "bad_ops_count": 1,
+            "first_bad_op": {"index": 0, "op": 0xFE, "imm": 0, "state": 2},
+        },
+        "ladder_cases": ladder_cases,
         "compiler_203_g0": {
+            "input_bytes": len(compiler_src_bytes),
+            "input_sha256": compiler_src_sha,
             "function_count": 203,
-            "wasm_bytes": len(FAKE_G0),
+            "wasm_bytes": len(g0_bytes),
             "wasm_sha256": g0_sha,
             "wasm_valid": True,
+            "export_count": 204,
             "wasm_base64": g0_b64,
         },
         "device_lost": None,
@@ -211,14 +358,19 @@ def _make_passing_browser_report(adapter_mode: str = "software_webgpu") -> dict:
     }
 
 
-def _make_passing_pw(adapter_mode: str = "software_webgpu") -> dict:
+def _make_passing_pw(
+    adapter_mode: str = "software_webgpu",
+    full_compile_adapter_mode: str | None = None,
+) -> dict:
+    fc_mode = full_compile_adapter_mode if full_compile_adapter_mode is not None else adapter_mode
     return {
         "available": True,
         "failure_kind": None,
         "service_workers": "blocked",
         "offline_network_requests": [],
+        "offline_isolation": _make_passing_offline_isolation(),
         "report": _make_passing_browser_report(adapter_mode),
-        "offline_full_compile": _make_passing_offline_report(adapter_mode),
+        "offline_full_compile": _make_passing_offline_report(fc_mode),
     }
 
 
@@ -439,18 +591,274 @@ class TestDraft18VerdictAndNegativeCases(unittest.TestCase):
         pw5["offline_full_compile"]["dynamic_cases"].pop()
         cases.append(("missing_dyn_syntax_error", pw5))
 
+        # 6. Phase 2 GPU-emitted IR corruption negative test failed
+        pw6 = _make_passing_pw()
+        pw6["offline_full_compile"]["gpu_ir_corruption_negative"]["detected"] = False
+        pw6["offline_full_compile"]["gpu_ir_corruption_negative"]["status"] = "FAIL"
+        cases.append(("gpu_ir_corruption_undetected", pw6))
+
         for label, bad_pw in cases:
             with self.subTest(case=label):
                 with (
                     mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
                     mock.patch.object(d17b, "run_playwright_verification", return_value=bad_pw),
-                    mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}),
-                    mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}),
+                    mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}) as m_se,
+                    mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}) as m_fp,
                 ):
                     report = d17b.run_verification()
                     self.assertEqual(report["status"], "FAIL", f"{label} did not FAIL")
                     self.assertEqual(report["exit_code"], 1)
                     self.assertEqual(report["modes"]["browser_full_compile"]["status"], "FAIL")
+                    # Upstream browser_full_compile FAIL must block downstream PASS
+                    self.assertEqual(report["modes"]["browser_g0_self_exec"]["status"], "FAIL")
+                    self.assertEqual(report["modes"]["browser_g0_fixed_point"]["status"], "FAIL")
+                    m_se.assert_not_called()
+                    m_fp.assert_not_called()
+
+    def test_counterexample_empty_g0_and_forged_fields_must_fail(self) -> None:
+        """Exact regression for review §3.A counterexample (empty G0, None net reqs, dummy shaders)."""
+        counterexample_report = {
+            "available": True,
+            "shader_validation": {
+                "first_shader_error": None,
+                "shader_compilation": [{"ok": True} for _ in range(25)],
+            },
+            "dynamic_cases": [{"id": cid, "status": "PASS"} for cid in EXPECTED_DYNAMIC_IDS],
+            "input_mutation": {"status": "PASS", "wasm_changed": True, "result_changed": True},
+            "determinism": {"status": "PASS", "byte_identical": True},
+            "gpu_corruption_negative": {"status": "PASS", "detected": True},
+            "ladder_cases": [{"id": f"ladder_{r}fn", "status": "PASS"} for r in d17b.LADDER_RUNGS_FULL],
+            "compiler_203_g0": {
+                "wasm_base64": "",
+                "wasm_sha256": hashlib.sha256(b"").hexdigest(),
+                "function_count": 203,
+            },
+        }
+        entry, errs, g0 = d17b.validate_offline_full_compile(
+            counterexample_report,
+            offline_network_requests=None,
+            expected_dynamic_ids=EXPECTED_DYNAMIC_IDS,
+            offline_isolation=None,
+        )
+        self.assertEqual(entry["status"], "FAIL")
+        self.assertIsNone(g0)
+        self.assertGreaterEqual(len(errs), 5)
+
+    def test_single_field_drop_and_wasm_abi_negative_cases(self) -> None:
+        """Dropping or forging any single critical field from a complete valid report must FAIL."""
+        # Baseline complete report must PASS
+        base_report = _make_passing_offline_report("software_webgpu")
+        base_iso = _make_passing_offline_isolation()
+        ok_entry, ok_errs, ok_g0 = d17b.validate_offline_full_compile(
+            base_report,
+            offline_network_requests=[],
+            expected_dynamic_ids=EXPECTED_DYNAMIC_IDS,
+            offline_isolation=base_iso,
+        )
+        self.assertEqual(ok_entry["status"], "PASS", ok_errs)
+        self.assertIsNotNone(ok_g0)
+        self.assertEqual(ok_entry["g0_wasm_inspection"]["function_export_count"], 203)
+        self.assertTrue(ok_entry["g0_wasm_inspection"]["has_memory_export"])
+        self.assertEqual(ok_entry["g0_wasm_inspection"]["import_count"], 0)
+
+        mutations: list[tuple[str, dict, list | None, dict | None]] = []
+
+        # 1. offline_network_requests=None (must not be coerced to [])
+        mutations.append(("offline_reqs_none", copy.deepcopy(base_report), None, copy.deepcopy(base_iso)))
+
+        # 2. Missing offline_isolation
+        mutations.append(("missing_offline_isolation", copy.deepcopy(base_report), [], None))
+
+        # 3. Injected probe not blocked
+        iso_nb = copy.deepcopy(base_iso)
+        iso_nb["injected_probe"]["blocked"] = False
+        mutations.append(("probe_not_blocked", copy.deepcopy(base_report), [], iso_nb))
+
+        # 4. Injected probe not recorded
+        iso_nr = copy.deepcopy(base_iso)
+        iso_nr["injected_probe"]["recorded"] = False
+        mutations.append(("probe_not_recorded", copy.deepcopy(base_report), [], iso_nr))
+
+        # 5. Context not isolated
+        iso_ni = copy.deepcopy(base_iso)
+        iso_ni["context_isolated"] = False
+        mutations.append(("context_not_isolated", copy.deepcopy(base_report), [], iso_ni))
+
+        # 6. Disallowed load request during offline context init
+        iso_dl = copy.deepcopy(base_iso)
+        iso_dl["disallowed_load_requests"] = [{"url": "http://127.0.0.1:8000/api/saved-g0"}]
+        mutations.append(("disallowed_load_req", copy.deepcopy(base_report), [], iso_dl))
+
+        # 7. Missing dispatched_device_evidence
+        r_ev = copy.deepcopy(base_report)
+        r_ev["dispatched_device_evidence"] = None
+        mutations.append(("missing_device_evidence", r_ev, [], copy.deepcopy(base_iso)))
+
+        # 8. Zero dispatches executed
+        r_zd = copy.deepcopy(base_report)
+        r_zd["dispatched_device_evidence"]["dispatches_executed"] = 0
+        mutations.append(("zero_dispatches", r_zd, [], copy.deepcopy(base_iso)))
+
+        # 9. Missing one SSOT core shader
+        r_sh = copy.deepcopy(base_report)
+        r_sh["shader_validation"]["shader_compilation"].pop()
+        mutations.append(("missing_ssot_shader", r_sh, [], copy.deepcopy(base_iso)))
+
+        # 10. Wrong SSOT shader sha256
+        r_sh2 = copy.deepcopy(base_report)
+        r_sh2["shader_validation"]["shader_compilation"][0]["sha256"] = "0" * 64
+        mutations.append(("wrong_ssot_shader_sha", r_sh2, [], copy.deepcopy(base_iso)))
+
+        # 11. Wrong ladder order
+        r_ord = copy.deepcopy(base_report)
+        r_ord["ladder_cases"][0], r_ord["ladder_cases"][1] = (
+            r_ord["ladder_cases"][1],
+            r_ord["ladder_cases"][0],
+        )
+        mutations.append(("wrong_ladder_order", r_ord, [], copy.deepcopy(base_iso)))
+
+        # 12. Unexpected extra ladder case
+        r_ext = copy.deepcopy(base_report)
+        extra = copy.deepcopy(r_ext["ladder_cases"][0])
+        extra["id"] = "ladder_999fn"
+        r_ext["ladder_cases"].append(extra)
+        mutations.append(("unexpected_ladder_id", r_ext, [], copy.deepcopy(base_iso)))
+
+        # 13. ladder_203fn input_sha256 does not match bootstrap.compiler_source()
+        r_src = copy.deepcopy(base_report)
+        r_src["ladder_cases"][-1]["input_sha256"] = "f" * 64
+        mutations.append(("ladder_203_source_mismatch", r_src, [], copy.deepcopy(base_iso)))
+
+        # 14. ladder_203fn wasm_sha256 does not match compiler_203_g0 (swapped output)
+        r_swp = copy.deepcopy(base_report)
+        r_swp["ladder_cases"][-1]["wasm_sha256"] = "e" * 64
+        mutations.append(("ladder_203_g0_hash_mismatch", r_swp, [], copy.deepcopy(base_iso)))
+
+        # 15. Valid Wasm 1.0 module but wrong ABI (1-fn module pretending to be 203-fn G0)
+        wrong_abi = _make_minimal_valid_wasm_1fn("not_compiler")
+        wrong_sha = hashlib.sha256(wrong_abi).hexdigest()
+        r_abi = copy.deepcopy(base_report)
+        r_abi["compiler_203_g0"]["wasm_base64"] = base64.b64encode(wrong_abi).decode("ascii")
+        r_abi["compiler_203_g0"]["wasm_bytes"] = len(wrong_abi)
+        r_abi["compiler_203_g0"]["wasm_sha256"] = wrong_sha
+        r_abi["ladder_cases"][-1]["wasm_bytes"] = len(wrong_abi)
+        r_abi["ladder_cases"][-1]["wasm_sha256"] = wrong_sha
+        mutations.append(("valid_wasm_wrong_abi", r_abi, [], copy.deepcopy(base_iso)))
+
+        # 16. Corrupted Wasm header (8-byte stub only)
+        stub = b"\x00asm\x01\x00\x00\x00"
+        stub_sha = hashlib.sha256(stub).hexdigest()
+        r_stub = copy.deepcopy(base_report)
+        r_stub["compiler_203_g0"]["wasm_base64"] = base64.b64encode(stub).decode("ascii")
+        r_stub["compiler_203_g0"]["wasm_bytes"] = len(stub)
+        r_stub["compiler_203_g0"]["wasm_sha256"] = stub_sha
+        r_stub["ladder_cases"][-1]["wasm_bytes"] = len(stub)
+        r_stub["ladder_cases"][-1]["wasm_sha256"] = stub_sha
+        mutations.append(("stub_wasm_only", r_stub, [], copy.deepcopy(base_iso)))
+
+        # 17. Invalid non-Base64 string
+        r_b64 = copy.deepcopy(base_report)
+        r_b64["compiler_203_g0"]["wasm_base64"] = "!!!not-base64!!!"
+        mutations.append(("invalid_base64", r_b64, [], copy.deepcopy(base_iso)))
+
+        # 18. Missing Phase 2 GPU-IR corruption negative check
+        r_ir = copy.deepcopy(base_report)
+        r_ir["gpu_ir_corruption_negative"] = None
+        mutations.append(("missing_gpu_ir_corruption_neg", r_ir, [], copy.deepcopy(base_iso)))
+
+        for label, rep, reqs, iso in mutations:
+            with self.subTest(case=label):
+                entry, errs, g0 = d17b.validate_offline_full_compile(
+                    rep,
+                    offline_network_requests=reqs,
+                    expected_dynamic_ids=EXPECTED_DYNAMIC_IDS,
+                    offline_isolation=iso,
+                )
+                self.assertEqual(entry["status"], "FAIL", f"{label} unexpectedly passed")
+                self.assertIsNone(g0, f"{label} must not return g0_bytes on FAIL")
+                self.assertGreater(len(errs), 0)
+
+    def test_per_stage_device_evidence_mismatch_and_hardware_rules(self) -> None:
+        """Review §3.B: per-stage device evidence for tokenize vs offline_full_compile."""
+        # 1. Both stages PASS on physical_gpu -> physical_gpu=PASS, software_webgpu=UNAVAILABLE
+        pw_hw = _make_passing_pw("physical_gpu", "physical_gpu")
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_hw),
+            mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "PASS")
+            self.assertEqual(rep["exit_code"], 0)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "PASS")
+            self.assertEqual(rep["modes"]["software_webgpu"]["status"], "UNAVAILABLE")
+
+        # 2. hw tokenize + sw full_compile -> physical_gpu=FAIL, software_webgpu=FAIL
+        pw_hw_sw = _make_passing_pw("physical_gpu", "software_webgpu")
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_hw_sw),
+            mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(rep["exit_code"], 1)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "FAIL")
+            self.assertEqual(rep["modes"]["software_webgpu"]["status"], "FAIL")
+
+        # 3. sw tokenize + hw full_compile -> physical_gpu=FAIL, software_webgpu=FAIL
+        pw_sw_hw = _make_passing_pw("software_webgpu", "physical_gpu")
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_sw_hw),
+            mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(rep["exit_code"], 1)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "FAIL")
+
+        # 4. unknown adapter on both stages -> physical_gpu=UNAVAILABLE, software_webgpu=UNAVAILABLE
+        pw_unk = _make_passing_pw("unknown", "unknown")
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_unk),
+            mock.patch.object(d17b, "run_browser_g0_self_exec", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_browser_g0_fixed_point", return_value={"status": "PASS"}),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "UNAVAILABLE")
+            self.assertEqual(rep["exit_code"], 77)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "UNAVAILABLE")
+            self.assertEqual(rep["modes"]["software_webgpu"]["status"], "UNAVAILABLE")
+
+        # 5. hw tokenize + full_compile not run (None) -> physical_gpu=UNAVAILABLE
+        pw_norun = _make_passing_pw("physical_gpu", "physical_gpu")
+        pw_norun["offline_full_compile"] = None
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_norun),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "UNAVAILABLE")
+            self.assertEqual(rep["exit_code"], 77)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "UNAVAILABLE")
+
+        # 6. hw tokenize + hw full_compile with device_lost -> physical_gpu=FAIL
+        pw_lost = _make_passing_pw("physical_gpu", "physical_gpu")
+        pw_lost["offline_full_compile"]["device_lost"] = {"reason": "unknown", "message": "GPU reset"}
+        with (
+            mock.patch.object(d17b, "run_static_audit", return_value={"status": "PASS"}),
+            mock.patch.object(d17b, "run_playwright_verification", return_value=pw_lost),
+        ):
+            rep = d17b.run_verification(require_hardware=True)
+            self.assertEqual(rep["status"], "FAIL")
+            self.assertEqual(rep["exit_code"], 1)
+            self.assertEqual(rep["modes"]["physical_gpu"]["status"], "FAIL")
+            self.assertEqual(rep["modes"]["browser_full_compile"]["status"], "FAIL")
 
     def test_runtime_exception_timeout_malformed_json_are_fail(self) -> None:
         bad_pw_cases = [
@@ -531,6 +939,7 @@ class TestDraft18VerdictAndNegativeCases(unittest.TestCase):
                             "available": True,
                             "failure_kind": None,
                             "offline_network_requests": [],
+                            "offline_isolation": _make_passing_offline_isolation(),
                             "report": bad_report,
                             "offline_full_compile": _make_passing_offline_report(),
                         },
@@ -711,6 +1120,16 @@ class TestDraft17BrowserPlaywrightIntegration(unittest.TestCase):
                 self.assertEqual(modes["server_reference"]["status"], "PASS")
                 self.assertEqual(report["playwright"]["offline_network_requests"], [])
                 self.assertEqual(report["playwright"]["service_workers"], "blocked")
+                iso = report["playwright"]["offline_isolation"]
+                self.assertTrue(iso["context_isolated"])
+                self.assertTrue(iso["route_abort_installed"])
+                self.assertEqual(iso["disallowed_load_requests"], [])
+                self.assertTrue(iso["injected_probe"]["blocked"])
+                self.assertTrue(iso["injected_probe"]["recorded"])
+                self.assertEqual(
+                    report["offline_full_compile"]["gpu_ir_corruption_negative"]["status"],
+                    "PASS",
+                )
                 if shutil.which("moonc") or shutil.which("moon"):
                     self.assertEqual(modes["browser_g0_fixed_point"]["status"], "PASS")
 
