@@ -55,7 +55,7 @@ V1_RULES_TYPES = [1, 1, 1, 1, 2, 1, 1, 1]
 
 _BINDING_LINE_RE = re.compile(
     r"^(\s*)@group\(0\)\s+@binding\((\d+)\)\s+var<storage,\s*(read|read_write)>\s+"
-    r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*array<(u32|i32)>\s*;(.*)$"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*array<([A-Za-z_][A-Za-z0-9_]*)>\s*;(.*)$"
 )
 
 _IDENT_CHARS = frozenset(

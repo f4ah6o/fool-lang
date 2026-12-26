@@ -464,6 +464,9 @@ def make_handler(
                     self._send_json(404, {"error": "saved G0 artifact not found"})
                 else:
                     self._send_json(200, saved_g0)
+            elif path == "/favicon.ico":
+                self.send_response(204)
+                self.end_headers()
             else:
                 self._send_json(404, {"error": f"not found: {self.path}"})
 

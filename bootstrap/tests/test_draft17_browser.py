@@ -232,6 +232,16 @@ class TestDraft18BrowserBundle(unittest.TestCase):
         # All packed shaders must be mechanically reduced to 3 bindings, and
         # every shader in the bundle must fit within maxStorageBuffersPerShaderStage=8.
         for name, spec in bundle["shaders"].items():
+            self.assertGreater(
+                spec["original_binding_count"],
+                0,
+                f"shader {name} parsed 0 bindings",
+            )
+            self.assertEqual(
+                [b["slot"] for b in spec["bindings"]],
+                list(range(spec["original_binding_count"])),
+                f"shader {name} has non-contiguous bindings: {spec['bindings']}",
+            )
             self.assertLessEqual(
                 spec["binding_count"],
                 8,
@@ -242,6 +252,8 @@ class TestDraft18BrowserBundle(unittest.TestCase):
                 self.assertIn("fool_ro_pool", spec["code"])
                 self.assertIn("fool_rw_pool", spec["code"])
                 self.assertIn("fool_pool_meta", spec["code"])
+        self.assertEqual(bundle["shaders"]["program_ops"]["binding_count"], 5)
+        self.assertEqual(bundle["shaders"]["program_bytes"]["binding_count"], 4)
         for must_be_packed in (
             "scatter_tokens",
             "pir_cap",
