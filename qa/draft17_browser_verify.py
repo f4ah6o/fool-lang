@@ -51,6 +51,7 @@ import hashlib
 import http.server
 import json
 import lzma
+import re
 import secrets
 import shutil
 import subprocess
@@ -60,6 +61,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -94,10 +96,302 @@ DEFAULT_REQUIRED_MODES = (
 )
 VALID_STATUSES = ("PASS", "FAIL", "UNAVAILABLE")
 LADDER_RUNGS_FULL = (1, 8, 16, 67, 72, 116, 203)
+OFFLINE_LOAD_ALLOWLIST = (
+    "/",
+    "/index.html",
+    "/harness.mjs",
+    "/compiler_gpu.mjs",
+    "/wgsl_bundle.json",
+    "/favicon.ico",
+)
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_WASM_VALTYPE_NAMES = {
+    0x7F: "i32",
+    0x7E: "i64",
+    0x7D: "f32",
+    0x7C: "f64",
+}
+_WASM_EXPORT_KINDS = {
+    0x00: "func",
+    0x01: "table",
+    0x02: "memory",
+    0x03: "global",
+}
+COMPILER_ABI_V2_SIGNATURES: dict[str, tuple[list[str], list[str]]] = {
+    "compile_v2": (["i32", "i32", "i32", "i32", "i32", "i32"], ["i32"]),
+    "scratch_required": (["i32"], ["i32"]),
+    "workspace_required": (["i32"], ["i32"]),
+    "result_len": (["i32"], ["i32"]),
+    "result_error": (["i32"], ["i32"]),
+    "result_position": (["i32"], ["i32"]),
+}
+COMPILER_ABI_V1_SIGNATURE: tuple[list[str], list[str]] = (
+    ["i32", "i32", "i32", "i32"],
+    ["i32"],
+)
+_SSOT_BUNDLE_CACHE: dict[str, Any] | None = None
+_COMPILER_SOURCE_BYTES_CACHE: bytes | None = None
 
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _is_hex64(val: Any) -> bool:
+    return isinstance(val, str) and bool(_HEX64_RE.match(val))
+
+
+def _is_pos_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and val > 0
+
+
+def _get_ssot_bundle() -> dict[str, Any]:
+    global _SSOT_BUNDLE_CACHE
+    if _SSOT_BUNDLE_CACHE is None:
+        _SSOT_BUNDLE_CACHE = browser_bundle.build_browser_bundle()
+    return _SSOT_BUNDLE_CACHE
+
+
+def _get_compiler_source_bytes() -> bytes:
+    global _COMPILER_SOURCE_BYTES_CACHE
+    if _COMPILER_SOURCE_BYTES_CACHE is None:
+        _COMPILER_SOURCE_BYTES_CACHE = bootstrap.compiler_source().encode("utf-8")
+    return _COMPILER_SOURCE_BYTES_CACHE
+
+
+def _read_uleb128(data: bytes, pos: int, end: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    for _ in range(5):
+        if pos >= end:
+            raise ValueError("truncated uleb128")
+        b = data[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return result, pos
+        shift += 7
+    raise ValueError("uleb128 overflow")
+
+
+def _read_wasm_name(data: bytes, pos: int, end: int) -> tuple[str, int]:
+    n, pos = _read_uleb128(data, pos, end)
+    if pos + n > end:
+        raise ValueError("truncated wasm name")
+    raw = data[pos : pos + n]
+    try:
+        return raw.decode("utf-8"), pos + n
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"invalid UTF-8 in wasm name: {exc}") from exc
+
+
+def inspect_wasm_module_bytes(
+    wasm_bytes: bytes,
+    require_compiler_abi_v2: bool = False,
+    run_wasm_validate: bool = True,
+) -> dict[str, Any]:
+    """Independently parse and validate Wasm 1.0 binary structure and compiler ABI v2."""
+    errors: list[str] = []
+    info: dict[str, Any] = {
+        "ok": False,
+        "byte_length": len(wasm_bytes) if isinstance(wasm_bytes, (bytes, bytearray)) else 0,
+        "import_count": 0,
+        "memory_count": 0,
+        "defined_function_count": 0,
+        "code_body_count": 0,
+        "export_count": 0,
+        "function_export_count": 0,
+        "has_memory_export": False,
+        "exported_functions": {},
+        "wasm_validate": None,
+        "errors": errors,
+    }
+    if not isinstance(wasm_bytes, (bytes, bytearray)) or len(wasm_bytes) < 8:
+        errors.append("wasm binary is empty or shorter than 8-byte header")
+        return info
+    data = bytes(wasm_bytes)
+    if data[:4] != b"\x00asm":
+        errors.append(f"invalid wasm magic: {data[:4]!r}")
+        return info
+    if data[4:8] != b"\x01\x00\x00\x00":
+        errors.append(f"unsupported wasm version: {data[4:8]!r}")
+        return info
+
+    pos = 8
+    total_len = len(data)
+    last_sec_id = 0
+    types: list[tuple[list[str], list[str]]] = []
+    func_type_indices: list[int] = []
+    exports_raw: list[tuple[str, str, int]] = []
+    seen_export_names: set[str] = set()
+
+    try:
+        while pos < total_len:
+            sec_id = data[pos]
+            pos += 1
+            if sec_id > 12:
+                raise ValueError(f"invalid wasm section id {sec_id}")
+            if sec_id != 0:
+                if sec_id <= last_sec_id:
+                    raise ValueError(
+                        f"out-of-order or duplicate wasm section id {sec_id} after {last_sec_id}"
+                    )
+                last_sec_id = sec_id
+            sec_size, pos = _read_uleb128(data, pos, total_len)
+            sec_end = pos + sec_size
+            if sec_end > total_len:
+                raise ValueError(f"section {sec_id} extends past end of binary")
+
+            if sec_id == 1:  # Type section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                for _ in range(count):
+                    if cur >= sec_end or data[cur] != 0x60:
+                        raise ValueError("expected functype tag 0x60 in type section")
+                    cur += 1
+                    p_cnt, cur = _read_uleb128(data, cur, sec_end)
+                    if cur + p_cnt > sec_end:
+                        raise ValueError("truncated param types")
+                    params: list[str] = []
+                    for b in data[cur : cur + p_cnt]:
+                        if b not in _WASM_VALTYPE_NAMES:
+                            raise ValueError(f"unknown valtype 0x{b:02x}")
+                        params.append(_WASM_VALTYPE_NAMES[b])
+                    cur += p_cnt
+                    r_cnt, cur = _read_uleb128(data, cur, sec_end)
+                    if cur + r_cnt > sec_end:
+                        raise ValueError("truncated result types")
+                    results: list[str] = []
+                    for b in data[cur : cur + r_cnt]:
+                        if b not in _WASM_VALTYPE_NAMES:
+                            raise ValueError(f"unknown valtype 0x{b:02x}")
+                        results.append(_WASM_VALTYPE_NAMES[b])
+                    cur += r_cnt
+                    types.append((params, results))
+                if cur != sec_end:
+                    raise ValueError("trailing bytes in type section")
+            elif sec_id == 2:  # Import section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                info["import_count"] = count
+            elif sec_id == 3:  # Function section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                for _ in range(count):
+                    t_idx, cur = _read_uleb128(data, cur, sec_end)
+                    if t_idx >= len(types):
+                        raise ValueError(f"function type index {t_idx} out of range ({len(types)})")
+                    func_type_indices.append(t_idx)
+                if cur != sec_end:
+                    raise ValueError("trailing bytes in function section")
+            elif sec_id == 5:  # Memory section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                info["memory_count"] = count
+            elif sec_id == 7:  # Export section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                for _ in range(count):
+                    name, cur = _read_wasm_name(data, cur, sec_end)
+                    if cur >= sec_end:
+                        raise ValueError("truncated export kind")
+                    kind_b = data[cur]
+                    cur += 1
+                    if kind_b not in _WASM_EXPORT_KINDS:
+                        raise ValueError(f"invalid export kind 0x{kind_b:02x}")
+                    kind_name = _WASM_EXPORT_KINDS[kind_b]
+                    idx, cur = _read_uleb128(data, cur, sec_end)
+                    if name in seen_export_names:
+                        raise ValueError(f"duplicate export name {name!r}")
+                    seen_export_names.add(name)
+                    exports_raw.append((name, kind_name, idx))
+                if cur != sec_end:
+                    raise ValueError("trailing bytes in export section")
+            elif sec_id == 10:  # Code section
+                count, cur = _read_uleb128(data, pos, sec_end)
+                info["code_body_count"] = count
+                for _ in range(count):
+                    body_size, cur = _read_uleb128(data, cur, sec_end)
+                    if cur + body_size > sec_end:
+                        raise ValueError("truncated code body")
+                    if body_size == 0 or data[cur + body_size - 1] != 0x0B:
+                        raise ValueError("code body missing trailing 0x0b end opcode")
+                    cur += body_size
+                if cur != sec_end:
+                    raise ValueError("trailing bytes in code section")
+
+            pos = sec_end
+    except ValueError as exc:
+        errors.append(f"wasm binary parse error: {exc}")
+        return info
+
+    info["defined_function_count"] = len(func_type_indices)
+    info["export_count"] = len(exports_raw)
+    if info["defined_function_count"] != info["code_body_count"]:
+        errors.append(
+            f"function count ({info['defined_function_count']}) != code body count ({info['code_body_count']})"
+        )
+
+    exported_funcs: dict[str, dict[str, Any]] = {}
+    for name, kind_name, idx in exports_raw:
+        if kind_name == "memory" and name == "memory":
+            info["has_memory_export"] = True
+        elif kind_name == "func":
+            if info["import_count"] == 0:
+                if idx >= len(func_type_indices):
+                    errors.append(f"exported function {name!r} index {idx} out of range")
+                    continue
+                params, results = types[func_type_indices[idx]]
+                exported_funcs[name] = {"params": params, "results": results}
+            else:
+                exported_funcs[name] = {"params": None, "results": None}
+
+    info["exported_functions"] = exported_funcs
+    info["function_export_count"] = len(exported_funcs)
+
+    if require_compiler_abi_v2:
+        if info["import_count"] != 0:
+            errors.append(f"compiler G0 must have 0 imports, found {info['import_count']}")
+        if not info["has_memory_export"]:
+            errors.append("compiler G0 missing exported linear 'memory'")
+        if info["defined_function_count"] != 203:
+            errors.append(
+                f"compiler G0 defined_function_count={info['defined_function_count']} (expected 203)"
+            )
+        if info["function_export_count"] != 203:
+            errors.append(
+                f"compiler G0 function_export_count={info['function_export_count']} (expected 203)"
+            )
+        for fn_name, (exp_params, exp_results) in COMPILER_ABI_V2_SIGNATURES.items():
+            sig = exported_funcs.get(fn_name)
+            if sig is None:
+                errors.append(f"compiler G0 missing required ABI v2 export {fn_name!r}")
+            elif sig["params"] != exp_params or sig["results"] != exp_results:
+                errors.append(
+                    f"compiler G0 export {fn_name!r} signature mismatch: "
+                    f"got ({sig['params']})->({sig['results']}), "
+                    f"expected ({exp_params})->({exp_results})"
+                )
+        if "compile" in exported_funcs:
+            sig = exported_funcs["compile"]
+            exp_p, exp_r = COMPILER_ABI_V1_SIGNATURE
+            if sig["params"] != exp_p or sig["results"] != exp_r:
+                errors.append(
+                    f"compiler G0 export 'compile' signature mismatch: "
+                    f"got ({sig['params']})->({sig['results']}), expected ({exp_p})->({exp_r})"
+                )
+
+    if run_wasm_validate and shutil.which("wasm-validate"):
+        with tempfile.TemporaryDirectory(prefix="fool-wasm-val-") as td:
+            p = Path(td) / "mod.wasm"
+            p.write_bytes(data)
+            vp = subprocess.run(
+                ["wasm-validate", str(p)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            info["wasm_validate"] = vp.returncode == 0
+            if vp.returncode != 0:
+                errors.append(f"wasm-validate rejected binary: {vp.stderr.strip()}")
+
+    info["ok"] = len(errors) == 0
+    return info
 
 
 def export_wgsl_shaders() -> dict[str, Any]:
@@ -371,6 +665,7 @@ def build_offline_full_compile_payload() -> dict[str, Any]:
         "mutationPair": mutation_pair,
         "determinismCase": det_case,
         "corruptionCase": corrupt_case,
+        "irCorruptionCase": corrupt_case,
         "ladderCases": ladder_cases,
     }
 
@@ -676,6 +971,7 @@ def run_browser_g0_self_exec(g0_bytes: bytes) -> dict[str, Any]:
                 if ok
                 else f"Child Wasm returned {actual}, expected {expected}"
             ),
+            "g0_sha256": _sha256(g0_bytes),
             "child_fn": fn_name,
             "child_input_sha256": _sha256(child_src.encode("utf-8")),
             "child_wasm_bytes": len(child_bytes),
@@ -783,6 +1079,7 @@ def run_browser_g0_fixed_point(g0_bytes: bytes) -> dict[str, Any]:
         fp = evaluate_fixedpoint(g0_bytes, g1_bytes, g2_bytes, g3_bytes, c2_bytes, c3_bytes)
         return {
             **fp,
+            "g0_sha256": _sha256(g0_bytes),
             "detail": (
                 f"Raw-byte fixed point PASS: G1==G2==G3==C2==C3 ({fp['sizes']['g1']} bytes, sha256={fp['sha256']['g1']}); browser G0={fp['sizes']['g0']} bytes"
                 if fp["status"] == "PASS"
@@ -844,57 +1141,145 @@ def run_playwright_verification(
         launch_kwargs["executable_path"] = executable
 
     target_url = f"{url}?requireHardware=1" if require_hardware else url
+    parsed_origin = urlparse(url)
+    expected_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
     browser_launched = False
     console_errors: list[str] = []
     page_errors: list[str] = []
     offline_network_requests: list[dict[str, str]] = []
+    load_phase_requests: list[dict[str, str]] = []
+    disallowed_load_requests: list[dict[str, str]] = []
+    probe_network_requests: list[dict[str, str]] = []
+    offline_isolation: dict[str, Any] = {
+        "service_workers": "blocked",
+        "context_isolated": False,
+        "route_abort_installed": False,
+        "scope": "context_wide",
+        "monitored_scopes": ["page", "popups_and_tabs", "workers", "subresources"],
+        "unmonitored_scopes": ["browser_internal_gpu_process_ipc"],
+        "load_allowlist": list(OFFLINE_LOAD_ALLOWLIST),
+        "load_phase_requests": load_phase_requests,
+        "disallowed_load_requests": disallowed_load_requests,
+        "monitoring_window": {
+            "started_before_compile": False,
+            "ended_after_compile": False,
+        },
+        "injected_probe": {
+            "url": f"{expected_origin}/api/offline-probe",
+            "blocked": False,
+            "recorded": False,
+            "error": None,
+        },
+        "compile_network_requests": offline_network_requests,
+    }
 
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(**launch_kwargs)
             browser_launched = True
-            # Disable Service Workers to prevent hidden SW caching/interception.
-            context = browser.new_context(service_workers="block")
-            page = context.new_page()
-            page.set_default_timeout(timeout_ms)
-            page.on(
+
+            # Context 1: PR 1 tokenize + saved_replay + server_reference (online localhost)
+            context_online = browser.new_context(service_workers="block")
+            page_online = context_online.new_page()
+            page_online.set_default_timeout(timeout_ms)
+            page_online.on(
                 "console",
                 lambda msg: console_errors.append(msg.text)
                 if msg.type == "error"
                 else None,
             )
-            page.on("pageerror", lambda err: page_errors.append(str(err)))
-            page.goto(target_url, wait_until="networkidle", timeout=timeout_ms)
-            page.evaluate("async () => await window.__WGSL_BUNDLE_READY__")
+            page_online.on("pageerror", lambda err: page_errors.append(str(err)))
+            page_online.goto(target_url, wait_until="networkidle", timeout=timeout_ms)
+            page_online.evaluate("async () => await window.__WGSL_BUNDLE_READY__")
 
-            # Stage A: PR 1 tokenize + saved_replay + server_reference
-            harness_report = page.evaluate(
+            harness_report = page_online.evaluate(
                 "async (opts) => await window.runFullBrowserVerification(opts)",
                 {"requireHardware": require_hardware},
             )
+            context_online.close()
 
-            # Stage B: Strictly OFFLINE full in-browser WebGPU compilation
-            def _abort_offline(route: Any) -> None:
+            # Context 2: Strictly isolated BrowserContext for offline full compilation.
+            # Never fetches /api/compile, /api/saved-g0, /api/wgsl, or /api/cases.
+            context_offline = browser.new_context(service_workers="block")
+            offline_isolation["context_isolated"] = True
+            phase_state = {"mode": "load"}
+
+            def _offline_context_route(route: Any) -> None:
                 req = route.request
-                offline_network_requests.append(
-                    {
-                        "url": req.url,
-                        "method": req.method,
-                        "resource_type": req.resource_type,
-                    }
-                )
-                route.abort()
+                rec = {
+                    "url": req.url,
+                    "method": req.method,
+                    "resource_type": req.resource_type,
+                }
+                mode = phase_state["mode"]
+                if mode == "load":
+                    parsed = urlparse(req.url)
+                    req_origin = f"{parsed.scheme}://{parsed.netloc}"
+                    if req_origin == expected_origin and parsed.path in OFFLINE_LOAD_ALLOWLIST:
+                        load_phase_requests.append(rec)
+                        route.continue_()
+                    else:
+                        disallowed_load_requests.append(rec)
+                        route.abort()
+                elif mode == "probe":
+                    probe_network_requests.append(rec)
+                    route.abort()
+                else:
+                    offline_network_requests.append(rec)
+                    route.abort()
 
-            page.route("**/*", _abort_offline)
+            context_offline.route("**/*", _offline_context_route)
+            offline_isolation["route_abort_installed"] = True
+
+            page_offline = context_offline.new_page()
+            page_offline.set_default_timeout(timeout_ms)
+            page_offline.on(
+                "console",
+                lambda msg: console_errors.append(msg.text)
+                if msg.type == "error" and phase_state["mode"] != "probe"
+                else None,
+            )
+            page_offline.on("pageerror", lambda err: page_errors.append(str(err)))
+            page_offline.goto(target_url, wait_until="networkidle", timeout=timeout_ms)
+            page_offline.evaluate("async () => await window.__WGSL_BUNDLE_READY__")
+
+            # Verify context-wide route abort is active via an injected post-isolation probe
+            phase_state["mode"] = "probe"
+            probe_res = page_offline.evaluate(
+                """async (probeUrl) => {
+                  try {
+                    const resp = await fetch(probeUrl, { method: 'GET', cache: 'no-store' });
+                    return { blocked: false, status: resp.status, error: null };
+                  } catch (err) {
+                    return { blocked: true, status: null, error: String(err) };
+                  }
+                }""",
+                offline_isolation["injected_probe"]["url"],
+            )
+            offline_isolation["injected_probe"]["blocked"] = bool(
+                isinstance(probe_res, dict) and probe_res.get("blocked") is True
+            )
+            offline_isolation["injected_probe"]["recorded"] = any(
+                r.get("url") == offline_isolation["injected_probe"]["url"]
+                for r in probe_network_requests
+            )
+            offline_isolation["injected_probe"]["error"] = (
+                probe_res.get("error") if isinstance(probe_res, dict) else None
+            )
+
+            # Switch to compile monitoring window (zero network requests allowed)
+            phase_state["mode"] = "compile"
+            offline_isolation["monitoring_window"]["started_before_compile"] = True
             payload_to_send = dict(offline_payload or build_offline_full_compile_payload())
             payload_to_send["requireHardware"] = require_hardware
 
-            offline_report = page.evaluate(
+            offline_report = page_offline.evaluate(
                 "async (pl) => await window.runOfflineFullCompileVerification(pl)",
                 payload_to_send,
             )
+            offline_isolation["monitoring_window"]["ended_after_compile"] = True
 
-            context.close()
+            context_offline.close()
             browser.close()
             return {
                 "available": True,
@@ -905,6 +1290,7 @@ def run_playwright_verification(
                 "console_errors": console_errors,
                 "page_errors": page_errors,
                 "offline_network_requests": offline_network_requests,
+                "offline_isolation": offline_isolation,
                 "report": harness_report,
                 "offline_full_compile": offline_report,
             }
@@ -925,6 +1311,7 @@ def run_playwright_verification(
             "console_errors": console_errors,
             "page_errors": page_errors,
             "offline_network_requests": offline_network_requests,
+            "offline_isolation": offline_isolation,
             "runtime_error": f"{type(exc).__name__}: {exc}",
             "report": None,
             "offline_full_compile": None,
@@ -936,11 +1323,14 @@ def _validate_case_list(
     expected_ids: list[str],
     label: str,
     require_tokenize_correctness: bool = False,
+    strict_order: bool = False,
 ) -> tuple[bool, list[str]]:
     errors: list[str] = []
     if not isinstance(cases, list) or len(cases) == 0:
         return False, [f"{label}: empty or non-list case array"]
     seen: set[str] = set()
+    actual_ids: list[str] = []
+    expected_set = set(expected_ids)
     for idx, item in enumerate(cases):
         if not isinstance(item, dict):
             errors.append(f"{label}[{idx}]: entry is not an object")
@@ -952,6 +1342,9 @@ def _validate_case_list(
         if cid in seen:
             errors.append(f"{label}: duplicate case id {cid!r}")
         seen.add(cid)
+        actual_ids.append(cid)
+        if cid not in expected_set:
+            errors.append(f"{label}: unexpected case id {cid!r}")
         if item.get("status") != "PASS":
             errors.append(f"{label}[{cid}]: status={item.get('status')!r} (expected 'PASS')")
         if require_tokenize_correctness:
@@ -963,7 +1356,46 @@ def _validate_case_list(
     missing = [eid for eid in expected_ids if eid not in seen]
     if missing:
         errors.append(f"{label}: missing required case ids {missing}")
+    if strict_order and actual_ids != list(expected_ids):
+        errors.append(f"{label}: case order mismatch: got {actual_ids}, expected {list(expected_ids)}")
     return len(errors) == 0, errors
+
+
+def _extract_dispatched_adapter_mode(
+    stage_report: Any,
+    require_dispatches: bool = True,
+) -> tuple[str, list[str]]:
+    """Extract verified adapter mode strictly from dispatched_device_evidence."""
+    errors: list[str] = []
+    if not isinstance(stage_report, dict):
+        return "unknown", ["stage report is not an object"]
+    ev = stage_report.get("dispatched_device_evidence")
+    if not isinstance(ev, dict):
+        return "unknown", ["dispatched_device_evidence is missing or not an object"]
+    if require_dispatches:
+        if not _is_pos_int(ev.get("dispatches_executed")):
+            errors.append(
+                f"dispatched_device_evidence.dispatches_executed={ev.get('dispatches_executed')!r} (must be > 0)"
+            )
+        if not _is_pos_int(ev.get("readbacks_executed")):
+            errors.append(
+                f"dispatched_device_evidence.readbacks_executed={ev.get('readbacks_executed')!r} (must be > 0)"
+            )
+    if ev.get("device_lost"):
+        errors.append(f"dispatched_device_evidence.device_lost={ev.get('device_lost')!r}")
+    if ev.get("uncaptured_error_count") not in (0, None):
+        errors.append(
+            f"dispatched_device_evidence.uncaptured_error_count={ev.get('uncaptured_error_count')!r}"
+        )
+    cls = ev.get("adapter_classification")
+    if not isinstance(cls, dict):
+        errors.append("dispatched_device_evidence.adapter_classification missing")
+        return "unknown", errors
+    mode = cls.get("mode")
+    if mode not in ("physical_gpu", "software_webgpu", "unknown"):
+        errors.append(f"invalid adapter_classification.mode={mode!r}")
+        return "unknown", errors
+    return mode, errors
 
 
 def validate_offline_full_compile(
@@ -971,6 +1403,9 @@ def validate_offline_full_compile(
     offline_network_requests: list[dict[str, str]] | None,
     expected_dynamic_ids: list[str],
     expected_ladder_rungs: tuple[int, ...] = LADDER_RUNGS_FULL,
+    offline_isolation: dict[str, Any] | None = None,
+    expected_bundle: dict[str, Any] | None = None,
+    expected_compiler_source_bytes: bytes | None = None,
 ) -> tuple[dict[str, Any], list[str], bytes | None]:
     """Fail-closed validation of offline in-browser full WebGPU compilation."""
     errors: list[str] = []
@@ -1006,10 +1441,53 @@ def validate_offline_full_compile(
             None,
         )
 
-    if offline_network_requests:
+    # 1. Strict offline network & isolation evidence (never coerce None -> [])
+    if not isinstance(offline_network_requests, list):
+        errors.append("offline_network_requests is missing or None (must be an explicit list)")
+    elif len(offline_network_requests) > 0:
         errors.append(
             f"offline isolation violated: {len(offline_network_requests)} network request(s) attempted during offline compile: {offline_network_requests}"
         )
+
+    if not isinstance(offline_isolation, dict):
+        errors.append("offline_isolation evidence is missing or not an object")
+    else:
+        if offline_isolation.get("service_workers") != "blocked":
+            errors.append(
+                f"offline_isolation.service_workers={offline_isolation.get('service_workers')!r} (expected 'blocked')"
+            )
+        if offline_isolation.get("context_isolated") is not True:
+            errors.append("offline_isolation.context_isolated is not True")
+        if offline_isolation.get("route_abort_installed") is not True:
+            errors.append("offline_isolation.route_abort_installed is not True")
+        disallowed_load = offline_isolation.get("disallowed_load_requests")
+        if not isinstance(disallowed_load, list) or len(disallowed_load) > 0:
+            errors.append(
+                f"offline_isolation.disallowed_load_requests non-empty or invalid: {disallowed_load!r}"
+            )
+        mw = offline_isolation.get("monitoring_window")
+        if (
+            not isinstance(mw, dict)
+            or mw.get("started_before_compile") is not True
+            or mw.get("ended_after_compile") is not True
+        ):
+            errors.append("offline_isolation.monitoring_window incomplete")
+        probe = offline_isolation.get("injected_probe")
+        if (
+            not isinstance(probe, dict)
+            or probe.get("blocked") is not True
+            or probe.get("recorded") is not True
+        ):
+            errors.append(
+                f"offline_isolation.injected_probe did not verify blocked+recorded: {probe!r}"
+            )
+        comp_reqs = offline_isolation.get("compile_network_requests")
+        if not isinstance(comp_reqs, list) or len(comp_reqs) > 0:
+            errors.append(
+                f"offline_isolation.compile_network_requests non-empty or invalid: {comp_reqs!r}"
+            )
+
+    # 2. Runtime & device evidence
     if offline_report.get("error"):
         errors.append(f"offline full compile runtime error: {offline_report['error']}")
     if offline_report.get("device_lost"):
@@ -1018,86 +1496,283 @@ def validate_offline_full_compile(
         errors.append(
             f"offline full compile uncaptured WebGPU errors: {offline_report['uncaptured_errors']}"
         )
+    adapter_mode, ev_errs = _extract_dispatched_adapter_mode(offline_report, require_dispatches=True)
+    for err in ev_errs:
+        errors.append(f"offline {err}")
 
+    # 3. Exact SSOT core WGSL shader validation (name, ok, error_count, sha256, bytes)
+    ssot_bundle = expected_bundle if expected_bundle is not None else _get_ssot_bundle()
+    expected_core_shaders = {
+        name: spec
+        for name, spec in ssot_bundle["shaders"].items()
+        if (not name.startswith("scan_u32_") and not name.startswith("scan_i32_"))
+        or name in ("scan_u32_1", "scan_i32_1")
+    }
     sv = offline_report.get("shader_validation")
     if not isinstance(sv, dict) or sv.get("first_shader_error"):
         errors.append(f"offline shader_validation failed: {sv}")
     else:
         sc = sv.get("shader_compilation")
-        if not isinstance(sc, list) or len(sc) < 25 or any(s.get("ok") is not True for s in sc):
-            errors.append("offline shader_validation missing or failed core WGSL shaders")
+        if not isinstance(sc, list) or len(sc) == 0:
+            errors.append("offline shader_validation.shader_compilation missing or empty")
+        else:
+            seen_shaders: dict[str, dict[str, Any]] = {}
+            for idx, entry in enumerate(sc):
+                if not isinstance(entry, dict):
+                    errors.append(f"offline shader_compilation[{idx}] is not an object")
+                    continue
+                sname = entry.get("name")
+                if not isinstance(sname, str) or not sname:
+                    errors.append(f"offline shader_compilation[{idx}] missing shader name")
+                    continue
+                if sname in seen_shaders:
+                    errors.append(f"offline shader_compilation duplicate shader {sname!r}")
+                seen_shaders[sname] = entry
+                if entry.get("ok") is not True or entry.get("error_count") != 0:
+                    errors.append(f"offline shader {sname!r} failed compilation")
+            for req_name, req_spec in expected_core_shaders.items():
+                got = seen_shaders.get(req_name)
+                if got is None:
+                    errors.append(f"offline shader_validation missing SSOT core shader {req_name!r}")
+                else:
+                    if got.get("sha256") != req_spec["sha256"]:
+                        errors.append(
+                            f"offline shader {req_name!r} sha256 mismatch with SSOT bundle"
+                        )
+                    if got.get("bytes") != req_spec["bytes"]:
+                        errors.append(
+                            f"offline shader {req_name!r} byte length mismatch with SSOT bundle"
+                        )
 
+    # 4. Dynamic cases (exact IDs, order, input/output metadata & execution)
+    dyn_cases = offline_report.get("dynamic_cases")
     dyn_ok, dyn_errs = _validate_case_list(
-        offline_report.get("dynamic_cases"),
+        dyn_cases,
         expected_dynamic_ids,
         "offline.dynamic_cases",
+        strict_order=True,
     )
     if not dyn_ok:
         errors.extend(dyn_errs)
+    if isinstance(dyn_cases, list):
+        for item in dyn_cases:
+            if not isinstance(item, dict):
+                continue
+            cid = item.get("id", "?")
+            if not _is_pos_int(item.get("input_bytes")) or not _is_hex64(item.get("input_sha256")):
+                errors.append(f"offline.dynamic_cases[{cid}]: missing valid input_bytes/input_sha256")
+            if item.get("expect_rejected") is True:
+                if item.get("compile_status") != "rejected":
+                    errors.append(f"offline.dynamic_cases[{cid}]: expected compile_status='rejected'")
+                if not isinstance(item.get("diagnostics"), list) or len(item["diagnostics"]) == 0:
+                    errors.append(f"offline.dynamic_cases[{cid}]: missing diagnostics on rejected case")
+            else:
+                if item.get("compile_status") != "ok":
+                    errors.append(f"offline.dynamic_cases[{cid}]: compile_status != 'ok'")
+                if item.get("wasm_valid") is not True:
+                    errors.append(f"offline.dynamic_cases[{cid}]: wasm_valid is not True")
+                if not _is_pos_int(item.get("wasm_bytes")) or item.get("wasm_bytes", 0) <= 8:
+                    errors.append(f"offline.dynamic_cases[{cid}]: invalid wasm_bytes")
+                if not _is_hex64(item.get("wasm_sha256")):
+                    errors.append(f"offline.dynamic_cases[{cid}]: invalid wasm_sha256")
+                if not _is_pos_int(item.get("function_count")):
+                    errors.append(f"offline.dynamic_cases[{cid}]: invalid function_count")
+                if not _is_pos_int(item.get("export_count")):
+                    errors.append(f"offline.dynamic_cases[{cid}]: invalid export_count")
+                if item.get("exec_ok") is not True:
+                    errors.append(f"offline.dynamic_cases[{cid}]: exec_ok is not True")
 
+    # 5. Offline input-edit mutation
     im = offline_report.get("input_mutation")
-    if not isinstance(im, dict) or im.get("status") != "PASS" or not im.get("wasm_changed") or not im.get("result_changed"):
+    if (
+        not isinstance(im, dict)
+        or im.get("status") != "PASS"
+        or im.get("wasm_changed") is not True
+        or im.get("result_changed") is not True
+        or not isinstance(im.get("base"), dict)
+        or not isinstance(im.get("mutated"), dict)
+        or im["base"].get("status") != "PASS"
+        or im["mutated"].get("status") != "PASS"
+        or not _is_hex64(im["base"].get("wasm_sha256"))
+        or not _is_hex64(im["mutated"].get("wasm_sha256"))
+        or im["base"].get("wasm_sha256") == im["mutated"].get("wasm_sha256")
+    ):
         errors.append("offline input_mutation missing or failed")
 
+    # 6. 2x determinism
     det = offline_report.get("determinism")
-    if not isinstance(det, dict) or det.get("status") != "PASS" or not det.get("byte_identical"):
+    if (
+        not isinstance(det, dict)
+        or det.get("status") != "PASS"
+        or det.get("byte_identical") is not True
+        or not _is_pos_int(det.get("wasm_bytes"))
+        or det.get("wasm_bytes", 0) <= 8
+        or not _is_hex64(det.get("run1_sha256"))
+        or det.get("run1_sha256") != det.get("run2_sha256")
+    ):
         errors.append("offline 2x determinism check missing or failed")
 
+    # 7. GPU corruption negative checks (Phase 3 output + Phase 2 GPU-emitted IR)
     neg = offline_report.get("gpu_corruption_negative")
-    if not isinstance(neg, dict) or neg.get("status") != "PASS" or not neg.get("detected"):
+    if (
+        not isinstance(neg, dict)
+        or neg.get("status") != "PASS"
+        or neg.get("detected") is not True
+        or neg.get("wasm_valid_on_corrupted") is not False
+    ):
         errors.append("offline GPU-output-corruption negative check missing or failed")
 
+    neg_ir = offline_report.get("gpu_ir_corruption_negative")
+    if (
+        not isinstance(neg_ir, dict)
+        or neg_ir.get("status") != "PASS"
+        or neg_ir.get("detected") is not True
+        or neg_ir.get("compile_status") != "unsupported"
+        or not _is_pos_int(neg_ir.get("bad_ops_count"))
+    ):
+        errors.append("offline GPU-IR-corruption negative check missing or failed")
+
+    # 8. Scaling ladder (strict IDs, rungs, order, per-rung hashes/counts, 203-fn source binding)
+    compiler_src_bytes = (
+        expected_compiler_source_bytes
+        if expected_compiler_source_bytes is not None
+        else _get_compiler_source_bytes()
+    )
+    compiler_src_sha = _sha256(compiler_src_bytes)
     expected_ladder_ids = [f"ladder_{r}fn" for r in expected_ladder_rungs]
+    ladder_cases = offline_report.get("ladder_cases")
     lad_ok, lad_errs = _validate_case_list(
-        offline_report.get("ladder_cases"),
+        ladder_cases,
         expected_ladder_ids,
         "offline.ladder_cases",
+        strict_order=True,
     )
     if not lad_ok:
         errors.extend(lad_errs)
 
+    ladder_203_entry: dict[str, Any] | None = None
+    if isinstance(ladder_cases, list) and len(ladder_cases) == len(expected_ladder_rungs):
+        for item, exp_rung in zip(ladder_cases, expected_ladder_rungs):
+            if not isinstance(item, dict):
+                continue
+            cid = item.get("id", f"ladder_{exp_rung}fn")
+            if item.get("rung") != exp_rung:
+                errors.append(
+                    f"offline.ladder_cases[{cid}]: rung={item.get('rung')!r} != {exp_rung}"
+                )
+            if not _is_pos_int(item.get("input_bytes")) or not _is_hex64(item.get("input_sha256")):
+                errors.append(f"offline.ladder_cases[{cid}]: missing valid input_bytes/input_sha256")
+            if item.get("function_count") != exp_rung:
+                errors.append(
+                    f"offline.ladder_cases[{cid}]: function_count={item.get('function_count')!r} != {exp_rung}"
+                )
+            if not _is_pos_int(item.get("wasm_bytes")) or item.get("wasm_bytes", 0) <= 8:
+                errors.append(f"offline.ladder_cases[{cid}]: invalid wasm_bytes")
+            if not _is_hex64(item.get("wasm_sha256")):
+                errors.append(f"offline.ladder_cases[{cid}]: invalid wasm_sha256")
+            if item.get("wasm_valid") is not True:
+                errors.append(f"offline.ladder_cases[{cid}]: wasm_valid is not True")
+            if not _is_pos_int(item.get("export_count")) or item["export_count"] < exp_rung:
+                errors.append(
+                    f"offline.ladder_cases[{cid}]: export_count={item.get('export_count')!r} < {exp_rung}"
+                )
+            if exp_rung == 203:
+                ladder_203_entry = item
+                if item.get("input_bytes") != len(compiler_src_bytes):
+                    errors.append(
+                        f"offline.ladder_cases[ladder_203fn]: input_bytes={item.get('input_bytes')} != {len(compiler_src_bytes)}"
+                    )
+                if item.get("input_sha256") != compiler_src_sha:
+                    errors.append(
+                        "offline.ladder_cases[ladder_203fn]: input_sha256 does not match bootstrap.compiler_source()"
+                    )
+
+    # 9. Independent Wasm 1.0 + ABI v2 inspection of raw compiler_203_g0 & cryptographic binding
     g0_bytes: bytes | None = None
+    g0_inspection: dict[str, Any] | None = None
     g0_info = offline_report.get("compiler_203_g0")
-    if isinstance(g0_info, dict) and isinstance(g0_info.get("wasm_base64"), str):
+    if isinstance(g0_info, dict) and isinstance(g0_info.get("wasm_base64"), str) and len(g0_info["wasm_base64"]) > 0:
         try:
-            g0_bytes = base64.b64decode(g0_info["wasm_base64"])
-            actual_sha = _sha256(g0_bytes)
-            if actual_sha != g0_info.get("wasm_sha256"):
-                errors.append("decoded 203-fn G0 sha256 mismatch with browser report")
-            if g0_info.get("function_count") != 203:
-                errors.append(f"203-fn G0 function_count={g0_info.get('function_count')} != 203")
+            g0_bytes = base64.b64decode(g0_info["wasm_base64"], validate=True)
         except Exception as exc:
             errors.append(f"failed to decode browser 203-fn G0 base64: {exc}")
             g0_bytes = None
+        if g0_bytes is not None:
+            if len(g0_bytes) == 0:
+                errors.append("decoded browser 203-fn G0 is empty (0 bytes)")
+                g0_bytes = None
+            else:
+                actual_sha = _sha256(g0_bytes)
+                if g0_info.get("wasm_bytes") != len(g0_bytes):
+                    errors.append(
+                        f"203-fn G0 wasm_bytes={g0_info.get('wasm_bytes')!r} != decoded length {len(g0_bytes)}"
+                    )
+                if actual_sha != g0_info.get("wasm_sha256"):
+                    errors.append("decoded 203-fn G0 sha256 mismatch with browser report")
+                if g0_info.get("function_count") != 203:
+                    errors.append(f"203-fn G0 function_count={g0_info.get('function_count')} != 203")
+                if g0_info.get("wasm_valid") is not True:
+                    errors.append("203-fn G0 wasm_valid is not True")
+                if g0_info.get("input_bytes") != len(compiler_src_bytes):
+                    errors.append(
+                        f"203-fn G0 input_bytes={g0_info.get('input_bytes')!r} != {len(compiler_src_bytes)}"
+                    )
+                if g0_info.get("input_sha256") != compiler_src_sha:
+                    errors.append(
+                        "203-fn G0 input_sha256 does not match bootstrap.compiler_source()"
+                    )
+                if ladder_203_entry is not None:
+                    if ladder_203_entry.get("wasm_sha256") != actual_sha:
+                        errors.append(
+                            "ladder_203fn wasm_sha256 does not match decoded compiler_203_g0 bytes"
+                        )
+                    if ladder_203_entry.get("wasm_bytes") != len(g0_bytes):
+                        errors.append(
+                            "ladder_203fn wasm_bytes does not match decoded compiler_203_g0 length"
+                        )
+                g0_inspection = inspect_wasm_module_bytes(g0_bytes, require_compiler_abi_v2=True)
+                if not g0_inspection["ok"]:
+                    errors.extend(g0_inspection["errors"])
     else:
-        errors.append("missing browser-generated 203-fn G0 artifact")
+        errors.append("missing or empty browser-generated 203-fn G0 artifact")
 
     status = "PASS" if len(errors) == 0 else "FAIL"
-    ev = offline_report.get("dispatched_device_evidence") or {}
-    adapter_mode = (
-        ev.get("adapter_classification", {}).get("mode", "unknown")
-        if isinstance(ev, dict)
-        else "unknown"
-    )
+    rungs_passed = [
+        c.get("rung")
+        for c in (ladder_cases if isinstance(ladder_cases, list) else [])
+        if isinstance(c, dict) and c.get("status") == "PASS" and isinstance(c.get("rung"), int)
+    ]
     entry = {
         "status": status,
         "full_browser_compile_implemented": True,
-        "offline_network_request_count": len(offline_network_requests or []),
+        "offline_network_request_count": (
+            len(offline_network_requests) if isinstance(offline_network_requests, list) else None
+        ),
         "adapter_mode": adapter_mode,
-        "rungs_passed": [
-            c.get("rung") for c in (offline_report.get("ladder_cases") or []) if c.get("status") == "PASS"
-        ],
+        "rungs_passed": rungs_passed,
         "g0_bytes": len(g0_bytes) if g0_bytes is not None else 0,
         "g0_sha256": _sha256(g0_bytes) if g0_bytes is not None else None,
+        "g0_wasm_inspection": (
+            {
+                "ok": g0_inspection["ok"],
+                "import_count": g0_inspection["import_count"],
+                "has_memory_export": g0_inspection["has_memory_export"],
+                "defined_function_count": g0_inspection["defined_function_count"],
+                "function_export_count": g0_inspection["function_export_count"],
+                "wasm_validate": g0_inspection["wasm_validate"],
+            }
+            if g0_inspection is not None
+            else None
+        ),
         "detail": (
             f"Offline WebGPU full compile PASS ({adapter_mode}, 0 network requests, "
             f"{len(expected_dynamic_ids)} dynamic cases, ladder {list(expected_ladder_rungs)}, "
-            f"203-fn G0={len(g0_bytes) if g0_bytes else 0} bytes)"
+            f"203-fn G0={len(g0_bytes) if g0_bytes else 0} bytes, ABI v2 verified)"
             if status == "PASS"
             else "; ".join(errors)
         ),
     }
-    return entry, errors, g0_bytes
+    return entry, errors, (g0_bytes if status == "PASS" else None)
 
 
 def compute_overall_verdict(
@@ -1268,65 +1943,139 @@ def _build_modes_from_playwright(
 
     # Offline full browser WebGPU compile validation (PR 2)
     offline_raw = pw.get("offline_full_compile")
-    offline_reqs = pw.get("offline_network_requests") or []
+    offline_reqs = pw.get("offline_network_requests")
+    offline_isolation = pw.get("offline_isolation")
     full_compile_entry, full_compile_errs, g0_bytes = validate_offline_full_compile(
         offline_raw,
         offline_reqs,
         expected_dynamic_ids=dyn_ids,
+        offline_isolation=offline_isolation,
     )
     if validation_errors and full_compile_entry["status"] == "PASS":
         full_compile_entry["status"] = "FAIL"
         full_compile_entry["detail"] = "; ".join(validation_errors)
         full_compile_errs.extend(validation_errors)
+        g0_bytes = None
 
-    # Downstream verification of browser-generated 203-fn G0
-    if g0_bytes is not None and run_g0_downstream:
+    # Downstream verification of browser-generated 203-fn G0.
+    # Upstream browser_full_compile FAIL strictly blocks downstream PASS.
+    if full_compile_entry["status"] == "PASS" and g0_bytes is not None and run_g0_downstream:
         g0_self_exec = run_browser_g0_self_exec(g0_bytes)
         g0_fixed_point = run_browser_g0_fixed_point(g0_bytes)
     else:
-        reason_g0 = (
-            "Browser-generated 203-fn G0 unavailable"
-            if full_compile_entry["status"] == "UNAVAILABLE"
-            else "Browser-generated 203-fn G0 not produced"
-        )
-        g0_self_exec = {"status": "UNAVAILABLE" if full_compile_entry["status"] == "UNAVAILABLE" else "FAIL", "detail": reason_g0}
-        g0_fixed_point = {"status": "UNAVAILABLE" if full_compile_entry["status"] == "UNAVAILABLE" else "FAIL", "detail": reason_g0}
+        if full_compile_entry["status"] == "UNAVAILABLE":
+            downstream_status = "UNAVAILABLE"
+            reason_g0 = "Browser-generated 203-fn G0 unavailable (offline full compile did not run)"
+        else:
+            downstream_status = "FAIL"
+            reason_g0 = "Blocked: upstream browser_full_compile failed"
+        g0_self_exec = {"status": downstream_status, "detail": reason_g0}
+        g0_fixed_point = {"status": downstream_status, "detail": reason_g0}
 
-    # Adapter classification from actually dispatched device evidence
-    evidence = webgpu.get("dispatched_device_evidence")
-    if isinstance(evidence, dict) and isinstance(evidence.get("adapter_classification"), dict):
-        evidence_mode = evidence["adapter_classification"].get("mode", "unknown")
-    elif isinstance(webgpu.get("adapter_classification"), dict):
-        evidence_mode = webgpu["adapter_classification"].get("mode", "unknown")
-    else:
-        evidence_mode = "unknown"
+    # Separate per-stage dispatched device evidence (tokenize vs offline_full_compile)
+    tok_adapter_mode, tok_ev_errs = (
+        _extract_dispatched_adapter_mode(webgpu, require_dispatches=True)
+        if webgpu_available
+        else ("unknown", [])
+    )
+    if webgpu_available and tok_ev_errs:
+        tok_errors.extend([f"tokenize {e}" for e in tok_ev_errs])
+        tokenize_status = "FAIL"
 
-    combined_gpu_status = (
-        "FAIL"
-        if "FAIL" in (tokenize_status, full_compile_entry["status"])
-        else (
-            "PASS"
-            if tokenize_status == "PASS" and full_compile_entry["status"] in ("PASS", "UNAVAILABLE")
-            else "UNAVAILABLE"
+    full_compile_ran = isinstance(offline_raw, dict) and offline_raw.get("available") is True
+    full_adapter_mode = (
+        full_compile_entry.get("adapter_mode", "unknown")
+        if full_compile_ran
+        else "unavailable"
+    )
+    stage_adapter_modes = {
+        "browser_tokenize": tok_adapter_mode,
+        "browser_full_compile": full_adapter_mode,
+    }
+
+    # physical_gpu requires BOTH tokenize and offline_full_compile to execute & PASS on physical_gpu
+    hw_mismatch = (
+        webgpu_available
+        and full_compile_ran
+        and (
+            (tok_adapter_mode == "physical_gpu" and full_adapter_mode != "physical_gpu")
+            or (full_adapter_mode == "physical_gpu" and tok_adapter_mode != "physical_gpu")
         )
     )
-
-    if webgpu_available and evidence_mode == "physical_gpu":
-        physical_status = combined_gpu_status
-        physical_detail = f"Hardware WebGPU device verified ({combined_gpu_status})"
+    if hw_mismatch:
+        physical_status = "FAIL"
+        physical_detail = (
+            f"Device evidence mismatch between stages: tokenize={tok_adapter_mode}, "
+            f"offline_full_compile={full_adapter_mode}"
+        )
+        full_compile_errs.append(physical_detail)
+    elif (
+        webgpu_available
+        and full_compile_ran
+        and tok_adapter_mode == "physical_gpu"
+        and full_adapter_mode == "physical_gpu"
+    ):
+        if tokenize_status == "PASS" and full_compile_entry["status"] == "PASS":
+            physical_status = "PASS"
+            physical_detail = "Hardware WebGPU device verified on both tokenize and offline full compile"
+        else:
+            physical_status = "FAIL"
+            physical_detail = (
+                f"Hardware WebGPU device failed (tokenize={tokenize_status}, "
+                f"offline_full_compile={full_compile_entry['status']})"
+            )
     elif len(validation_errors) > 0 and require_hardware:
         physical_status = "FAIL"
         physical_detail = "; ".join(validation_errors)
+    elif (
+        webgpu_available
+        and tok_adapter_mode == "physical_gpu"
+        and not full_compile_ran
+    ):
+        physical_status = "UNAVAILABLE"
+        physical_detail = (
+            "Offline full compile did not run on hardware WebGPU "
+            f"(tokenize={tok_adapter_mode}, offline_full_compile={full_adapter_mode})"
+        )
     else:
         physical_status = "UNAVAILABLE"
-        physical_detail = f"No verified hardware WebGPU device (observed adapter mode: {evidence_mode})"
+        physical_detail = (
+            "No verified hardware WebGPU device across both stages "
+            f"(tokenize={tok_adapter_mode}, offline_full_compile={full_adapter_mode})"
+        )
 
-    if webgpu_available and evidence_mode == "software_webgpu":
-        software_status = combined_gpu_status
-        software_detail = f"Software WebGPU device verified ({combined_gpu_status})"
+    # software_webgpu requires BOTH tokenize and offline_full_compile to execute & PASS on software_webgpu
+    if (
+        webgpu_available
+        and full_compile_ran
+        and tok_adapter_mode == "software_webgpu"
+        and full_adapter_mode == "software_webgpu"
+    ):
+        if tokenize_status == "PASS" and full_compile_entry["status"] == "PASS":
+            software_status = "PASS"
+            software_detail = "Software WebGPU device verified on both tokenize and offline full compile"
+        else:
+            software_status = "FAIL"
+            software_detail = (
+                f"Software WebGPU device failed (tokenize={tokenize_status}, "
+                f"offline_full_compile={full_compile_entry['status']})"
+            )
+    elif (
+        webgpu_available
+        and full_compile_ran
+        and (tok_adapter_mode == "software_webgpu" or full_adapter_mode == "software_webgpu")
+    ):
+        software_status = "FAIL"
+        software_detail = (
+            f"Device evidence mismatch between stages: tokenize={tok_adapter_mode}, "
+            f"offline_full_compile={full_adapter_mode}"
+        )
     else:
         software_status = "UNAVAILABLE"
-        software_detail = f"Software WebGPU adapter was not used (observed adapter mode: {evidence_mode})"
+        software_detail = (
+            "Software WebGPU adapter was not verified across both stages "
+            f"(tokenize={tok_adapter_mode}, offline_full_compile={full_adapter_mode})"
+        )
 
     # Validate server_reference (/api/compile cases + input_mutation)
     srv_errors: list[str] = list(validation_errors)
@@ -1375,7 +2124,7 @@ def _build_modes_from_playwright(
         "static_audit": static_audit,
         "browser_tokenize": {
             "status": tokenize_status,
-            "adapter_mode": evidence_mode,
+            "adapter_mode": tok_adapter_mode,
             "detail": (
                 "; ".join(tok_errors)
                 if tok_errors
@@ -1391,12 +2140,14 @@ def _build_modes_from_playwright(
         "browser_g0_fixed_point": g0_fixed_point,
         "physical_gpu": {
             "status": physical_status,
-            "adapter_mode": evidence_mode,
+            "adapter_mode": full_adapter_mode if full_compile_ran else tok_adapter_mode,
+            "stage_adapter_modes": stage_adapter_modes,
             "detail": physical_detail,
         },
         "software_webgpu": {
             "status": software_status,
-            "adapter_mode": evidence_mode,
+            "adapter_mode": full_adapter_mode if full_compile_ran else tok_adapter_mode,
+            "stage_adapter_modes": stage_adapter_modes,
             "detail": software_detail,
         },
         "saved_replay": {
@@ -1428,6 +2179,7 @@ def _build_modes_from_playwright(
         "requested_limits": webgpu.get("requested_limits", {}),
         "actual_limits": webgpu.get("actual_limits"),
         "offline_network_requests": offline_reqs,
+        "offline_isolation": offline_isolation,
         "validation_errors": all_validation_errors,
         "repro_command": "python3 qa/draft17_browser_verify.py --require-hardware --require-mode browser_full_compile --require-mode physical_gpu --json /tmp/fool-browser-hw.json",
     }
@@ -1513,7 +2265,8 @@ def run_verification(
             "executable": pw.get("executable"),
             "launch_args": pw.get("launch_args"),
             "service_workers": pw.get("service_workers"),
-            "offline_network_requests": pw.get("offline_network_requests", []),
+            "offline_network_requests": pw.get("offline_network_requests"),
+            "offline_isolation": pw.get("offline_isolation"),
             "console_errors": pw.get("console_errors", []),
             "page_errors": pw.get("page_errors", []),
             "runtime_error": pw.get("runtime_error"),
