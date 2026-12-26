@@ -167,3 +167,10 @@ Draft 12 の正本は [DRAFT12-GPU-CONTROL-IR.md](../docs/DRAFT12-GPU-CONTROL-IR
 |---|---|---|
 | D17-A ネイティブ実機 WebGPU 検証基盤 | [DRAFT17-NATIVE-GPU.md](../docs/DRAFT17-NATIVE-GPU.md)、[draft17_native_gpu.py](../qa/draft17_native_gpu.py)、[test_draft17_native_gpu.py](../bootstrap/tests/test_draft17_native_gpu.py) | 8→16→67→72→116→203 関数ラダー、2 回再生成決定性、`G1 == G2 == G3 == C2 == C3` 固定点検証、cold/warm 計測。契約試験 22/22 PASS。物理 GPU 未搭載環境では `--require-hardware` が exit 77 (`UNAVAILABLE`) を返す（実機結果は未測定・未捏造） |
 | D17-B ブラウザ WebGPU 実実行とモード分離 | [DRAFT17-BROWSER.md](../docs/DRAFT17-BROWSER.md)、[index.html](../qa/draft17_browser/index.html)、[harness.mjs](../qa/draft17_browser/harness.mjs)、[draft17_browser_verify.py](../qa/draft17_browser_verify.py)、[test_draft17_browser.py](../bootstrap/tests/test_draft17_browser.py) | localhost + Playwright Chrome (`SwiftShader`) で実 WGSL 11 本をエラー 0 でコンパイルし 1→203 関数 (`324,257` B, `5,067` workgroups, `44,117` tokens) を dispatch/readback。入力変更試験 (`wasm_changed=true`, `result_changed=true`) PASS。`browser_webgpu_live` / `physical_gpu` (`UNAVAILABLE`) / `software_webgpu` / `saved_replay` / `static_audit` を独立記録 |
+
+## 草案18で追加した要求と試験
+
+| 要求 | 実装 | 試験・検証結果 |
+|---|---|---|
+| D18-PR1 ブラウザ検証の必須モード判定・終了コード・負例・アダプタ分類・字句正しさ・CI 分離 | [draft17_browser_verify.py](../qa/draft17_browser_verify.py)、[harness.mjs](../qa/draft17_browser/harness.mjs)、[test_draft17_browser.py](../bootstrap/tests/test_draft17_browser.py)、[ci.yml](../.github/workflows/ci.yml) | `run_verification` 直接試験・CLI 終了値 (`0`/`1`/`77`、`FAIL` 優先)・例外/シェーダエラー/`device.lost`/タイムアウト/不正JSON/欠落・重複・空配列/変異欠落の FAIL 化、`classifyAdapter` (`physical_gpu`/`software_webgpu`/`unknown` 5 類)、`tokenize` dispatch vs 独立参照照合 + 3 変異検出、`/api/compile` の `server_reference` 明記、`cpu-required` と `browser-integration` の CI 分離 |
+

@@ -162,3 +162,27 @@ C0 と次版コンパイラは、線形メモリをバイトアドレスで操�
 - **空入力・診断優先順位・ホスト分担**:
   - 空入力（`len(t) == 0`）は `validate` により構文エラー `1`・位置 `0` を返す。診断優先順位は宣言ごとに `validate` / `ext_validate`（構文 1・数値範囲 4・重複仮引数 5・通常経路の未定義仮引数 3）が先で、後段の型検査（エラー 2）とは分離される。
   - ホスト（[`qa/draft14_runner.mjs`](../qa/draft14_runner.mjs)）は線形メモリ配置・配列マーシャリング・進行/循環/カナリア検査・結果正規化のみを担当し、字句・構文判定を JS で再実装せず、CPU 側の結果を GPU 側 Wasm へ渡さない。詳細は [docs/DRAFT14-GPU-PARSER-EXEC.md](../docs/DRAFT14-GPU-PARSER-EXEC.md)。
+
+## Draft 18 追記（2026-12-26）
+
+### ブラウザ WebGPU 検証の実行主体・観測項目・合否条件
+
+- **実行主体の明示的分離（modes）**:
+  - `static_audit`: `node qa/browser_smoke.mjs` による静的 WGSL 8,192 B `var<private>` 予算監査。
+  - `browser_tokenize`: ブラウザ内 `navigator.gpu` で実 WGSL をコンパイルし、`tokenize` シェーダを dispatch / readback して、独立参照モデルと `kind`・`span` (`[start, end)`)・境界条件を照合する判定。dispatch 成功（`dispatch_ok`）と字句解析正しさ（`tokenize_correctness`）を別観測項目とする。
+  - `browser_full_compile`: 静的資産読込後にネットワークを遮断したページ（Service Worker 無効）で、ブラウザ内 WebGPU の解析・生成経路を通して Wasm を生成・検証・実行し、入力編集による結果差と同一入力のバイト決定性を確認する判定。未実装または未実行のまま `PASS` にしない。
+  - `physical_gpu`: 実際に dispatch した `GPUDevice` の証跡から物理 GPU と判定できた場合のみの合否。任意モード時の物理 GPU 不在はソフトウェア試験を落とさない。
+  - `software_webgpu`: 実際に dispatch した `GPUDevice` が SwiftShader / llvmpipe 等のソフトウェアアダプタである場合の合否。
+  - `saved_replay`: 保存済み `G0` アーティファクト（`/api/saved-g0`）の検証・SHA-256 照合。ブラウザ内生成の成功に数えない。
+  - `server_reference`: `/api/compile`（Python ホスト側の `bootstrap.compile_source` または保存 G0 + Node）による参照コンパイルおよび入力変更試験。ブラウザ GPU 生成の証拠にしない。
+- **必須モード選択と終了コード**:
+  - CLI は `--require-mode <mode>`（複数指定可）、`--require-hardware`、`--static-only` で必須モードを明示する。
+  - 終了コードは、必須モードに 1 件でも `FAIL` があれば `1`（`FAIL` は `UNAVAILABLE` より優先）、`FAIL` がなく必須モードに 1 件でも `UNAVAILABLE` があれば `77`、全必須モードが明示的に `PASS` のときのみ `0` とする。`status != "FAIL"` だけで `PASS` にしてはならない。
+- **厳格な FAIL 分類**:
+  - ブラウザ起動後の例外、`pageerror`、シェーダコンパイルエラー、`device.lost`、`uncapturederror`、タイムアウト、不正 JSON、必須ケースの欠落・重複・空配列、入力変異試験の欠落はすべて `FAIL`（終了コード `1`）とする。
+- **アダプタ分類契約（`classifyAdapter`）**:
+  - `physical_gpu` / `software_webgpu` / `unknown` の 3 値に分離する。空または情報不足の `adapter.info` は `unknown` とし、`software_webgpu` にも `physical_gpu` にも昇格させない。`isFallbackAdapter` の欠落を `false` の証拠にしない。既知の実機情報とソフトウェア識別子または `isFallbackAdapter === true` が矛盾する場合も `unknown`（非 hardware）とする。
+  - `physical_gpu` 必須時は SwiftShader 強制フラグ（`--use-angle=swiftshader` 等）および `requestAdapter({ forceFallbackAdapter: true })` 再要求を禁止し、実際に dispatch した `GPUDevice` の証跡で判定する。
+- **CI の分離**:
+  - 静的監査・単体試験（`cpu-required`）とブラウザ統合実行（`browser-integration`）を別ジョブに分離し、ブラウザ実行ジョブの欠落や未実行をブラウザ成功として扱わない。
+
