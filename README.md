@@ -1,10 +1,10 @@
-# fool-lang ｜ 草案16（GPU コンパイラ正確性・実行証跡・差分 QA・性能計測基盤）
+# fool-lang ｜ 草案18（ブラウザ内 WebGPU フルコンパイル・オフライン隔離・203 関数固定点）
 
 ## 1. 概要
 
-**fool-lang** は、前版の言語規則から次版の解析・コード生成・WebAssembly 実行・WebGPU コンピュートシェーダコンパイル・Lean 4 形式検証・自己コンパイル固定点までを縦断検証する言語処理系である。
+**fool-lang** は、前版の言語規則から次版の解析・コード生成・WebAssembly 実行・WebGPU コンピュートシェーダコンパイル（ネイティブおよびブラウザ内 `navigator.gpu`）・Lean 4 形式検証・自己コンパイル固定点までを縦断検証する言語処理系である。
 
-Draft 15 で未改変の `bootstrap.compiler_source()`（203 関数, 324,257 B）を WebGPU 上で単一 Wasm `G0`（56,423 B）へコンパイルし、Node.js Wasm ランタイム上で自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）に到達した。**Draft 16** はこの到達点を維持したまま、独立 QA の厳密化（12 変異＋無効化対照・`module116` 実実行・`G1 == C2` 必須化）、`GpuContext` と `fool-gpu-evidence/1` による実行モード分離（`webgpu_hardware` / `webgpu_software` / `saved_replay` / `cpu`）、203 関数 `G0` vs `C1` の Wasm 1.0 構造比較、1,000 件規模の差分テスト、再現可能なステージ別性能計測・パイプラインキャッシュ、Browser Dawn 8KB 監査、および Lean 4 `LocalRenaming.lean` を整備した。
+Draft 15/16 で未改変の `bootstrap.compiler_source()`（203 関数, 324,257 B）をネイティブ WebGPU 上で単一 Wasm `G0`（56,423 B）へコンパイルして自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）と独立 QA・実行証跡・構造比較・差分テスト・Lean 4 検証を確立した。**Draft 18** はこれをブラウザ内 WebGPU（`navigator.gpu`）へ拡張し、SSOT 静的 WGSL バンドル（67 シェーダ、8 バインディング超過 6 本の機械的 3 バインディング・プール化）とオフライン隔離（Service Worker 無効＋全通信遮断・0 リクエスト）のもと、未改変 `1 → 8 → 16 → 67 → 72 → 116 → 203` 全段のブラウザ内コンパイル、ブラウザ生成 `G0`（56,423 B）による未見子プログラム実行、および自己コンパイル固定点 `G1 == G2 == G3 == C2 == C3`（85,233 B）までを Playwright Chromium（`software_webgpu` / `SwiftShader`）の CI 統合ジョブで検証した（物理 GPU 実測は未搭載のため `physical_gpu=UNAVAILABLE` / exit `77` として明確に分離）。詳細は [docs/DRAFT18-BROWSER.md](docs/DRAFT18-BROWSER.md)。
 
 ## 2. アーキテクチャと実行主体の分離
 
@@ -134,14 +134,16 @@ GitHub Actions（`.github/workflows/ci.yml`）は `CPU required (no GPU)`（必�
 
 ## 11. 既知の制約・未達事項
 
-- 物理ハードウェア GPU（`webgpu_hardware`）上での Draft 16 実測は本環境では未実行（`UNAVAILABLE`）。
-- 203 関数 `G0` コンパイルは `llvmpipe` 上で 24.25 s（6,237 dispatches / 227.59 MB readback）を要し、Draft 17 で最適化予定。
-- `program_ir.py` の最大 `@binding` は 22 であり、既定 8 バインディングのブラウザ WebGPU 環境向けバッファパッキングは Draft 17/19 で対応予定。
+- 物理ハードウェア GPU（`webgpu_hardware` / `physical_gpu`）上での実測は本 CI 環境に物理 GPU が未搭載のため未実行（`UNAVAILABLE`, `--require-hardware` 時は exit `77`）。
+- 203 関数 `G0` コンパイルはネイティブ `llvmpipe` 上で 24.25 s、ブラウザ `SwiftShader` 上で 86.72 s（6,214 dispatches / 174.38 MB readback）を要する。
 - GPU 上でのコンパイラ自己実行（GPU-native self-execution）は未達（Draft 22 の研究対象）。
 
 ## 12. 関連文書
 
-- [docs/STATUS.md](docs/STATUS.md) — Draft 10〜16 の統合実測記録
+- [docs/DRAFT18-BROWSER.md](docs/DRAFT18-BROWSER.md) — Draft 18 ブラウザ内 WebGPU フルコンパイル・オフライン隔離・203 関数固定点記録
+- [docs/DRAFT17-BROWSER.md](docs/DRAFT17-BROWSER.md) — Draft 17 ブラウザ WebGPU 基盤
+- [docs/DRAFT17-NATIVE-GPU.md](docs/DRAFT17-NATIVE-GPU.md) — Draft 17 ネイティブ GPU 検証契約
+- [docs/STATUS.md](docs/STATUS.md) — Draft 10〜18 の統合実測記録
 - [docs/ROADMAP.md](docs/ROADMAP.md) — Draft 15〜22 の全体ロードマップ
 - [docs/DRAFT16-CORRECTNESS.md](docs/DRAFT16-CORRECTNESS.md) — Draft 16 正確性・変異・差分テスト・Lean
 - [docs/DRAFT16-EQUIVALENCE.md](docs/DRAFT16-EQUIVALENCE.md) — `G0` vs `C1` 203 関数構造比較
