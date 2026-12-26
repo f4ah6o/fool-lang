@@ -549,7 +549,7 @@ export class BrowserWebGpuCompiler {
   // ---------------------------------------------------------------------------
   // Phase 2: Program IR Frontend (gpu/compiler/program_ir.py)
   // ---------------------------------------------------------------------------
-  async _runPhase2(rawBytes, p1) {
+  async _runPhase2(rawBytes, p1, options = {}) {
     const C = this.consts;
     const MAX_FUNCTIONS = C.MAX_FUNCTIONS;
     const MAX_PARAMS = C.MAX_PARAMS;
@@ -953,6 +953,12 @@ export class BrowserWebGpuCompiler {
       this.device.queue.submit([cmd.finish()]);
     }
 
+    // Optional negative test hook: corrupt first GPU-emitted IR opcode in planBuf
+    // on GPU before readback so Phase 3 program_ops must reject it.
+    if (options.corruptGpuIr === true && totalOutCap > 0) {
+      this.device.queue.writeBuffer(planBuf, 0, new Uint32Array([0xfe]));
+    }
+
     // Validate completion & readback
     const resArr = lastStatus.resNow;
     const fsFinal = lastStatus.fsNow;
@@ -1263,7 +1269,7 @@ export class BrowserWebGpuCompiler {
       const p1Ms = performance.now() - tP1;
 
       const tP2 = performance.now();
-      const plan = await this._runPhase2(rawBytes, p1);
+      const plan = await this._runPhase2(rawBytes, p1, options);
       const p2Ms = performance.now() - tP2;
 
       if (plan.status !== 'ok') {

@@ -661,6 +661,7 @@ export async function runOfflineFullCompileVerification(payload = {}) {
     input_mutation: null,
     determinism: null,
     gpu_corruption_negative: null,
+    gpu_ir_corruption_negative: null,
     ladder_cases: [],
     cold_warm_metrics: null,
     compiler_203_g0: null,
@@ -873,6 +874,32 @@ export async function runOfflineFullCompileVerification(payload = {}) {
       };
     }
 
+    // 5b. GPU-emitted IR corruption negative test (mutates GPU planBuf[0] -> 0xfe before Phase 3)
+    const irCorruptCase = payload.irCorruptionCase || payload.corruptionCase;
+    if (irCorruptCase) {
+      const corruptIr = await compileOne(irCorruptCase, {
+        corruptGpuIr: true,
+      });
+      delete corruptIr._wasmBytes;
+      const detected =
+        corruptIr.compile_status === 'unsupported' &&
+        corruptIr.wasm_bytes === 0 &&
+        corruptIr.wasm_valid === false &&
+        corruptIr.status === 'FAIL' &&
+        Array.isArray(corruptIr.bad_ops) &&
+        corruptIr.bad_ops.length > 0;
+      report.gpu_ir_corruption_negative = {
+        status: detected ? 'PASS' : 'FAIL',
+        detected,
+        compile_status: corruptIr.compile_status,
+        bad_ops_count: Array.isArray(corruptIr.bad_ops) ? corruptIr.bad_ops.length : 0,
+        first_bad_op:
+          Array.isArray(corruptIr.bad_ops) && corruptIr.bad_ops.length > 0
+            ? corruptIr.bad_ops[0]
+            : null,
+      };
+    }
+
     // 6. Scaling ladder: 1 -> 8 -> 16 -> 67 -> 72 -> 116 -> 203 (unmodified)
     for (const rung of payload.ladderCases || []) {
       const entry = await compileOne(rung);
@@ -964,6 +991,17 @@ export async function runOfflineFullCompileVerification(payload = {}) {
   } catch (err) {
     report.error = `${err && err.name ? err.name : 'Error'}: ${err && err.message ? err.message : String(err)}`;
   } finally {
+    if (!report.dispatched_device_evidence) {
+      report.dispatched_device_evidence = {
+        device_label: device.label || 'fool-draft18-full-compiler',
+        adapter_classification: classification,
+        actual_limits: actualLimits,
+        dispatches_executed: totalDispatches,
+        readbacks_executed: totalReadbacks,
+        device_lost: deviceLostObserved,
+        uncaptured_error_count: report.uncaptured_errors.length,
+      };
+    }
     compiler.destroy();
     device.destroy();
   }
