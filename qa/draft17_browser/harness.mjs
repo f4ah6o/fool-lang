@@ -778,6 +778,7 @@ export async function runOfflineFullCompileVerification(payload = {}) {
     return {
       id: tc.id,
       category: tc.category || 'compile',
+      compile_status: res.status,
       function_count: res.function_count,
       token_count: res.token_count,
       instruction_count: res.instruction_count,
