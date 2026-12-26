@@ -385,11 +385,12 @@ class TestDraft18VerdictAndNegativeCases(unittest.TestCase):
                     sys.executable,
                     "-c",
                     (
-                        "import sys; from unittest import mock; "
-                        "from qa import draft17_browser_verify as m; "
-                        "with mock.patch.object(m, 'run_static_audit', return_value={'status': 'FAIL'}): "
-                        "    raise SystemExit(m.main(['--static-only', '--require-mode', 'static_audit', "
-                        "        '--require-mode', 'browser_full_compile', '--json', sys.argv[1]]))"
+                        "import sys\n"
+                        "from unittest import mock\n"
+                        "from qa import draft17_browser_verify as m\n"
+                        "with mock.patch.object(m, 'run_static_audit', return_value={'status': 'FAIL'}):\n"
+                        "    raise SystemExit(m.main(['--static-only', '--require-mode', 'static_audit',\n"
+                        "        '--require-mode', 'browser_full_compile', '--json', sys.argv[1]]))\n"
                     ),
                     str(out1),
                 ],
