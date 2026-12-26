@@ -376,6 +376,32 @@ class TestDraft18VerdictAndNegativeCases(unittest.TestCase):
             d77 = json.loads(out77.read_text(encoding="utf-8"))
             self.assertEqual(d77["status"], "UNAVAILABLE")
             self.assertEqual(d77["exit_code"], 77)
+            self.assertFalse(d77["playwright"]["available"])
+
+            # Exit code 1 (FAIL) via CLI main() and FAIL > UNAVAILABLE precedence
+            out1 = Path(td) / "fail.json"
+            p1 = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import sys; from unittest import mock; "
+                        "from qa import draft17_browser_verify as m; "
+                        "with mock.patch.object(m, 'run_static_audit', return_value={'status': 'FAIL'}): "
+                        "    raise SystemExit(m.main(['--static-only', '--require-mode', 'static_audit', "
+                        "        '--require-mode', 'browser_full_compile', '--json', sys.argv[1]]))"
+                    ),
+                    str(out1),
+                ],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(p1.returncode, 1, p1.stderr)
+            d1 = json.loads(out1.read_text(encoding="utf-8"))
+            self.assertEqual(d1["status"], "FAIL")
+            self.assertEqual(d1["exit_code"], 1)
 
 
 class TestDraft18HarnessJsLogic(unittest.TestCase):

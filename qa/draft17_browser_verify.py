@@ -747,7 +747,7 @@ def run_verification(
     cases_payload = build_test_cases()
     expected_case_ids = [c["id"] for c in cases_payload["cases"]]
 
-    if static_only and req == ["static_audit"]:
+    if static_only:
         pw: dict[str, Any] = {
             "available": False,
             "failure_kind": "unavailable",

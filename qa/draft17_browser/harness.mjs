@@ -751,6 +751,12 @@ export async function runWebGpuStage(wgslPayload, casesPayload, options = {}) {
     };
   }
 
+  // Settle submitted GPU work and microtasks before snapshotting device health.
+  if (device.queue && typeof device.queue.onSubmittedWorkDone === 'function') {
+    await device.queue.onSubmittedWorkDone();
+  }
+  await Promise.resolve();
+
   // Record evidence strictly from the device that actually executed dispatches.
   result.dispatched_device_evidence = {
     device_label: device.label || 'fool-draft18-device',
